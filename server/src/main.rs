@@ -11,6 +11,9 @@ Settings (environment variables):
                          first   only while there is no account yet (default)
                          open    anyone who can reach the server
                          closed  nobody
+  MYSYNC_ORIGINS       web origins allowed to use the API from a browser,
+                       comma-separated, such as https://notes.example.org
+                       (default: any)
 
 Put it behind a reverse proxy that provides HTTPS.";
 
@@ -29,6 +32,13 @@ async fn main() {
         Ok(other) => exit(&format!("MYSYNC_REGISTRATION must be first, open or closed, not {other:?}")),
     };
 
+    let origins: Vec<String> = std::env::var("MYSYNC_ORIGINS")
+        .unwrap_or_default()
+        .split(',')
+        .map(|o| o.trim().trim_end_matches('/').to_string())
+        .filter(|o| !o.is_empty())
+        .collect();
+
     let store = Store::open(&data, registration)
         .unwrap_or_else(|e| exit(&format!("cannot open the database {}: {e:?}", data.display())));
     let listener = tokio::net::TcpListener::bind(&listen)
@@ -39,7 +49,7 @@ async fn main() {
     let shutdown = async {
         let _ = tokio::signal::ctrl_c().await;
     };
-    if let Err(e) = axum::serve(listener, router(Arc::new(store))).with_graceful_shutdown(shutdown).await {
+    if let Err(e) = axum::serve(listener, router(Arc::new(store), &origins)).with_graceful_shutdown(shutdown).await {
         exit(&format!("server stopped: {e}"));
     }
 }

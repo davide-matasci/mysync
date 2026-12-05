@@ -1,30 +1,46 @@
-// End-to-end test: two browsers and a real server.
+// End-to-end test: two browsers, the web app on one origin and a real server
+// on another, as in production.
 //
 //   cargo build -p mysync-server && sh scripts/build-web.sh
 //   node app-web/test/e2e.mjs
 //
 // Set SHOTS to a folder to keep screenshots.
 import { spawn } from 'node:child_process'
-import { mkdtempSync, rmSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { createServer } from 'node:http'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { extname, join, normalize } from 'node:path'
 import assert from 'node:assert/strict'
 import { chromium } from 'playwright'
 
 const root = new URL('../..', import.meta.url).pathname
 const port = 18000 + Math.floor(Math.random() * 1000)
-const origin = `http://127.0.0.1:${port}`
+const api = `http://127.0.0.1:${port}`
+const origin = `http://localhost:${port + 1000}`
 const dir = mkdtempSync(join(tmpdir(), 'mysync-e2e-'))
 const shots = process.env.SHOTS
 const binary = process.env.MYSYNC_BIN || join(root, 'target/debug/mysync')
 
+// The web app, from a plain static file server.
+const types = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.wasm': 'application/wasm', '.svg': 'image/svg+xml' }
+const web = createServer((request, response) => {
+  const path = normalize(new URL(request.url, origin).pathname).replace(/^\/$/, '/index.html')
+  try {
+    const body = readFileSync(join(root, 'app-web/dist', path))
+    response.writeHead(200, { 'content-type': types[extname(path)] || 'application/octet-stream' }).end(body)
+  } catch {
+    response.writeHead(404).end()
+  }
+}).listen(port + 1000, '127.0.0.1')
+
+// The server, told to accept browsers from that origin only.
 const server = spawn(binary, [], {
-  env: { ...process.env, MYSYNC_LISTEN: `127.0.0.1:${port}`, MYSYNC_DATA: join(dir, 'db.sqlite') },
+  env: { ...process.env, MYSYNC_LISTEN: `127.0.0.1:${port}`, MYSYNC_DATA: join(dir, 'db.sqlite'), MYSYNC_ORIGINS: origin },
   stdio: ['ignore', 'inherit', 'inherit'],
 })
 for (let i = 0; ; i++) {
   try {
-    if ((await fetch(`${origin}/v1/health`)).ok) break
+    if ((await fetch(`${api}/v1/health`)).ok) break
   } catch {}
   if (i > 100) throw new Error('the server did not start')
   await new Promise((r) => setTimeout(r, 100))
@@ -84,6 +100,8 @@ async function device(name) {
 try {
   // Device A creates the account and a note.
   const a = await device('A')
+  await a.page.getByLabel('Server').fill(api)
+  await a.page.getByLabel('Server').blur()
   await a.page.getByRole('button', { name: 'Create an account' }).click()
   await a.page.getByLabel('Username').fill('davide')
   await a.page.getByLabel('Password', { exact: true }).fill(password)
@@ -95,10 +113,11 @@ try {
   if (shots) await a.page.screenshot({ path: join(shots, '1-note.png') })
 
   // Registration closed itself after the first account.
-  assert.equal((await (await fetch(`${origin}/v1/info`)).json()).registration_open, false)
+  assert.equal((await (await fetch(`${api}/v1/info`)).json()).registration_open, false)
 
   // Device B signs in and sees it.
   const b = await device('B')
+  await b.page.getByLabel('Server').fill(api)
   await b.page.getByLabel('Username').fill('Davide')
   await b.page.getByLabel('Password', { exact: true }).fill(password)
   await b.page.getByRole('button', { name: 'Sign in' }).click()
@@ -107,6 +126,7 @@ try {
 
   // A wrong password is refused.
   const c = await device('C')
+  await c.page.getByLabel('Server').fill(`${api}/`)
   await c.page.getByLabel('Username').fill('davide')
   await c.page.getByLabel('Password', { exact: true }).fill('not the password')
   await c.page.getByRole('button', { name: 'Sign in' }).click()
@@ -191,5 +211,6 @@ try {
 } finally {
   await browser.close()
   server.kill()
+  web.close()
   rmSync(dir, { recursive: true, force: true })
 }

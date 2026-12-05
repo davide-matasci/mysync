@@ -45,10 +45,8 @@ jobs:
           (cd app-web && npm ci)
           sh scripts/build-web.sh
 
-      - name: Build the server with the web app inside
-        run: cargo build --release -p mysync-server
-
       - name: End-to-end test in a browser
         run: |
+          cargo build --release -p mysync-server
           (cd app-web && npx playwright install --with-deps chromium)
           MYSYNC_BIN=target/release/mysync node app-web/test/e2e.mjs

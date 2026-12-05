@@ -1,0 +1,59 @@
+# Publishes the web app to GitHub Pages.
+#
+# One-time setup in the repository: Settings > Pages > Source: "GitHub Actions".
+# Optional repository variable (Settings > Secrets and variables > Actions > Variables):
+#   MYSYNC_SERVER   the server address the sign-in screen starts with,
+#                   such as https://sync.example.org
+name: Web app
+
+on:
+  push:
+    branches: [main]
+    paths: ['app-web/**', 'core/**', 'Cargo.*', 'scripts/build-web.sh', '.github/workflows/web.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+env:
+  WASM_BINDGEN_VERSION: 0.2.130
+
+jobs:
+  deploy:
+    name: Build and publish
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install stable --profile minimal --target wasm32-unknown-unknown && rustup default stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          cache-bin: true
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: app-web/package-lock.json
+      - name: Build
+        env:
+          MYSYNC_SERVER: ${{ vars.MYSYNC_SERVER }}
+        run: |
+          wasm-bindgen --version 2>/dev/null | grep -q "$WASM_BINDGEN_VERSION" \
+            || cargo install wasm-bindgen-cli --version "$WASM_BINDGEN_VERSION" --locked
+          (cd app-web && npm ci)
+          sh scripts/build-web.sh
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: app-web/dist
+      - id: deployment
+        uses: actions/deploy-pages@v4

@@ -11,8 +11,8 @@ shapes everything else: **an edit is never silently lost.**
 | Folder | What it is |
 | --- | --- |
 | `core/` | Rust. The data model, the encryption and the sync rules. Used unchanged by the browser (as WebAssembly), by the server's tests, and later by native apps. |
-| `server/` | Rust. Accounts, an append-only store of encrypted items (SQLite), and the web app, in one binary. |
-| `app-web/` | The browser app: a thin JavaScript interface over `core`, with a Markdown editor (CodeMirror). |
+| `server/` | Rust. Accounts and an append-only store of encrypted items (SQLite), in one binary. Runs on your own machine. |
+| `app-web/` | The browser app: a thin JavaScript interface over `core`, with a Markdown editor (CodeMirror). Static files, hosted anywhere (GitHub Pages, for one). |
 
 ## How it works
 
@@ -52,23 +52,40 @@ everything again.
 Needs Rust (with the `wasm32-unknown-unknown` target), `wasm-bindgen-cli`
 0.2.130 and Node.js 22.
 
+The server and the web app are separate and are deployed separately.
+
+**Server.** One binary, one database file:
+
 ```sh
-sh scripts/build-web.sh               # core -> WebAssembly, then app-web/dist
 cargo build --release -p mysync-server
 MYSYNC_DATA=./mysync.sqlite target/release/mysync
 ```
 
-Then open http://127.0.0.1:8080. Settings are environment variables; run
-`mysync --help` for the list. By default only the first account can be
-created; after that, registration is closed. Put the server behind a reverse
-proxy that provides HTTPS: browsers only allow the encryption and storage the
-app needs on HTTPS (or on localhost).
+Settings are environment variables; `mysync --help` lists them. By default
+only the first account can be created; after that, registration is closed.
+Put the server behind a reverse proxy that provides HTTPS. Set
+`MYSYNC_ORIGINS` to the address the web app is served from, so that no other
+site's pages can talk to the API from a browser.
+
+The `Server` workflow builds a static Linux binary on every change to `main`
+and publishes it under Releases.
+
+**Web app.** Static files:
+
+```sh
+MYSYNC_SERVER=https://sync.example.org sh scripts/build-web.sh   # -> app-web/dist
+```
+
+`MYSYNC_SERVER` is optional; it is the server address the sign-in screen
+starts with. The `Web app` workflow publishes `app-web/dist` to GitHub Pages
+on every change to `main` (see the top of `.github/workflows/web.yml` for the
+one-time setup). The app must be served over HTTPS, or from localhost.
 
 ## Tests
 
 ```sh
 cargo test                            # core rules, server, randomised multi-device runs
-node app-web/test/e2e.mjs             # two browsers against a real server
+node app-web/test/e2e.mjs             # two browsers, web app and server on separate origins
 ```
 
 `server/tests/no_data_loss.rs` drives three devices through hundreds of random

@@ -19,7 +19,7 @@ export function clearSession() {
   localStorage.removeItem(SESSION)
 }
 
-const databaseName = (username) => `mysync:${username}`
+const databaseName = ({ server, username }) => `mysync:${username}@${new URL(server).host}`
 
 function request(req) {
   return new Promise((resolve, reject) => {
@@ -28,8 +28,8 @@ function request(req) {
   })
 }
 
-export async function openRecords(username) {
-  const open = indexedDB.open(databaseName(username), 1)
+export async function openRecords(session) {
+  const open = indexedDB.open(databaseName(session), 1)
   open.onupgradeneeded = () => open.result.createObjectStore('records')
   const db = await request(open)
   return {
@@ -58,6 +58,6 @@ export async function openRecords(username) {
   }
 }
 
-export function deleteRecords(username) {
-  return request(indexedDB.deleteDatabase(databaseName(username)))
+export function deleteRecords(session) {
+  return request(indexedDB.deleteDatabase(databaseName(session)))
 }

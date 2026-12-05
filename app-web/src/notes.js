@@ -62,7 +62,7 @@ export class Notes extends EventTarget {
 
   /** Every version of a note the server has, newest first. */
   async history(id) {
-    const revisions = JSON.parse(await api('GET', `/v1/items/${id}/revisions`, { token: this.session.token }))
+    const revisions = JSON.parse(await api(this.session.server, 'GET', `/v1/items/${id}/revisions`, { token: this.session.token }))
     return revisions.map((revision) => {
       let text = null
       if (!revision.deleted) {
@@ -128,7 +128,7 @@ export class Notes extends EventTarget {
       const request = this.replica.begin_sync()
       let response
       try {
-        response = await api('POST', '/v1/sync', { token: this.session.token, body: request })
+        response = await api(this.session.server, 'POST', '/v1/sync', { token: this.session.token, body: request })
       } catch (error) {
         // Nothing is lost: every change stays marked as unsent.
         this.replica.abort_sync()

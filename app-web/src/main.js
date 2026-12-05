@@ -1,8 +1,8 @@
 import init from './core/mysync_core.js'
 import { createAccount, registrationOpen, signIn } from './account.js'
-import { api } from './api.js'
+import { api, serverUrl } from './api.js'
 import { createEditor } from './editor.js'
-import { Notes, titleOf } from './notes.js'
+import { Notes } from './notes.js'
 import { clearSession, deleteRecords, loadSession, openRecords, saveSession } from './storage.js'
 
 const root = document.getElementById('app')
@@ -24,15 +24,16 @@ function h(spec, props = {}, ...children) {
 const show = (...content) => root.replaceChildren(...content)
 
 async function boot() {
-  await init({ module_or_path: 'mysync_core_bg.wasm' })
+  await init({ module_or_path: WASM_FILE })
   const session = loadSession()
   if (session?.token) await openNotes(session)
-  else await showSignIn(session?.username)
+  else await showSignIn(session)
 }
 
-async function showSignIn(username = '', notice = '') {
-  const canRegister = await registrationOpen()
+async function showSignIn(last, notice = '') {
+  const username = last?.username || ''
   let registering = false
+  const server = h('input', { type: 'url', name: 'server', inputmode: 'url', autocapitalize: 'none', spellcheck: 'false', required: true, placeholder: 'https://sync.example.org', value: last?.server || DEFAULT_SERVER })
   const name = h('input', { type: 'text', name: 'username', autocomplete: 'username', autocapitalize: 'none', spellcheck: 'false', required: true, value: username })
   const password = h('input', { type: 'password', name: 'password', autocomplete: 'current-password', required: true })
   const repeat = h('input', { type: 'password', name: 'repeat', autocomplete: 'new-password' })
@@ -40,7 +41,18 @@ async function showSignIn(username = '', notice = '') {
   const warning = h('p.hint.hidden', {}, 'Your password encrypts your notes on this device before they are sent. Nobody can reset it for you: if you forget it, your notes cannot be recovered.')
   const message = h('p.message', { role: 'status' }, notice)
   const submit = h('button.primary', { type: 'submit' }, 'Sign in')
-  const toggle = h('button.link', { type: 'button', onclick: () => setMode(!registering) }, 'Create an account')
+  const toggle = h('button.link.hidden', { type: 'button', onclick: () => setMode(!registering) }, 'Create an account')
+
+  // Offer to create an account only where the server accepts one.
+  async function checkServer() {
+    const url = serverUrl(server.value)
+    const open = await registrationOpen(url)
+    if (url !== serverUrl(server.value)) return
+    toggle.classList.toggle('hidden', !open)
+    if (!open && registering) setMode(false)
+  }
+  server.addEventListener('change', checkServer)
+
 
   function setMode(next) {
     registering = next
@@ -66,7 +78,7 @@ async function showSignIn(username = '', notice = '') {
     submit.disabled = true
     message.textContent = registering ? 'Creating your keys…' : 'Signing in…'
     try {
-      const session = await (registering ? createAccount : signIn)(name.value, password.value)
+      const session = await (registering ? createAccount : signIn)(serverUrl(server.value), name.value, password.value)
       saveSession(session)
       await openNotes(session)
     } catch (error) {
@@ -78,23 +90,25 @@ async function showSignIn(username = '', notice = '') {
   show(
     h('form.signin', { onsubmit },
       h('h1', {}, 'mysync'),
+      h('label', {}, 'Server', server),
       h('label', {}, 'Username', name),
       h('label', {}, 'Password', password),
       repeatRow,
       warning,
       submit,
-      canRegister && toggle,
+      toggle,
       message,
     ),
   )
-  ;(username ? password : name).focus()
+  ;(!server.value ? server : username ? password : name).focus()
+  checkServer()
 }
 
 /** Only one tab works on the notes at a time; the newest one takes over. */
-function claimTab(username, onLost) {
+function claimTab(session, onLost) {
   if (!navigator.locks) return
   navigator.locks
-    .request(`mysync:${username}`, { steal: true }, () => new Promise(() => {}))
+    .request(`mysync:${session.username}@${session.server}`, { steal: true }, () => new Promise(() => {}))
     .catch(onLost)
 }
 
@@ -102,11 +116,11 @@ async function openNotes(session) {
   let records
   let notes
   try {
-    records = await openRecords(session.username)
+    records = await openRecords(session)
     notes = new Notes({ session, records, stored: await records.all() })
   } catch (error) {
     clearSession()
-    await showSignIn(session.username, `The notes stored in this browser could not be opened (${error?.message || error}).`)
+    await showSignIn(session, `The notes stored in this browser could not be opened (${error?.message || error}).`)
     return
   }
 
@@ -135,7 +149,7 @@ async function openNotes(session) {
     h('aside.sidebar', {},
       h('header.bar', {}, search, h('button.primary', { type: 'button', 'aria-label': 'New note', onclick: () => newNote() }, 'New')),
       list,
-      h('footer.bar', {}, status, h('span.spacer'), h('span.user', {}, session.username), h('button.link', { type: 'button', onclick: () => signOut() }, 'Sign out')),
+      h('footer.bar', {}, status, h('span.spacer'), h('span.user', { title: session.server }, session.username), h('button.link', { type: 'button', onclick: () => signOut() }, 'Sign out')),
     ),
     pane,
     empty,
@@ -283,10 +297,10 @@ async function openNotes(session) {
     notes.stop()
     await notes.writes
     records.close()
-    api('POST', '/v1/logout', { token: session.token }).catch(() => {})
+    api(session.server, 'POST', '/v1/logout', { token: session.token }).catch(() => {})
     clearSession()
-    await deleteRecords(session.username).catch(() => {})
-    await showSignIn(session.username)
+    await deleteRecords(session).catch(() => {})
+    await showSignIn(session)
   }
 
   notes.addEventListener('change', () => { renderList(); renderStatus() })
@@ -311,13 +325,13 @@ async function openNotes(session) {
     notes.stop()
     await notes.writes
     records.close()
-    saveSession({ username: session.username })
-    await showSignIn(session.username, 'Please sign in again.')
+    saveSession({ server: session.server, username: session.username })
+    await showSignIn(session, 'Please sign in again.')
   })
   document.addEventListener('visibilitychange', () => document.visibilityState === 'hidden' && save())
   window.addEventListener('pagehide', save)
 
-  claimTab(session.username, () => {
+  claimTab(session, () => {
     save()
     notes.stop()
     show(h('div.signin', {}, h('h1', {}, 'mysync'), h('p', {}, 'mysync was opened in another tab, which has taken over.'), h('button.primary', { type: 'button', onclick: () => location.reload() }, 'Use it here')))
@@ -342,5 +356,3 @@ function when(ms) {
 boot().catch((error) => {
   show(h('div.signin', {}, h('h1', {}, 'mysync'), h('p.message', {}, `The app could not start: ${error?.message || error}`)))
 })
-
-export { titleOf }

@@ -1,4 +1,4 @@
-// Talks to the server. Same origin: the server hands out this app.
+// Talks to the server, which lives elsewhere than this app.
 
 export class ApiError extends Error {
   constructor(status, message) {
@@ -7,14 +7,21 @@ export class ApiError extends Error {
   }
 }
 
+/** Tidies what was typed as the server's address: `sync.example.org` works. */
+export function serverUrl(text) {
+  let url = text.trim().replace(/\/+$/, '')
+  if (url && !/^https?:\/\//i.test(url)) url = `https://${url}`
+  return url
+}
+
 /** `body` may be an object or an already-serialised JSON string. */
-export async function api(method, path, { token, body } = {}) {
+export async function api(server, method, path, { token, body } = {}) {
   const headers = {}
   if (body !== undefined) headers['content-type'] = 'application/json'
   if (token) headers.authorization = `Bearer ${token}`
   let response
   try {
-    response = await fetch(path, {
+    response = await fetch(server + path, {
       method,
       headers,
       body: body === undefined ? undefined : typeof body === 'string' ? body : JSON.stringify(body),

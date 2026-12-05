@@ -1,13 +1,13 @@
 //! The mysync server.
 //!
-//! It keeps accounts and an append-only store of encrypted items, and hands
-//! out the web app. It cannot read anything it stores.
+//! It keeps accounts and an append-only store of encrypted items. It cannot
+//! read anything it stores. Apps are separate and reach it over HTTPS from
+//! wherever they are hosted, so the API answers cross-origin requests.
 
 pub mod store;
-mod web;
 
 use axum::extract::{DefaultBodyLimit, Path, Query, State};
-use axum::http::{header, HeaderMap, StatusCode};
+use axum::http::{header, HeaderMap, HeaderValue, Method, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
@@ -16,14 +16,29 @@ use serde::Deserialize;
 use serde_json::json;
 use std::sync::Arc;
 use store::{Store, StoreError};
+use tower_http::cors::{AllowOrigin, CorsLayer};
 
 pub use store::Registration;
 
 /// The largest request accepted, in bytes.
 const MAX_BODY: usize = 64 * 1024 * 1024;
 
-pub fn router(store: Arc<Store>) -> Router {
+/// `origins` lists the web origins allowed to use the API from a browser
+/// (such as `https://notes.example.org`); empty means any. Sessions are sent
+/// in a header, never in a cookie, so another site cannot ride on one.
+pub fn router(store: Arc<Store>, origins: &[String]) -> Router {
+    let allowed = if origins.is_empty() {
+        AllowOrigin::any()
+    } else {
+        AllowOrigin::list(origins.iter().filter_map(|o| HeaderValue::from_str(o).ok()))
+    };
+    let cors = CorsLayer::new()
+        .allow_origin(allowed)
+        .allow_methods([Method::GET, Method::POST])
+        .allow_headers([header::AUTHORIZATION, header::CONTENT_TYPE])
+        .max_age(std::time::Duration::from_secs(86400));
     Router::new()
+        .route("/", get(|| async { "mysync server" }))
         .route("/v1/health", get(health))
         .route("/v1/info", get(info))
         .route("/v1/register", post(register))
@@ -32,8 +47,8 @@ pub fn router(store: Arc<Store>) -> Router {
         .route("/v1/logout", post(logout))
         .route("/v1/sync", post(sync))
         .route("/v1/items/{id}/revisions", get(revisions))
-        .fallback(web::serve)
         .layer(DefaultBodyLimit::max(MAX_BODY))
+        .layer(cors)
         .with_state(store)
 }
 

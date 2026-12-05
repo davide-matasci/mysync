@@ -23,7 +23,7 @@ async fn call(app: &axum::Router, method: &str, path: &str, token: Option<&str>,
 }
 
 fn app(registration: Registration) -> axum::Router {
-    mysync_server::router(Arc::new(Store::in_memory(registration).unwrap()))
+    mysync_server::router(Arc::new(Store::in_memory(registration).unwrap()), &[])
 }
 
 fn registration(username: &str, auth_key: &[u8; 32]) -> Value {
@@ -118,4 +118,29 @@ async fn unknown_usernames_get_stable_made_up_parameters() {
     assert_eq!(status, StatusCode::OK);
     assert_eq!(first, again);
     assert_ne!(first["salt"], other["salt"]);
+}
+
+#[tokio::test]
+async fn browsers_on_other_origins_are_let_in_only_if_allowed() {
+    let preflight = |app: axum::Router, origin: &'static str| async move {
+        let request = Request::builder()
+            .method("OPTIONS")
+            .uri("/v1/sync")
+            .header("origin", origin)
+            .header("access-control-request-method", "POST")
+            .header("access-control-request-headers", "authorization,content-type")
+            .body(Body::empty())
+            .unwrap();
+        let response = app.oneshot(request).await.unwrap();
+        response.headers().get("access-control-allow-origin").map(|v| v.to_str().unwrap().to_string())
+    };
+    let store = || Arc::new(Store::in_memory(Registration::First).unwrap());
+
+    let open = mysync_server::router(store(), &[]);
+    assert_eq!(preflight(open, "https://anywhere.example").await.as_deref(), Some("*"));
+
+    let limited = mysync_server::router(store(), &["https://notes.example.org".to_string()]);
+    let allowed = preflight(limited.clone(), "https://notes.example.org").await;
+    assert_eq!(allowed.as_deref(), Some("https://notes.example.org"));
+    assert_eq!(preflight(limited, "https://evil.example").await, None);
 }
