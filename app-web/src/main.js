@@ -1,0 +1,346 @@
+import init from './core/mysync_core.js'
+import { createAccount, registrationOpen, signIn } from './account.js'
+import { api } from './api.js'
+import { createEditor } from './editor.js'
+import { Notes, titleOf } from './notes.js'
+import { clearSession, deleteRecords, loadSession, openRecords, saveSession } from './storage.js'
+
+const root = document.getElementById('app')
+
+/** Builds an element: h('button.primary', { onclick }, 'Save'). */
+function h(spec, props = {}, ...children) {
+  const [tag, ...classes] = spec.split('.')
+  const element = document.createElement(tag || 'div')
+  if (classes.length) element.className = classes.join(' ')
+  for (const [name, value] of Object.entries(props)) {
+    if (name.startsWith('on')) element.addEventListener(name.slice(2), value)
+    else if (value === true) element.setAttribute(name, '')
+    else if (value !== false && value != null) element.setAttribute(name, value)
+  }
+  element.append(...children.flat().filter((child) => child != null && child !== false))
+  return element
+}
+
+const show = (...content) => root.replaceChildren(...content)
+
+async function boot() {
+  await init({ module_or_path: 'mysync_core_bg.wasm' })
+  const session = loadSession()
+  if (session?.token) await openNotes(session)
+  else await showSignIn(session?.username)
+}
+
+async function showSignIn(username = '', notice = '') {
+  const canRegister = await registrationOpen()
+  let registering = false
+  const name = h('input', { type: 'text', name: 'username', autocomplete: 'username', autocapitalize: 'none', spellcheck: 'false', required: true, value: username })
+  const password = h('input', { type: 'password', name: 'password', autocomplete: 'current-password', required: true })
+  const repeat = h('input', { type: 'password', name: 'repeat', autocomplete: 'new-password' })
+  const repeatRow = h('label.hidden', {}, 'Repeat password', repeat)
+  const warning = h('p.hint.hidden', {}, 'Your password encrypts your notes on this device before they are sent. Nobody can reset it for you: if you forget it, your notes cannot be recovered.')
+  const message = h('p.message', { role: 'status' }, notice)
+  const submit = h('button.primary', { type: 'submit' }, 'Sign in')
+  const toggle = h('button.link', { type: 'button', onclick: () => setMode(!registering) }, 'Create an account')
+
+  function setMode(next) {
+    registering = next
+    repeatRow.classList.toggle('hidden', !registering)
+    warning.classList.toggle('hidden', !registering)
+    repeat.required = registering
+    password.autocomplete = registering ? 'new-password' : 'current-password'
+    submit.textContent = registering ? 'Create account' : 'Sign in'
+    toggle.textContent = registering ? 'I already have an account' : 'Create an account'
+    message.textContent = ''
+  }
+
+  async function onsubmit(event) {
+    event.preventDefault()
+    if (registering && password.value !== repeat.value) {
+      message.textContent = 'The two passwords are not the same.'
+      return
+    }
+    if (registering && password.value.length < 10) {
+      message.textContent = 'Use at least 10 characters; this password protects everything.'
+      return
+    }
+    submit.disabled = true
+    message.textContent = registering ? 'Creating your keys…' : 'Signing in…'
+    try {
+      const session = await (registering ? createAccount : signIn)(name.value, password.value)
+      saveSession(session)
+      await openNotes(session)
+    } catch (error) {
+      submit.disabled = false
+      message.textContent = error?.status === 401 || /wrong password/.test(error?.message) ? 'Wrong username or password.' : error?.message || String(error)
+    }
+  }
+
+  show(
+    h('form.signin', { onsubmit },
+      h('h1', {}, 'mysync'),
+      h('label', {}, 'Username', name),
+      h('label', {}, 'Password', password),
+      repeatRow,
+      warning,
+      submit,
+      canRegister && toggle,
+      message,
+    ),
+  )
+  ;(username ? password : name).focus()
+}
+
+/** Only one tab works on the notes at a time; the newest one takes over. */
+function claimTab(username, onLost) {
+  if (!navigator.locks) return
+  navigator.locks
+    .request(`mysync:${username}`, { steal: true }, () => new Promise(() => {}))
+    .catch(onLost)
+}
+
+async function openNotes(session) {
+  let records
+  let notes
+  try {
+    records = await openRecords(session.username)
+    notes = new Notes({ session, records, stored: await records.all() })
+  } catch (error) {
+    clearSession()
+    await showSignIn(session.username, `The notes stored in this browser could not be opened (${error?.message || error}).`)
+    return
+  }
+
+  let openId = null
+  let filter = ''
+  let saveTimer = null
+
+  const status = h('button.status', { type: 'button', title: 'Sync now', onclick: () => notes.syncNow() })
+  const list = h('ul.notes')
+  const search = h('input.search', { type: 'search', placeholder: 'Search', 'aria-label': 'Search notes', oninput: () => { filter = search.value.toLowerCase(); renderList() } })
+  const banner = h('div.banner.hidden')
+  const toast = h('div.toast.hidden', { role: 'status' })
+  const editorHost = h('div.editor')
+  const empty = h('div.empty', {}, h('p', {}, 'No note selected.'), h('button.primary', { type: 'button', onclick: () => newNote() }, 'New note'))
+  const pane = h('main.pane', {},
+    h('header.bar', {},
+      h('button.back', { type: 'button', 'aria-label': 'Back to the list', onclick: () => select(null) }, '‹ Notes'),
+      h('span.spacer'),
+      h('button', { type: 'button', onclick: () => showHistory() }, 'History'),
+      h('button.danger', { type: 'button', onclick: () => deleteOpen() }, 'Delete'),
+    ),
+    banner,
+    editorHost,
+  )
+  const shell = h('div.shell', {},
+    h('aside.sidebar', {},
+      h('header.bar', {}, search, h('button.primary', { type: 'button', 'aria-label': 'New note', onclick: () => newNote() }, 'New')),
+      list,
+      h('footer.bar', {}, status, h('span.spacer'), h('span.user', {}, session.username), h('button.link', { type: 'button', onclick: () => signOut() }, 'Sign out')),
+    ),
+    pane,
+    empty,
+    toast,
+  )
+
+  const editor = createEditor(editorHost, () => {
+    clearTimeout(saveTimer)
+    saveTimer = setTimeout(save, 400)
+  })
+
+  function save() {
+    clearTimeout(saveTimer)
+    if (openId && notes.get(openId)) notes.setText(openId, editor.text())
+  }
+  notes.flush = save
+
+  function renderList() {
+    const all = notes.list()
+    const shown = filter ? all.filter((note) => note.text.toLowerCase().includes(filter)) : all
+    list.replaceChildren(
+      ...shown.map((note) =>
+        h('li', { class: note.id === openId ? 'selected' : '' },
+          h('button', { type: 'button', onclick: () => select(note.id) },
+            h('span.title', {}, note.title),
+            h('span.meta', {},
+              note.conflictOf && h('span.badge', {}, 'Conflict copy'),
+              when(note.updatedAt),
+              note.unsent && h('span.unsent', { title: 'Not yet on the server' }, ' ●'),
+            ),
+          ),
+        ),
+      ),
+    )
+    if (!shown.length) list.append(h('li.none', {}, all.length ? 'No note matches.' : 'No notes yet.'))
+  }
+
+  function renderStatus() {
+    const unsent = notes.unsent
+    let text = 'All changes saved'
+    let kind = 'ok'
+    if (notes.connection === 'error') [text, kind] = [notes.problem || 'Sync problem', 'error']
+    else if (notes.connection === 'offline') [text, kind] = [`Offline — ${count(unsent)} waiting`, 'waiting']
+    else if (notes.syncing && unsent) [text, kind] = ['Saving…', 'waiting']
+    else if (unsent) [text, kind] = [`${count(unsent)} to send`, 'waiting']
+    status.textContent = text
+    status.dataset.kind = kind
+  }
+
+  function renderBanner() {
+    const note = openId && notes.get(openId)
+    banner.classList.toggle('hidden', !note?.conflictOf)
+    if (!note?.conflictOf) return
+    const original = notes.get(note.conflictOf)
+    banner.replaceChildren(
+      h('strong', {}, 'Conflict copy. '),
+      'This note was changed on two devices at once and the changes could not be combined. This is the version from this device; ',
+      original
+        ? h('button.link', { type: 'button', onclick: () => select(original.id) }, `“${original.title}”`)
+        : 'the other note',
+      ' has the other one. Copy over what you want to keep, then delete this copy.',
+    )
+  }
+
+  function select(id) {
+    save()
+    openId = id && notes.get(id) ? id : null
+    shell.dataset.open = openId ? 'note' : 'list'
+    if (openId) editor.open(notes.get(openId).text)
+    renderList()
+    renderBanner()
+  }
+
+  function newNote() {
+    save()
+    search.value = filter = ''
+    select(notes.create(''))
+    editor.focus()
+  }
+
+  function deleteOpen() {
+    if (!openId) return
+    const note = notes.get(openId)
+    if (note.text.trim() && !confirm(`Delete “${note.title}”?\n\nIts earlier versions stay in the history on the server.`)) return
+    clearTimeout(saveTimer)
+    const id = openId
+    openId = null
+    notes.remove(id)
+    select(null)
+  }
+
+  async function showHistory() {
+    if (!openId) return
+    save()
+    const id = openId
+    const dialog = h('dialog.history')
+    const close = () => dialog.remove()
+    dialog.append(h('header.bar', {}, h('strong', {}, 'History'), h('span.spacer'), h('button', { type: 'button', onclick: close }, 'Close')), h('p.hint', {}, 'Loading…'))
+    shell.append(dialog)
+    dialog.showModal()
+    dialog.addEventListener('close', close)
+    try {
+      const versions = await notes.history(id)
+      const preview = h('pre.preview')
+      const restore = h('button.primary', { type: 'button', disabled: true }, 'Restore this version')
+      let chosen = null
+      restore.addEventListener('click', () => {
+        if (chosen == null || openId !== id) return
+        editor.merge(chosen)
+        save()
+        close()
+      })
+      const items = versions.map((version) =>
+        h('li', {},
+          h('button', { type: 'button', onclick: (event) => {
+            chosen = version.text
+            preview.textContent = version.deleted ? '(deleted)' : version.text ?? '(cannot be read)'
+            restore.disabled = version.text == null
+            for (const item of items) item.classList.toggle('selected', item === event.currentTarget.parentElement)
+          } }, new Date(version.at).toLocaleString(), version.deleted ? ' — deleted' : ''),
+        ),
+      )
+      dialog.lastChild.replaceWith(
+        versions.length
+          ? h('div.versions', {}, h('ul', {}, items), h('div.detail', {}, preview, restore))
+          : h('p.hint', {}, 'This note has not reached the server yet.'),
+      )
+    } catch (error) {
+      dialog.lastChild.textContent = `The history could not be loaded: ${error.message}`
+    }
+  }
+
+  let toastTimer = null
+  function say(text) {
+    toast.textContent = text
+    toast.classList.remove('hidden')
+    clearTimeout(toastTimer)
+    toastTimer = setTimeout(() => toast.classList.add('hidden'), 8000)
+  }
+
+  async function signOut() {
+    save()
+    const unsent = notes.unsent
+    if (unsent && !confirm(`${count(unsent)} not yet on the server will be lost if you sign out now.\n\nSign out anyway?`)) return
+    notes.stop()
+    await notes.writes
+    records.close()
+    api('POST', '/v1/logout', { token: session.token }).catch(() => {})
+    clearSession()
+    await deleteRecords(session.username).catch(() => {})
+    await showSignIn(session.username)
+  }
+
+  notes.addEventListener('change', () => { renderList(); renderStatus() })
+  notes.addEventListener('status', renderStatus)
+  notes.addEventListener('synced', ({ detail: outcome }) => {
+    if (openId && !notes.get(openId)) {
+      // Deleted on another device.
+      openId = null
+      select(null)
+    } else if (openId && outcome.changed.includes(openId)) {
+      editor.merge(notes.get(openId).text)
+    }
+    renderList()
+    renderBanner()
+    if (outcome.conflicts.length) say('A note was changed on two devices at once. Both versions were kept; look for “Conflict copy”.')
+    else if (outcome.unreadable.length) say('Some notes on the server could not be read with this account’s key.')
+    else if (outcome.server_rolled_back) say('The server had lost recent changes; this device is sending them again.')
+  })
+  notes.addEventListener('signedout', async () => {
+    // The session ended on the server. The notes stay in this browser,
+    // unsent changes included, and sync again after signing in.
+    notes.stop()
+    await notes.writes
+    records.close()
+    saveSession({ username: session.username })
+    await showSignIn(session.username, 'Please sign in again.')
+  })
+  document.addEventListener('visibilitychange', () => document.visibilityState === 'hidden' && save())
+  window.addEventListener('pagehide', save)
+
+  claimTab(session.username, () => {
+    save()
+    notes.stop()
+    show(h('div.signin', {}, h('h1', {}, 'mysync'), h('p', {}, 'mysync was opened in another tab, which has taken over.'), h('button.primary', { type: 'button', onclick: () => location.reload() }, 'Use it here')))
+  })
+
+  show(shell)
+  select(null)
+  renderStatus()
+  notes.start()
+  // For tests and for debugging in the console.
+  window.mysync = { notes, editor }
+}
+
+const count = (n) => `${n} change${n === 1 ? '' : 's'}`
+
+function when(ms) {
+  const date = new Date(ms)
+  const today = new Date().toDateString() === date.toDateString()
+  return today ? date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : date.toLocaleDateString()
+}
+
+boot().catch((error) => {
+  show(h('div.signin', {}, h('h1', {}, 'mysync'), h('p.message', {}, `The app could not start: ${error?.message || error}`)))
+})
+
+export { titleOf }

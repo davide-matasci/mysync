@@ -1,0 +1,54 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  WASM_BINDGEN_VERSION: 0.2.130
+
+jobs:
+  test:
+    name: Test
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install stable --profile minimal --component rustfmt,clippy --target wasm32-unknown-unknown && rustup default stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          cache-bin: true
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: app-web/package-lock.json
+
+      - name: Format and lint
+        run: |
+          cargo fmt --check
+          cargo clippy --all-targets -- -D warnings
+          cargo clippy -p mysync-core --target wasm32-unknown-unknown -- -D warnings
+
+      - name: Core and server tests
+        run: cargo test
+
+      - name: Build the web app
+        run: |
+          wasm-bindgen --version 2>/dev/null | grep -q "$WASM_BINDGEN_VERSION" \
+            || cargo install wasm-bindgen-cli --version "$WASM_BINDGEN_VERSION" --locked
+          (cd app-web && npm ci)
+          sh scripts/build-web.sh
+
+      - name: Build the server with the web app inside
+        run: cargo build --release -p mysync-server
+
+      - name: End-to-end test in a browser
+        run: |
+          (cd app-web && npx playwright install --with-deps chromium)
+          MYSYNC_BIN=target/release/mysync node app-web/test/e2e.mjs

@@ -1,0 +1,342 @@
+//! Storage: accounts, sessions and the encrypted items.
+//!
+//! The item store is append-only in spirit: `items` holds the current version
+//! of each item, and every version ever accepted is also kept in `revisions`,
+//! so a bad edit or an unwanted deletion can always be looked up again.
+
+use mysync_core::crypto::{self, KdfParams};
+use mysync_core::protocol::{
+    Accepted, LoginRequest, LoginResponse, RegisterRequest, Revision, ServerItem, SyncRequest, SyncResponse,
+};
+use rusqlite::{params, Connection, OptionalExtension, TransactionBehavior};
+use sha2::{Digest, Sha256};
+use std::path::Path;
+use std::sync::Mutex;
+use std::time::{SystemTime, UNIX_EPOCH};
+use subtle::ConstantTimeEq;
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum StoreError {
+    /// The request makes no sense (400).
+    Invalid(&'static str),
+    /// Wrong username, password or session (401).
+    Unauthorized,
+    /// Registration is closed (403).
+    RegistrationClosed,
+    /// The username is taken (409).
+    UsernameTaken,
+    /// Something is wrong on the server (500).
+    Internal(String),
+}
+
+impl From<rusqlite::Error> for StoreError {
+    fn from(e: rusqlite::Error) -> Self {
+        StoreError::Internal(e.to_string())
+    }
+}
+
+type Result<T> = std::result::Result<T, StoreError>;
+
+/// Who may create an account.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Registration {
+    /// Anyone who can reach the server.
+    Open,
+    /// Only while no account exists yet: the first person in owns the server.
+    First,
+    Closed,
+}
+
+pub struct Store {
+    conn: Mutex<Connection>,
+    registration: Registration,
+}
+
+const SCHEMA: &str = "
+CREATE TABLE IF NOT EXISTS settings (name TEXT PRIMARY KEY, value BLOB NOT NULL);
+CREATE TABLE IF NOT EXISTS users (
+    id INTEGER PRIMARY KEY,
+    username TEXT NOT NULL UNIQUE,
+    kdf TEXT NOT NULL,
+    auth_hash BLOB NOT NULL,
+    wrapped_master_key TEXT NOT NULL,
+    seq INTEGER NOT NULL DEFAULT 0,
+    created_at INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS sessions (
+    token_hash BLOB PRIMARY KEY,
+    user_id INTEGER NOT NULL REFERENCES users(id),
+    created_at INTEGER NOT NULL
+) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS items (
+    user_id INTEGER NOT NULL REFERENCES users(id),
+    id TEXT NOT NULL,
+    rev INTEGER NOT NULL,
+    deleted INTEGER NOT NULL,
+    blob BLOB NOT NULL,
+    PRIMARY KEY (user_id, id)
+) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS items_by_rev ON items (user_id, rev);
+CREATE TABLE IF NOT EXISTS revisions (
+    user_id INTEGER NOT NULL REFERENCES users(id),
+    id TEXT NOT NULL,
+    rev INTEGER NOT NULL,
+    deleted INTEGER NOT NULL,
+    blob BLOB NOT NULL,
+    created_at INTEGER NOT NULL,
+    PRIMARY KEY (user_id, id, rev)
+) WITHOUT ROWID;
+";
+
+impl Store {
+    pub fn open(path: &Path, registration: Registration) -> Result<Self> {
+        Self::init(Connection::open(path)?, registration)
+    }
+
+    pub fn in_memory(registration: Registration) -> Result<Self> {
+        Self::init(Connection::open_in_memory()?, registration)
+    }
+
+    fn init(conn: Connection, registration: Registration) -> Result<Self> {
+        // WAL with synchronous=FULL: a change the client was told is saved
+        // survives a power cut.
+        conn.pragma_update(None, "journal_mode", "WAL")?;
+        conn.pragma_update(None, "synchronous", "FULL")?;
+        conn.pragma_update(None, "foreign_keys", "ON")?;
+        conn.execute_batch(SCHEMA)?;
+        let secret = crypto::generate_key().map_err(|e| StoreError::Internal(e.to_string()))?;
+        conn.execute("INSERT OR IGNORE INTO settings (name, value) VALUES ('secret', ?1)", params![secret.to_vec()])?;
+        Ok(Self { conn: Mutex::new(conn), registration })
+    }
+
+    fn conn(&self) -> std::sync::MutexGuard<'_, Connection> {
+        self.conn.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    pub fn register(&self, request: &RegisterRequest) -> Result<()> {
+        let username = normalize_username(&request.username)?;
+        let auth_key = crypto::decode_key(&request.auth_key).map_err(|_| StoreError::Invalid("bad auth key"))?;
+        if request.kdf.algorithm != KdfParams::ALGORITHM || crypto::decode(&request.kdf.salt).is_err() {
+            return Err(StoreError::Invalid("bad key derivation parameters"));
+        }
+        if request.wrapped_master_key.is_empty() || request.wrapped_master_key.len() > 1024 {
+            return Err(StoreError::Invalid("bad wrapped key"));
+        }
+        let kdf = serde_json::to_string(&request.kdf).map_err(|e| StoreError::Internal(e.to_string()))?;
+
+        let mut conn = self.conn();
+        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let users: i64 = tx.query_row("SELECT COUNT(*) FROM users", [], |r| r.get(0))?;
+        let allowed = match self.registration {
+            Registration::Open => true,
+            Registration::First => users == 0,
+            Registration::Closed => false,
+        };
+        if !allowed {
+            return Err(StoreError::RegistrationClosed);
+        }
+        let taken: Option<i64> =
+            tx.query_row("SELECT id FROM users WHERE username = ?1", params![username], |r| r.get(0)).optional()?;
+        if taken.is_some() {
+            return Err(StoreError::UsernameTaken);
+        }
+        tx.execute(
+            "INSERT INTO users (username, kdf, auth_hash, wrapped_master_key, created_at) VALUES (?1, ?2, ?3, ?4, ?5)",
+            params![username, kdf, hash(&auth_key).to_vec(), request.wrapped_master_key, now()],
+        )?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// Whether a new account can be created right now.
+    pub fn registration_open(&self) -> Result<bool> {
+        Ok(match self.registration {
+            Registration::Open => true,
+            Registration::Closed => false,
+            Registration::First => {
+                self.conn().query_row("SELECT COUNT(*) FROM users", [], |r| r.get::<_, i64>(0))? == 0
+            }
+        })
+    }
+
+    /// How a user's password is stretched. For a name nobody has, the answer
+    /// is made up (the same each time), so the reply does not reveal which
+    /// usernames exist.
+    pub fn kdf_params(&self, username: &str) -> Result<KdfParams> {
+        let username = normalize_username(username)?;
+        let conn = self.conn();
+        let stored: Option<String> =
+            conn.query_row("SELECT kdf FROM users WHERE username = ?1", params![username], |r| r.get(0)).optional()?;
+        if let Some(kdf) = stored {
+            return serde_json::from_str(&kdf).map_err(|e| StoreError::Internal(e.to_string()));
+        }
+        let secret: Vec<u8> = conn.query_row("SELECT value FROM settings WHERE name = 'secret'", [], |r| r.get(0))?;
+        let salt = Sha256::new().chain_update(&secret).chain_update(username.as_bytes()).finalize();
+        Ok(KdfParams::with_salt(&salt[..16]))
+    }
+
+    pub fn login(&self, request: &LoginRequest) -> Result<LoginResponse> {
+        let username = normalize_username(&request.username).map_err(|_| StoreError::Unauthorized)?;
+        let auth_key = crypto::decode_key(&request.auth_key).map_err(|_| StoreError::Unauthorized)?;
+        let conn = self.conn();
+        let user: Option<(i64, Vec<u8>, String)> = conn
+            .query_row(
+                "SELECT id, auth_hash, wrapped_master_key FROM users WHERE username = ?1",
+                params![username],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            )
+            .optional()?;
+        let Some((user_id, auth_hash, wrapped_master_key)) = user else {
+            return Err(StoreError::Unauthorized);
+        };
+        if !bool::from(hash(&auth_key).ct_eq(auth_hash.as_slice())) {
+            return Err(StoreError::Unauthorized);
+        }
+        let token = crypto::generate_key().map_err(|e| StoreError::Internal(e.to_string()))?;
+        conn.execute(
+            "INSERT INTO sessions (token_hash, user_id, created_at) VALUES (?1, ?2, ?3)",
+            params![hash(&token).to_vec(), user_id, now()],
+        )?;
+        Ok(LoginResponse { token: crypto::encode(&token), wrapped_master_key })
+    }
+
+    /// The account a session token belongs to.
+    pub fn authenticate(&self, token: &str) -> Result<i64> {
+        let token = crypto::decode_key(token).map_err(|_| StoreError::Unauthorized)?;
+        self.conn()
+            .query_row("SELECT user_id FROM sessions WHERE token_hash = ?1", params![hash(&token).to_vec()], |r| {
+                r.get(0)
+            })
+            .optional()?
+            .ok_or(StoreError::Unauthorized)
+    }
+
+    pub fn logout(&self, token: &str) -> Result<()> {
+        if let Ok(token) = crypto::decode_key(token) {
+            self.conn().execute("DELETE FROM sessions WHERE token_hash = ?1", params![hash(&token).to_vec()])?;
+        }
+        Ok(())
+    }
+
+    /// One round of sync, all or nothing.
+    ///
+    /// A change is applied only if the item is still at the revision the
+    /// client based it on. Otherwise it is refused and the current version is
+    /// returned, for the client to merge or to keep both.
+    pub fn sync(&self, user_id: i64, request: &SyncRequest) -> Result<SyncResponse> {
+        let mut conn = self.conn();
+        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let mut seq: u64 = tx.query_row("SELECT seq FROM users WHERE id = ?1", params![user_id], |r| r.get(0))?;
+        let mut response = SyncResponse::default();
+
+        {
+            let mut newer =
+                tx.prepare("SELECT id, rev, deleted, blob FROM items WHERE user_id = ?1 AND rev > ?2 ORDER BY rev")?;
+            let rows = newer.query_map(params![user_id, request.since], row_to_item)?;
+            for item in rows {
+                response.items.push(item?);
+            }
+        }
+
+        for change in &request.changes {
+            if change.id.is_empty() || change.id.len() > 64 || !change.id.is_ascii() {
+                return Err(StoreError::Invalid("bad item id"));
+            }
+            let blob = if change.deleted {
+                Vec::new()
+            } else {
+                crypto::decode(&change.blob).map_err(|_| StoreError::Invalid("bad item blob"))?
+            };
+            let current: Option<(u64, bool, Vec<u8>)> = tx
+                .query_row(
+                    "SELECT rev, deleted, blob FROM items WHERE user_id = ?1 AND id = ?2",
+                    params![user_id, change.id],
+                    |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+                )
+                .optional()?;
+            let current_rev = current.as_ref().map_or(0, |c| c.0);
+
+            if current_rev == change.base_rev {
+                seq += 1;
+                tx.execute(
+                    "INSERT INTO items (user_id, id, rev, deleted, blob) VALUES (?1, ?2, ?3, ?4, ?5)
+                     ON CONFLICT (user_id, id) DO UPDATE SET rev = ?3, deleted = ?4, blob = ?5",
+                    params![user_id, change.id, seq, change.deleted, blob],
+                )?;
+                tx.execute(
+                    "INSERT INTO revisions (user_id, id, rev, deleted, blob, created_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+                    params![user_id, change.id, seq, change.deleted, blob, now()],
+                )?;
+                response.accepted.push(Accepted { id: change.id.clone(), rev: seq });
+                continue;
+            }
+            match current {
+                // The very same change again: its first answer got lost.
+                Some((rev, deleted, stored)) if deleted == change.deleted && stored == blob => {
+                    response.accepted.push(Accepted { id: change.id.clone(), rev });
+                }
+                Some((rev, deleted, stored)) => {
+                    let blob = crypto::encode(&stored);
+                    response.conflicts.push(ServerItem { id: change.id.clone(), rev, deleted, blob });
+                }
+                // The client believes we have this item and we do not.
+                None => response.conflicts.push(ServerItem {
+                    id: change.id.clone(),
+                    rev: 0,
+                    deleted: true,
+                    blob: String::new(),
+                }),
+            }
+        }
+
+        // An item accepted above is not news to the client that sent it.
+        response.items.retain(|item| !response.accepted.iter().any(|a| a.id == item.id));
+        tx.execute("UPDATE users SET seq = ?1 WHERE id = ?2", params![seq, user_id])?;
+        tx.commit()?;
+        response.cursor = seq;
+        Ok(response)
+    }
+
+    /// Every version of an item the server has ever accepted, newest first.
+    pub fn revisions(&self, user_id: i64, item_id: &str) -> Result<Vec<Revision>> {
+        let conn = self.conn();
+        let mut statement = conn.prepare(
+            "SELECT rev, deleted, blob, created_at FROM revisions WHERE user_id = ?1 AND id = ?2 ORDER BY rev DESC",
+        )?;
+        let rows = statement.query_map(params![user_id, item_id], |r| {
+            Ok(Revision {
+                rev: r.get(0)?,
+                deleted: r.get(1)?,
+                blob: crypto::encode(&r.get::<_, Vec<u8>>(2)?),
+                created_at: r.get(3)?,
+            })
+        })?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+}
+
+fn row_to_item(row: &rusqlite::Row<'_>) -> rusqlite::Result<ServerItem> {
+    Ok(ServerItem {
+        id: row.get(0)?,
+        rev: row.get(1)?,
+        deleted: row.get(2)?,
+        blob: crypto::encode(&row.get::<_, Vec<u8>>(3)?),
+    })
+}
+
+fn normalize_username(username: &str) -> Result<String> {
+    let name = username.trim().to_lowercase();
+    let allowed = |c: char| c.is_ascii_lowercase() || c.is_ascii_digit() || "._-@+".contains(c);
+    if name.is_empty() || name.len() > 64 || !name.chars().all(allowed) {
+        return Err(StoreError::Invalid("bad username"));
+    }
+    Ok(name)
+}
+
+fn hash(bytes: &[u8]) -> [u8; 32] {
+    Sha256::digest(bytes).into()
+}
+
+fn now() -> i64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_millis() as i64)
+}

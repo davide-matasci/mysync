@@ -1,0 +1,32 @@
+//! mysync core: the data model, the encryption and the sync logic.
+//!
+//! Everything a client must get exactly right lives here, once, and is used
+//! unchanged by the browser (as WebAssembly), by native apps and by the
+//! server's tests. The server itself only ever sees opaque encrypted blobs.
+
+pub mod crypto;
+pub mod merge;
+pub mod protocol;
+pub mod replica;
+#[cfg(target_arch = "wasm32")]
+mod wasm;
+
+pub use replica::{Content, Replica, SyncOutcome};
+
+#[derive(Debug, thiserror::Error)]
+pub enum Error {
+    #[error("wrong password or damaged data")]
+    Decrypt,
+    #[error("invalid data: {0}")]
+    Invalid(String),
+    #[error("no such item: {0}")]
+    NotFound(String),
+    #[error("a sync is already in progress")]
+    SyncInProgress,
+    #[error("no sync in progress")]
+    NoSyncInProgress,
+    #[error("no secure random numbers available")]
+    Random,
+}
+
+pub type Result<T> = std::result::Result<T, Error>;

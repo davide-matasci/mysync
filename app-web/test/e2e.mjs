@@ -1,0 +1,195 @@
+// End-to-end test: two browsers and a real server.
+//
+//   cargo build -p mysync-server && sh scripts/build-web.sh
+//   node app-web/test/e2e.mjs
+//
+// Set SHOTS to a folder to keep screenshots.
+import { spawn } from 'node:child_process'
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import assert from 'node:assert/strict'
+import { chromium } from 'playwright'
+
+const root = new URL('../..', import.meta.url).pathname
+const port = 18000 + Math.floor(Math.random() * 1000)
+const origin = `http://127.0.0.1:${port}`
+const dir = mkdtempSync(join(tmpdir(), 'mysync-e2e-'))
+const shots = process.env.SHOTS
+const binary = process.env.MYSYNC_BIN || join(root, 'target/debug/mysync')
+
+const server = spawn(binary, [], {
+  env: { ...process.env, MYSYNC_LISTEN: `127.0.0.1:${port}`, MYSYNC_DATA: join(dir, 'db.sqlite') },
+  stdio: ['ignore', 'inherit', 'inherit'],
+})
+for (let i = 0; ; i++) {
+  try {
+    if ((await fetch(`${origin}/v1/health`)).ok) break
+  } catch {}
+  if (i > 100) throw new Error('the server did not start')
+  await new Promise((r) => setTimeout(r, 100))
+}
+
+const browser = await chromium.launch()
+const password = 'correct horse battery'
+// Writes the editor's text into the store and waits until the server has everything.
+const saved = async (page) => {
+  await page.evaluate(async () => {
+    const notes = window.mysync.notes
+    notes.flush()
+    for (let i = 0; i < 100 && (notes.unsent || notes.syncing); i++) {
+      await notes.syncNow()
+      await new Promise((r) => setTimeout(r, 50))
+    }
+    if (notes.unsent) throw new Error('changes were not sent')
+  })
+  await page.locator('.status', { hasText: 'All changes saved' }).waitFor()
+}
+const noteTexts = (page) => page.evaluate(() => window.mysync.notes.list().map((n) => n.text).sort())
+const type = async (page, text) => {
+  await page.locator('.cm-content').click()
+  await page.keyboard.press('Control+End')
+  await page.keyboard.type(text)
+}
+// Changes the open note the way typing would: in the editor, then saved.
+const replace = (page, from, to) =>
+  page.evaluate(([from, to]) => {
+    const { notes, editor } = window.mysync
+    editor.merge(editor.text().replace(from, to))
+    notes.flush()
+  }, [from, to])
+const sync = (page) => page.evaluate(() => window.mysync.notes.syncNow())
+const eventually = async (check, what) => {
+  let last
+  for (let i = 0; i < 100; i++) {
+    try {
+      return await check()
+    } catch (error) {
+      last = error
+      await new Promise((r) => setTimeout(r, 100))
+    }
+  }
+  throw new Error(`${what}: ${last?.message}`)
+}
+
+async function device(name) {
+  const context = await browser.newContext({ viewport: { width: 1100, height: 700 } })
+  const page = await context.newPage()
+  page.on('pageerror', (error) => { throw new Error(`${name}: ${error.message}`) })
+  page.on('console', (m) => m.type() === 'error' && !/Failed to load resource|ERR_INTERNET_DISCONNECTED/.test(m.text()) && console.error(`${name} console:`, m.text()))
+  await page.goto(origin)
+  return { context, page }
+}
+
+try {
+  // Device A creates the account and a note.
+  const a = await device('A')
+  await a.page.getByRole('button', { name: 'Create an account' }).click()
+  await a.page.getByLabel('Username').fill('davide')
+  await a.page.getByLabel('Password', { exact: true }).fill(password)
+  await a.page.getByLabel('Repeat password').fill(password)
+  await a.page.getByRole('button', { name: 'Create account' }).click()
+  await a.page.getByRole('button', { name: 'New note' }).first().click()
+  await type(a.page, '# Shopping\nmilk\nbread\neggs\napples\n')
+  await saved(a.page)
+  if (shots) await a.page.screenshot({ path: join(shots, '1-note.png') })
+
+  // Registration closed itself after the first account.
+  assert.equal((await (await fetch(`${origin}/v1/info`)).json()).registration_open, false)
+
+  // Device B signs in and sees it.
+  const b = await device('B')
+  await b.page.getByLabel('Username').fill('Davide')
+  await b.page.getByLabel('Password', { exact: true }).fill(password)
+  await b.page.getByRole('button', { name: 'Sign in' }).click()
+  await b.page.locator('.notes .title', { hasText: 'Shopping' }).click()
+  assert.deepEqual(await noteTexts(b.page), ['# Shopping\nmilk\nbread\neggs\napples\n'])
+
+  // A wrong password is refused.
+  const c = await device('C')
+  await c.page.getByLabel('Username').fill('davide')
+  await c.page.getByLabel('Password', { exact: true }).fill('not the password')
+  await c.page.getByRole('button', { name: 'Sign in' }).click()
+  await c.page.getByText('Wrong username or password.').waitFor()
+  await c.context.close()
+
+  // A change on B shows up in A's open editor.
+  await type(b.page, 'cheese\n')
+  await saved(b.page)
+  await sync(a.page)
+  await eventually(async () => assert.match(await a.page.locator('.cm-content').innerText(), /cheese/), 'A sees the change from B')
+
+  // Offline edits to different lines are merged.
+  await a.context.setOffline(true)
+  await b.context.setOffline(true)
+  await replace(a.page, 'milk', 'oat milk')
+  await replace(b.page, 'apples', 'green apples')
+  await a.page.locator('.status[data-kind="waiting"]').waitFor()
+  await a.context.setOffline(false)
+  await b.context.setOffline(false)
+  await sync(a.page); await saved(a.page)
+  await sync(b.page); await saved(b.page)
+  await sync(a.page)
+  const merged = '# Shopping\noat milk\nbread\neggs\ngreen apples\ncheese\n'
+  await eventually(async () => assert.deepEqual(await noteTexts(a.page), [merged]), 'A has the merged note')
+  assert.deepEqual(await noteTexts(b.page), [merged])
+  await eventually(async () => assert.match(await b.page.locator('.cm-content').innerText(), /oat milk/), 'B shows the merge in its editor')
+
+  // Offline edits to the same line: both versions are kept.
+  await a.context.setOffline(true)
+  await b.context.setOffline(true)
+  await replace(a.page, 'bread', 'rye bread')
+  await replace(b.page, 'bread', 'white bread')
+  await a.context.setOffline(false)
+  await b.context.setOffline(false)
+  await sync(a.page); await saved(a.page)
+  await sync(b.page); await saved(b.page)
+  await sync(a.page)
+  await eventually(async () => assert.equal((await noteTexts(a.page)).length, 2), 'A has both versions')
+  const both = await noteTexts(a.page)
+  assert.deepEqual(both, await noteTexts(b.page))
+  assert.ok(both.some((t) => t.includes('rye bread')) && both.some((t) => t.includes('white bread')))
+  await b.page.locator('.badge', { hasText: 'Conflict copy' }).waitFor()
+  await b.page.locator('.notes li', { hasText: 'Conflict copy' }).locator('button').click()
+  await b.page.locator('.banner').waitFor()
+  if (shots) await b.page.screenshot({ path: join(shots, '2-conflict.png') })
+
+  // A reload keeps the session and the notes.
+  await a.page.reload()
+  await a.page.locator('.notes .title').first().waitFor()
+  assert.equal((await noteTexts(a.page)).length, 2)
+
+  // The history has the earlier versions and can restore one.
+  await a.page.locator('.notes li:not(:has(.badge)) button').first().click()
+  await a.page.getByRole('button', { name: 'History' }).click()
+  await eventually(async () => assert.ok((await a.page.locator('.versions li').count()) >= 3), 'history lists versions')
+  await a.page.locator('.versions li button').last().click()
+  assert.match(await a.page.locator('.preview').innerText(), /^# Shopping\nmilk/)
+  if (shots) await a.page.screenshot({ path: join(shots, '3-history.png') })
+  await a.page.getByRole('button', { name: 'Restore this version' }).click()
+  await saved(a.page)
+  assert.ok((await noteTexts(a.page)).includes('# Shopping\nmilk\nbread\neggs\napples\n'))
+
+  // Deleting on A removes it on B.
+  a.page.on('dialog', (dialog) => dialog.accept())
+  await a.page.getByRole('button', { name: 'Delete' }).click()
+  await saved(a.page)
+  await sync(b.page)
+  await eventually(async () => assert.equal((await noteTexts(b.page)).length, 1), 'B drops the deleted note')
+
+  // Phone-sized screen: list and note are separate views.
+  await b.page.setViewportSize({ width: 390, height: 780 })
+  if (shots) await b.page.screenshot({ path: join(shots, '4-phone.png') })
+
+  // A second tab takes over; the first one steps aside.
+  const second = await a.context.newPage()
+  await second.goto(origin)
+  await second.locator('.notes .title').first().waitFor()
+  await a.page.getByText('opened in another tab').waitFor()
+
+  console.log('e2e: all checks passed')
+} finally {
+  await browser.close()
+  server.kill()
+  rmSync(dir, { recursive: true, force: true })
+}

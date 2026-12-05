@@ -1,0 +1,157 @@
+//! Many devices, random edits, random network failures, against the real
+//! store. Whatever happens, every line anyone ever typed must still be there
+//! at the end, and all devices must end up with the same notes.
+
+use mysync_core::protocol::RegisterRequest;
+use mysync_core::Replica;
+use mysync_server::store::{Registration, Store};
+use serde_json::{json, Map, Value};
+use std::collections::BTreeMap;
+
+const KEY: [u8; 32] = [3; 32];
+
+struct Random(u64);
+
+impl Random {
+    fn next(&mut self) -> u64 {
+        self.0 ^= self.0 << 13;
+        self.0 ^= self.0 >> 7;
+        self.0 ^= self.0 << 17;
+        self.0
+    }
+    fn below(&mut self, n: usize) -> usize {
+        (self.next() % n as u64) as usize
+    }
+    fn chance(&mut self, percent: u64) -> bool {
+        self.next() % 100 < percent
+    }
+}
+
+fn account(store: &Store) -> i64 {
+    let kdf = mysync_core::crypto::KdfParams::with_salt(b"0123456789abcdef");
+    let auth_key = mysync_core::crypto::encode(&[1; 32]);
+    let request =
+        RegisterRequest { username: "u".into(), kdf, auth_key: auth_key.clone(), wrapped_master_key: "w".into() };
+    store.register(&request).unwrap();
+    let login = store.login(&mysync_core::protocol::LoginRequest { username: "u".into(), auth_key }).unwrap();
+    store.authenticate(&login.token).unwrap()
+}
+
+fn text(s: &str) -> Map<String, Value> {
+    json!({ "text": s }).as_object().unwrap().clone()
+}
+
+fn snapshot(replica: &Replica) -> BTreeMap<String, String> {
+    replica.list().into_iter().map(|i| (i.id, i.content.fields["text"].as_str().unwrap().to_string())).collect()
+}
+
+/// One sync; with `lose_response` the server applies it but the device never hears back.
+fn sync(replica: &mut Replica, store: &Store, user: i64, lose_response: bool) {
+    let request = replica.begin_sync().unwrap();
+    let response = store.sync(user, &request).unwrap();
+    if lose_response {
+        replica.abort_sync();
+    } else {
+        replica.finish_sync(&response).unwrap();
+    }
+}
+
+fn run(seed: u64, with_deletes: bool) {
+    let store = Store::in_memory(Registration::First).unwrap();
+    let user = account(&store);
+    let mut random = Random(seed);
+    let mut devices: Vec<Replica> = (0..3).map(|_| Replica::new(KEY)).collect();
+    let mut typed: Vec<String> = Vec::new();
+    let mut clock = 0;
+
+    for step in 0..400 {
+        clock += 1;
+        let d = random.below(devices.len());
+        let device = &mut devices[d];
+        let notes = device.list();
+        match random.below(10) {
+            0 => {
+                let line = format!("line-{seed}-{step}");
+                device.create("note", text(&format!("{line}\n")), clock).unwrap();
+                typed.push(line);
+            }
+            1..=5 if !notes.is_empty() => {
+                // Add a line somewhere in an existing note.
+                let note = &notes[random.below(notes.len())];
+                let mut lines: Vec<String> =
+                    note.content.fields["text"].as_str().unwrap().lines().map(String::from).collect();
+                let line = format!("line-{seed}-{step}");
+                lines.insert(random.below(lines.len() + 1), line.clone());
+                device.update(&note.id, text(&(lines.join("\n") + "\n")), clock).unwrap();
+                typed.push(line);
+            }
+            6 if with_deletes && !notes.is_empty() => {
+                device.delete(&notes[random.below(notes.len())].id, clock).unwrap();
+            }
+            _ => sync(device, &store, user, random.chance(20)),
+        }
+    }
+
+    // The network comes back; everyone syncs until nothing moves.
+    for _ in 0..20 {
+        for device in &mut devices {
+            sync(device, &store, user, false);
+        }
+        let settled = devices.iter().all(|d| d.unsent() == 0);
+        if settled && devices.iter().all(|d| snapshot(d) == snapshot(&devices[0])) {
+            break;
+        }
+    }
+    let first = snapshot(&devices[0]);
+    for device in &devices {
+        assert_eq!(device.unsent(), 0, "seed {seed}: everything was sent");
+        assert_eq!(snapshot(device), first, "seed {seed}: devices agree");
+    }
+    // A device signing in fresh sees the same.
+    let mut fresh = Replica::new(KEY);
+    sync(&mut fresh, &store, user, false);
+    assert_eq!(snapshot(&fresh), first, "seed {seed}: a new device agrees");
+
+    if !with_deletes {
+        let everything: String = first.values().cloned().collect();
+        for line in &typed {
+            assert!(everything.contains(&format!("{line}\n")), "seed {seed}: lost {line}");
+        }
+    }
+}
+
+#[test]
+fn no_typed_line_is_ever_lost() {
+    for seed in 1..=60 {
+        run(seed, false);
+    }
+}
+
+#[test]
+fn devices_agree_even_with_deletions() {
+    for seed in 100..=160 {
+        run(seed, true);
+    }
+}
+
+#[test]
+fn every_accepted_version_stays_in_the_history() {
+    let store = Store::in_memory(Registration::First).unwrap();
+    let user = account(&store);
+    let mut device = Replica::new(KEY);
+    let id = device.create("note", text("v1"), 1).unwrap();
+    sync(&mut device, &store, user, false);
+    device.update(&id, text("v2"), 2).unwrap();
+    sync(&mut device, &store, user, false);
+    device.delete(&id, 3).unwrap();
+    sync(&mut device, &store, user, false);
+
+    let history = store.revisions(user, &id).unwrap();
+    assert_eq!(history.len(), 3);
+    assert!(history[0].deleted);
+    let texts: Vec<String> = history[1..]
+        .iter()
+        .map(|r| device.decrypt(&id, &r.blob).unwrap().fields["text"].as_str().unwrap().to_string())
+        .collect();
+    assert_eq!(texts, ["v2", "v1"]);
+}

@@ -1,0 +1,25 @@
+[package]
+name = "mysync-core"
+description = "Data model, encryption and sync logic shared by every mysync client and the server"
+version.workspace = true
+edition.workspace = true
+
+[lib]
+crate-type = ["rlib", "cdylib"]
+
+[dependencies]
+argon2 = { version = "0.5", default-features = false, features = ["alloc"] }
+base64 = "0.22"
+chacha20poly1305 = "0.10"
+diffy = "0.4"
+getrandom = "0.2"
+hkdf = "0.12"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+thiserror = "2"
+zeroize = "1"
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+getrandom = { version = "0.2", features = ["js"] }
+wasm-bindgen = "=0.2.130"

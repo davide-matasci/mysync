@@ -1,0 +1,190 @@
+// The notes on this device: a thin wrapper around the core's replica that
+// stores what the core asks to have stored and runs the sync.
+
+import { Replica } from './core/mysync_core.js'
+import { api } from './api.js'
+
+const EDIT_SYNC_DELAY = 1500
+const IDLE_SYNC_INTERVAL = 20000
+
+export class Notes extends EventTarget {
+  /** @param {{ session: object, records: object, stored: Array }} options */
+  constructor({ session, records, stored }) {
+    super()
+    this.session = session
+    this.records = records
+    this.replica = new Replica(session.masterKey, JSON.stringify(stored))
+    this.syncing = false
+    this.again = false
+    this.timer = null
+    /** 'ok' | 'offline' | 'error' */
+    this.connection = 'ok'
+    this.problem = ''
+    this.writes = Promise.resolve()
+    /** Set by the interface: writes the editor's text into the replica. */
+    this.flush = () => {}
+    this.stopped = false
+  }
+
+  list() {
+    return JSON.parse(this.replica.list())
+      .filter((item) => item.content.type === 'note')
+      .map(toNote)
+      .sort((a, b) => b.updatedAt - a.updatedAt)
+  }
+
+  get(id) {
+    const item = this.replica.get(id)
+    return item ? toNote(JSON.parse(item)) : null
+  }
+
+  get unsent() {
+    return this.replica.unsent()
+  }
+
+  create(text = '') {
+    const id = this.replica.create('note', JSON.stringify({ text }), Date.now())
+    this.changed()
+    return id
+  }
+
+  setText(id, text) {
+    const item = this.replica.get(id)
+    if (!item) return
+    const fields = { ...JSON.parse(item).content.fields, text }
+    if (this.replica.update(id, JSON.stringify(fields), Date.now())) this.changed()
+  }
+
+  remove(id) {
+    this.replica.delete(id, Date.now())
+    this.changed()
+  }
+
+  /** Every version of a note the server has, newest first. */
+  async history(id) {
+    const revisions = JSON.parse(await api('GET', `/v1/items/${id}/revisions`, { token: this.session.token }))
+    return revisions.map((revision) => {
+      let text = null
+      if (!revision.deleted) {
+        try {
+          text = JSON.parse(this.replica.decrypt(id, revision.blob)).fields.text ?? ''
+        } catch {}
+      }
+      return { rev: revision.rev, at: revision.created_at, deleted: revision.deleted, text }
+    })
+  }
+
+  changed() {
+    this.persist()
+    this.emit('change')
+    this.syncSoon(EDIT_SYNC_DELAY)
+  }
+
+  /** Stores what the core wants stored, one batch after another. */
+  persist() {
+    const ops = JSON.parse(this.replica.drain_persist())
+    if (!ops.length) return this.writes
+    this.writes = this.writes
+      .then(() => this.records.apply(ops))
+      .catch((error) => {
+        this.connection = 'error'
+        this.problem = `Changes cannot be saved in this browser (${error?.message || error}).`
+        this.emit('status')
+      })
+    return this.writes
+  }
+
+  start() {
+    const wake = () => document.visibilityState === 'visible' && this.syncSoon(0)
+    document.addEventListener('visibilitychange', wake)
+    window.addEventListener('online', wake)
+    const interval = setInterval(wake, IDLE_SYNC_INTERVAL)
+    this.stop = () => {
+      this.stopped = true
+      clearTimeout(this.timer)
+      clearInterval(interval)
+      document.removeEventListener('visibilitychange', wake)
+      window.removeEventListener('online', wake)
+    }
+    this.syncSoon(0)
+  }
+
+  syncSoon(delay) {
+    if (this.stopped) return
+    clearTimeout(this.timer)
+    this.timer = setTimeout(() => this.syncNow(), delay)
+  }
+
+  async syncNow() {
+    if (this.stopped) return
+    if (this.syncing) {
+      this.again = true
+      return
+    }
+    this.syncing = true
+    this.emit('status')
+    try {
+      this.flush()
+      const request = this.replica.begin_sync()
+      let response
+      try {
+        response = await api('POST', '/v1/sync', { token: this.session.token, body: request })
+      } catch (error) {
+        // Nothing is lost: every change stays marked as unsent.
+        this.replica.abort_sync()
+        if (error.status === 401) {
+          this.emit('signedout')
+          return
+        }
+        this.connection = error.status === 0 ? 'offline' : 'error'
+        this.problem = error.message
+        return
+      }
+      // Anything typed while the request was under way belongs to the merge.
+      this.flush()
+      const outcome = JSON.parse(this.replica.finish_sync(response))
+      await this.persist()
+      if (this.connection !== 'error' || !this.problem.startsWith('Changes cannot be saved')) {
+        this.connection = 'ok'
+        this.problem = ''
+      }
+      if (outcome.more_to_push) this.again = true
+      this.emit('synced', outcome)
+    } catch (error) {
+      this.connection = 'error'
+      this.problem = String(error?.message || error)
+    } finally {
+      this.syncing = false
+      this.emit('status')
+      if (this.again) {
+        this.again = false
+        this.syncSoon(0)
+      }
+    }
+  }
+
+  emit(type, detail) {
+    this.dispatchEvent(new CustomEvent(type, { detail }))
+  }
+}
+
+function toNote(item) {
+  const text = item.content.fields.text ?? ''
+  return {
+    id: item.id,
+    text,
+    title: titleOf(text),
+    updatedAt: item.content.updated_at,
+    conflictOf: item.content.conflict_of ?? null,
+    unsent: item.dirty,
+  }
+}
+
+/** The first line with something on it, without Markdown markers. */
+export function titleOf(text) {
+  for (const line of text.split('\n')) {
+    const title = line.replace(/^[\s#>*\-+]+/, '').trim()
+    if (title) return title.slice(0, 120)
+  }
+  return 'Untitled'
+}
