@@ -1,0 +1,90 @@
+#!/bin/sh
+# Updates the mysync server to the latest release, keeping the previous
+# binary for a rollback.
+#   sh /opt/mysync/update.sh            # update if a newer release exists
+#   sh /opt/mysync/update.sh rollback   # go back to the previous binary
+#
+# Steps: download and verify the latest binary, back up the database, swap
+# the binary (the old one becomes mysync.old), restart, wait for the server
+# to answer. If it doesn't within 30s, the old binary is put back.
+# run.sh must be running: it starts the new binary after the restart.
+set -eu
+REPO="${MYSYNC_REPO:-davide-matasci/mysync}"
+APP=/opt/mysync
+DATA=/var/lib/mysync
+BACKUPS="$DATA/backups"
+PIDFILE="$DATA/mysync.pid"
+BASE="https://github.com/$REPO/releases/latest/download"
+FILE="mysync-linux-$(uname -m)"
+
+say() { echo "update: $*"; }
+die() { echo "update: $*" >&2; exit 1; }
+
+[ -f "$DATA/env" ] && { set -a; . "$DATA/env"; set +a; }
+export MYSYNC_DATA="${MYSYNC_DATA:-$DATA/mysync.sqlite}"
+LISTEN="${MYSYNC_LISTEN:-127.0.0.1:8080}"
+
+restart() { [ -s "$PIDFILE" ] && kill "$(cat "$PIDFILE")" 2>/dev/null || true; }
+
+healthy() {
+  i=0
+  sleep 3
+  while [ $i -lt 30 ]; do
+    wget -q -O /dev/null "http://$LISTEN/v1/health" 2>/dev/null && return 0
+    i=$((i + 1)); sleep 1
+  done
+  return 1
+}
+
+swap_back() {
+  [ -f "$APP/mysync.old" ] || die "no previous binary ($APP/mysync.old)"
+  mv "$APP/mysync" "$APP/mysync.failed"
+  mv "$APP/mysync.old" "$APP/mysync"
+  mv "$APP/mysync.failed" "$APP/mysync.old"
+  restart
+  healthy && say "back on $("$APP/mysync" --version)" || die "the server doesn't answer after the rollback either: see $DATA/mysync.log"
+}
+
+[ -s "$PIDFILE" ] && kill -0 "$(cat "$PIDFILE")" 2>/dev/null || die "the server isn't running: start it with run.sh first"
+
+if [ "${1:-}" = rollback ]; then
+  swap_back
+  exit 0
+fi
+
+cd "$APP"
+say "downloading $BASE/$FILE"
+wget -q -O mysync.new "$BASE/$FILE" || die "download failed"
+wget -q -O mysync.new.sha256 "$BASE/$FILE.sha256" || die "download of the checksum failed"
+expected="$(cut -d' ' -f1 mysync.new.sha256)"
+actual="$(sha256sum mysync.new | cut -d' ' -f1)"
+rm -f mysync.new.sha256
+[ "$expected" = "$actual" ] || { rm -f mysync.new; die "the download is damaged (checksum mismatch)"; }
+chmod +x mysync.new
+
+current="$("$APP/mysync" --version)"
+latest="$(./mysync.new --version)" || { rm -f mysync.new; die "the new binary doesn't run here"; }
+if [ "$current" = "$latest" ]; then
+  rm -f mysync.new
+  say "already up to date: $current"
+  exit 0
+fi
+say "installed: $current"
+say "latest:    $latest"
+
+mkdir -p "$BACKUPS"
+backup="$BACKUPS/mysync-$(date +%Y%m%d-%H%M%S).sqlite"
+"$APP/mysync" backup "$backup" >/dev/null || { rm -f mysync.new; die "database backup failed; nothing was changed"; }
+say "database backed up to $backup"
+ls -1t "$BACKUPS"/mysync-*.sqlite 2>/dev/null | tail -n +6 | xargs -r rm -f
+
+mv mysync mysync.old
+mv mysync.new mysync
+restart
+if healthy; then
+  say "done: now on $latest (previous binary kept; 'update.sh rollback' goes back)"
+else
+  echo "update: the new version doesn't answer; rolling back (log: $DATA/mysync.log)" >&2
+  swap_back
+  exit 1
+fi

@@ -113,6 +113,14 @@ impl Store {
         self.conn.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 
+    /// Writes a consistent copy of the whole database to `path`. Safe while
+    /// the server is running, from this or from another process.
+    pub fn backup(&self, path: &Path) -> Result<()> {
+        let path = path.to_str().ok_or(StoreError::Invalid("bad path"))?;
+        self.conn().execute("VACUUM INTO ?1", params![path])?;
+        Ok(())
+    }
+
     pub fn register(&self, request: &RegisterRequest) -> Result<()> {
         let username = normalize_username(&request.username)?;
         let auth_key = crypto::decode_key(&request.auth_key).map_err(|_| StoreError::Invalid("bad auth key"))?;

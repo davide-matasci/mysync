@@ -23,16 +23,19 @@ jobs:
           rustup toolchain install stable --profile minimal --target x86_64-unknown-linux-musl && rustup default stable
       - uses: Swatinem/rust-cache@v2
       - name: Build
+        env:
+          MYSYNC_COMMIT: ${{ github.sha }}
         run: |
           cargo build --release -p mysync-server --target x86_64-unknown-linux-musl
           cp target/x86_64-unknown-linux-musl/release/mysync mysync-linux-x86_64
           file mysync-linux-x86_64
-          ./mysync-linux-x86_64 --help
+          ./mysync-linux-x86_64 --version
       - name: Check that it starts and answers
         run: |
           MYSYNC_DATA="$RUNNER_TEMP/check.sqlite" MYSYNC_LISTEN=127.0.0.1:8099 ./mysync-linux-x86_64 &
           for i in $(seq 1 50); do curl -fs http://127.0.0.1:8099/v1/health && break; sleep 0.2; done
           curl -fs http://127.0.0.1:8099/v1/info
+          MYSYNC_DATA="$RUNNER_TEMP/check.sqlite" ./mysync-linux-x86_64 backup "$RUNNER_TEMP/copy.sqlite"
       - name: Release
         env:
           GH_TOKEN: ${{ github.token }}

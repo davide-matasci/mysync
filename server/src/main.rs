@@ -4,6 +4,11 @@ use std::sync::Arc;
 
 const HELP: &str = "mysync server
 
+  mysync                 run the server
+  mysync backup FILE     write a consistent copy of the database to FILE
+                         (works while the server is running)
+  mysync --version
+
 Settings (environment variables):
   MYSYNC_LISTEN        address to listen on            (default 127.0.0.1:8080)
   MYSYNC_DATA          path of the database file       (default ./mysync.sqlite)
@@ -19,12 +24,23 @@ Put it behind a reverse proxy that provides HTTPS.";
 
 #[tokio::main]
 async fn main() {
-    if std::env::args().nth(1).is_some() {
-        println!("{HELP}");
-        return;
+    let version = format!("{} ({})", env!("CARGO_PKG_VERSION"), option_env!("MYSYNC_COMMIT").unwrap_or("local build"));
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let data = PathBuf::from(std::env::var("MYSYNC_DATA").unwrap_or_else(|_| "mysync.sqlite".into()));
+    match args.iter().map(String::as_str).collect::<Vec<_>>().as_slice() {
+        [] => {}
+        ["--version"] => return println!("mysync {version}"),
+        ["backup", file] => {
+            if !data.exists() {
+                exit(&format!("no database at {}", data.display()));
+            }
+            let store = Store::open(&data, Registration::Closed).unwrap_or_else(|e| exit(&format!("{e:?}")));
+            store.backup(std::path::Path::new(file)).unwrap_or_else(|e| exit(&format!("backup failed: {e:?}")));
+            return println!("backup written to {file}");
+        }
+        _ => return println!("{HELP}"),
     }
     let listen = std::env::var("MYSYNC_LISTEN").unwrap_or_else(|_| "127.0.0.1:8080".into());
-    let data = PathBuf::from(std::env::var("MYSYNC_DATA").unwrap_or_else(|_| "mysync.sqlite".into()));
     let registration = match std::env::var("MYSYNC_REGISTRATION").as_deref() {
         Ok("open") => Registration::Open,
         Ok("closed") => Registration::Closed,
@@ -44,10 +60,15 @@ async fn main() {
     let listener = tokio::net::TcpListener::bind(&listen)
         .await
         .unwrap_or_else(|e| exit(&format!("cannot listen on {listen}: {e}")));
-    println!("mysync {} listening on http://{listen}, data in {}", env!("CARGO_PKG_VERSION"), data.display());
+    println!("mysync {version} listening on http://{listen}, data in {}", data.display());
 
+    // Finish the requests under way, then stop, on Ctrl-C or `kill`.
     let shutdown = async {
-        let _ = tokio::signal::ctrl_c().await;
+        let mut terminate = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()).expect("signals");
+        tokio::select! {
+            _ = tokio::signal::ctrl_c() => {}
+            _ = terminate.recv() => {}
+        }
     };
     if let Err(e) = axum::serve(listener, router(Arc::new(store), &origins)).with_graceful_shutdown(shutdown).await {
         exit(&format!("server stopped: {e}"));
