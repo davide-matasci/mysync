@@ -95,10 +95,9 @@ alike. It keeps nothing in the browser; closing the page signs it out.
 Changing the password there signs every device out; the notes web app can
 also change it, and stays signed in.
 
-**Publishing.** On every change to `main`, the `Web app` workflow pushes
-the built site to a repository of its own, whose GitHub Pages site
-serves it (see the top of `.github/workflows/web.yml` for the one-time
-setup).
+**Publishing.** On every change to `main`, the `Web app` workflow publishes
+the built site as this repository's GitHub Pages site (see the top of
+`.github/workflows/web.yml` for the one-time setup).
 
 ## Changes
 
