@@ -56,3 +56,4 @@ jobs:
           (cd app-web && npx playwright install --with-deps chromium)
           MYSYNC_BIN=target/release/mysync node app-web/test/e2e.mjs
           MYSYNC_BIN=target/release/mysync node app-web/test/vault-e2e.mjs
+          MYSYNC_BIN=target/release/mysync node app-web/test/account-e2e.mjs

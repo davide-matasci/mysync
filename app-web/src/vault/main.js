@@ -1,7 +1,9 @@
 import init, { locked_logout_request } from '../core/mysync_core.js'
 import { signInLocked, unlockSession, endSession } from '../account.js'
-import { send, serverUrl } from '../api.js'
+import { signInForm } from '../account-forms.js'
+import { send } from '../api.js'
 import { h } from '../dom.js'
+import { accountHref, appMenu } from '../menu.js'
 import { deleteRecords, openRecords } from '../storage.js'
 import { claimTab, releaseTab } from '../tab.js'
 import { Vault, generatePassword, readLogins, totpCode } from './vault.js'
@@ -47,50 +49,18 @@ async function boot() {
 const secretInput = (props = {}) => h('input', { type: 'password', autocomplete: 'off', autocapitalize: 'none', spellcheck: 'false', 'data-1p-ignore': true, 'data-lpignore': 'true', ...props })
 
 function showSignIn(last, notice = '') {
-  const server = h('input', { type: 'url', name: 'server', inputmode: 'url', autocapitalize: 'none', spellcheck: 'false', required: true, placeholder: 'https://sync.example.org', value: last?.server || DEFAULT_SERVER })
-  const name = h('input', { type: 'text', name: 'username', autocomplete: 'username', autocapitalize: 'none', spellcheck: 'false', required: true, value: last?.username || '' })
-  const password = h('input', { type: 'password', name: 'password', autocomplete: 'current-password', required: true })
-  const code = h('input', { type: 'text', name: 'code', inputmode: 'numeric', autocomplete: 'one-time-code', maxlength: '7', placeholder: '123456', autocapitalize: 'none', spellcheck: 'false' })
-  const codeRow = h('label.hidden', {}, 'Code from your authenticator app', code)
-  const message = h('p.message', { role: 'status' }, notice)
-  const submit = h('button.primary', { type: 'submit' }, 'Sign in')
-
-  async function onsubmit(event) {
-    event.preventDefault()
-    submit.disabled = true
-    message.textContent = 'Signing in…'
-    try {
-      const { session, locked } = await signInLocked(serverUrl(server.value), name.value, password.value, code.value)
+  show(signInForm({
+    here: 'vault',
+    title: 'myvault',
+    intro: 'Your passwords, kept in your mysync account. Sign in with the same server, username and password as for your notes.',
+    last,
+    notice,
+    async enter(server, username, password, code) {
+      const { session, locked } = await signInLocked(server, username, password, code)
       saveLocked(locked)
       await openVault(session, locked)
-    } catch (error) {
-      submit.disabled = false
-      if (error?.data?.code_required || error?.data?.wrong_code) {
-        // The password was right; what is missing is the second step.
-        codeRow.classList.remove('hidden')
-        message.textContent = error.data.wrong_code ? 'That code is not right, or was used already. Wait for the next one.' : 'Enter the code from your authenticator app.'
-        code.value = ''
-        code.focus()
-        return
-      }
-      codeRow.classList.add('hidden')
-      message.textContent = error?.status === 401 || /wrong password/i.test(error?.message) ? 'Wrong username or password.' : error?.message || String(error)
-    }
-  }
-
-  show(
-    h('form.signin', { onsubmit },
-      h('h1', {}, 'myvault'),
-      h('p.hint', {}, 'Your passwords, kept in your mysync account. Sign in with the same server, username and password as for your notes.'),
-      h('label', {}, 'Server', server),
-      h('label', {}, 'Username', name),
-      h('label', {}, 'Password', password),
-      codeRow,
-      submit,
-      message,
-    ),
-  )
-  ;(!server.value ? server : name.value ? password : name).focus()
+    },
+  }))
 }
 
 /** Signed in, and locked: the password opens the vault, without asking the server. */
@@ -137,7 +107,7 @@ function showUnlock(locked, notice = '') {
 /** Signing out: nothing of the account stays in this browser but its address and name. */
 async function forget(locked) {
   saveLocked({ server: locked.server, username: locked.username })
-  await deleteRecords(locked).catch(() => {})
+  await deleteRecords(locked, 'myvault').catch(() => {})
 }
 
 async function openVault(session, locked) {
@@ -146,7 +116,7 @@ async function openVault(session, locked) {
   let records
   let vault
   try {
-    records = await openRecords(session)
+    records = await openRecords(session, 'myvault')
     vault = new Vault({ session, records, stored: await records.all() })
   } catch (error) {
     records?.close()
@@ -185,6 +155,7 @@ async function openVault(session, locked) {
     h('aside.sidebar', {},
       h('header.bar', {}, search, h('button.primary', { type: 'button', onclick: () => edit(null) }, 'New login')),
       list,
+      appMenu('vault', session),
       h('footer.bar', {}, status, h('span.spacer'), h('button.link', { type: 'button', onclick: () => lock() }, 'Lock'), h('button.link', { type: 'button', onclick: () => showSettings() }, 'Settings')),
     ),
     pane,
@@ -507,7 +478,7 @@ async function openVault(session, locked) {
         h('div.option', {}, h('span', {}, h('strong', {}, 'Export all logins'), h('span.hint', {}, 'A .csv file that other password managers can read. Every password is in it, readable by anyone who opens it.'))),
         h('button', { type: 'button', onclick: () => { close(); exportLogins() } }, 'Export…'),
         h('hr'),
-        h('p.hint', {}, 'The vault locks after 5 minutes without use, and whenever the page is closed or reloaded. Your password and two-step sign-in are those of your mysync account; change them in mysync.'),
+        h('p.hint', {}, 'The vault locks after 5 minutes without use, and whenever the page is closed or reloaded. Your password and two-step sign-in are those of your mysync account; change them ', h('a', { href: accountHref(session) }, 'on the account page'), '.'),
         h('hr'),
         h('p.hint', {}, 'Signed in as ', h('strong', {}, session.username), ' on ', new URL(session.server).host),
         h('button', { type: 'button', onclick: () => { close(); signOut() } }, 'Sign out'),
@@ -634,7 +605,7 @@ async function openVault(session, locked) {
   claimTab(session, async () => {
     await shut()
     show(h('div.signin', {}, h('h1', {}, 'myvault'), h('p', {}, 'myvault was opened in another tab, which has taken over.'), h('button.primary', { type: 'button', onclick: () => location.reload() }, 'Use it here')))
-  })
+  }, 'myvault')
 
   show(shell)
   select(null)

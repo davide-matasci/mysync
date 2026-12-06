@@ -28,7 +28,7 @@ const types = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/cs
 let webDown = false
 const web = createServer((request, response) => {
   if (webDown) return request.socket.destroy()
-  const path = normalize(new URL(request.url, origin).pathname).replace(/^\/$/, '/index.html')
+  const path = normalize(new URL(request.url, origin).pathname).replace(/\/$/, '/index.html')
   try {
     const body = readFileSync(join(root, 'app-web/dist', path))
     response.writeHead(200, { 'content-type': types[extname(path)] || 'application/octet-stream' }).end(body)
@@ -103,7 +103,7 @@ async function device(name) {
   const page = await context.newPage()
   page.on('pageerror', (error) => { throw new Error(`${name}: ${error.message}`) })
   page.on('console', (m) => m.type() === 'error' && !/Failed to load resource|ERR_INTERNET_DISCONNECTED/.test(m.text()) && console.error(`${name} console:`, m.text()))
-  await page.goto(origin)
+  await page.goto(`${origin}/notes/`)
   return { context, page }
 }
 
@@ -653,12 +653,12 @@ try {
   await a.context.setOffline(false)
   await saved(a.page)
   // Installable: the page names a manifest, and the manifest an icon.
-  const manifest = await (await fetch(`${origin}/manifest.webmanifest`)).json()
-  assert.equal((await fetch(`${origin}/${manifest.icons[1].src}`)).status, 200)
+  const manifest = await (await fetch(`${origin}/notes/manifest.webmanifest`)).json()
+  assert.equal((await fetch(`${origin}/notes/${manifest.icons[1].src}`)).status, 200)
 
   // A second tab takes over; the first one steps aside.
   const second = await a.context.newPage()
-  await second.goto(origin)
+  await second.goto(`${origin}/notes/`)
   await second.locator('.notes .title').first().waitFor()
   await a.page.getByText('opened in another tab').waitFor()
 

@@ -2,11 +2,13 @@
 // connection. Only the app's own files pass through here: the notes are in
 // the browser's database already, and requests to the server are left alone.
 //
-// The build fills in BUILD and FILES; the page comes first in FILES.
+// The build fills in APP, BUILD and FILES; the page comes first in FILES.
+// The apps are folders of one site, so each names its copies after itself.
+const APP = '__APP__'
 const BUILD = '__BUILD__'
 const FILES = ['__FILES__']
 
-const cache = `mysync-${BUILD}`
+const cache = `${APP}-${BUILD}`
 const page = new URL('./', self.location).href
 const kept = new Set(FILES.map((file) => new URL(file, self.location).href))
 
@@ -26,7 +28,7 @@ self.addEventListener('activate', (event) => {
   event.waitUntil(
     (async () => {
       for (const name of await caches.keys()) {
-        if (name.startsWith('mysync-') && name !== cache) await caches.delete(name)
+        if (name.startsWith(`${APP}-`) && name !== cache) await caches.delete(name)
       }
       await self.clients.claim()
     })(),

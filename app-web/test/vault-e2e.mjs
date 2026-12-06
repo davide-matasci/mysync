@@ -1,5 +1,6 @@
-// End-to-end test of the password vault: the notes app and the vault on two
-// origins of their own, and a real server on a third, as in production.
+// End-to-end test of the password vault: the notes app and the vault as two
+// folders of one site, and a real server on an origin of its own, as in
+// production.
 //
 //   cargo build -p mysync-server && sh scripts/build-web.sh
 //   node app-web/test/vault-e2e.mjs
@@ -17,8 +18,9 @@ import { chromium } from 'playwright'
 const root = new URL('../..', import.meta.url).pathname
 const port = 19000 + Math.floor(Math.random() * 900)
 const api = `http://127.0.0.1:${port}`
-const notesOrigin = `http://localhost:${port + 1000}`
-const vaultOrigin = `http://localhost:${port + 2000}`
+const site = `http://localhost:${port + 1000}`
+const notesOrigin = `${site}/notes/`
+const vaultOrigin = `${site}/vault/`
 const dir = mkdtempSync(join(tmpdir(), 'mysync-vault-e2e-'))
 const shots = process.env.SHOTS
 const binary = process.env.MYSYNC_BIN || join(root, 'target/debug/mysync')
@@ -29,7 +31,7 @@ let webDown = false
 const serve = (folder, origin) =>
   createServer((request, response) => {
     if (webDown) return request.socket.destroy()
-    const path = normalize(new URL(request.url, origin).pathname).replace(/^\/$/, '/index.html')
+    const path = normalize(new URL(request.url, origin).pathname).replace(/\/$/, '/index.html')
     try {
       const body = readFileSync(join(root, 'app-web', folder, path))
       response.writeHead(200, { 'content-type': types[extname(path)] || 'application/octet-stream' }).end(body)
@@ -37,10 +39,10 @@ const serve = (folder, origin) =>
       response.writeHead(404).end()
     }
   }).listen(Number(new URL(origin).port), '127.0.0.1')
-const webs = [serve('dist', notesOrigin), serve('dist-vault', vaultOrigin)]
+const webs = [serve('dist', site)]
 
 const server = spawn(binary, [], {
-  env: { ...process.env, MYSYNC_LISTEN: `127.0.0.1:${port}`, MYSYNC_DATA: join(dir, 'db.sqlite'), MYSYNC_ORIGINS: `${notesOrigin},${vaultOrigin}` },
+  env: { ...process.env, MYSYNC_LISTEN: `127.0.0.1:${port}`, MYSYNC_DATA: join(dir, 'db.sqlite'), MYSYNC_ORIGINS: site },
   stdio: ['ignore', 'inherit', 'inherit'],
 })
 for (let i = 0; ; i++) {
@@ -76,7 +78,7 @@ const codeAt = (ms) => {
 
 async function device(name, origin) {
   const context = await browser.newContext({ viewport: { width: 1100, height: 700 }, acceptDownloads: true })
-  await context.grantPermissions(['clipboard-read', 'clipboard-write'], { origin })
+  await context.grantPermissions(['clipboard-read', 'clipboard-write'], { origin: site })
   const page = await context.newPage()
   page.on('pageerror', (error) => { throw new Error(`${name}: ${error.message}`) })
   page.on('console', (m) => m.type() === 'error' && !/Failed to load resource|ERR_INTERNET_DISCONNECTED/.test(m.text()) && console.error(`${name} console:`, m.text()))
@@ -270,9 +272,9 @@ try {
   }
 
   // Installable: the page names a manifest, and the manifest an icon.
-  const manifest = await (await fetch(`${vaultOrigin}/manifest.webmanifest`)).json()
+  const manifest = await (await fetch(`${vaultOrigin}manifest.webmanifest`)).json()
   assert.equal(manifest.name, 'myvault')
-  assert.equal((await fetch(`${vaultOrigin}/${manifest.icons[1].src}`)).status, 200)
+  assert.equal((await fetch(`${vaultOrigin}${manifest.icons[1].src}`)).status, 200)
 
   // Signing out leaves nothing of the account's data in the browser.
   await b.page.getByRole('button', { name: 'Settings' }).click()

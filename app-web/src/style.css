@@ -68,6 +68,12 @@ input {
 .signin h1 { margin: 0 0 0.5rem; font-size: 1.8rem; letter-spacing: -0.02em; }
 .signin label { display: flex; flex-direction: column; gap: 0.25rem; font-size: 0.9rem; color: var(--muted); }
 .signin input { font-size: 1rem; color: var(--text); }
+/* The menu of the apps (menu.js). */
+nav.apps { display: flex; flex-wrap: wrap; gap: 0.3rem 1.1rem; font-size: 0.85rem; }
+nav.apps a { color: var(--muted); text-decoration: none; }
+nav.apps a:hover { color: var(--accent); text-decoration: underline; }
+nav.apps a[aria-current] { color: var(--text); font-weight: 600; }
+.sidebar nav.apps { padding: 0.55rem 0.75rem; border-top: 1px solid var(--line); }
 .hint { font-size: 0.85rem; color: var(--muted); margin: 0; }
 .message { min-height: 1.5em; margin: 0; color: var(--danger); font-size: 0.9rem; }
 
