@@ -179,6 +179,18 @@ final class NotesModel: ObservableObject {
         settings = replica.settings()
     }
 
+    /// What importing a backup the core has read would do, in words.
+    func importSummary(_ backup: Backup) -> ImportSummary {
+        replica.importSummary(backup: backup)
+    }
+
+    /// Brings in the backup's notes that are not here yet; says how many.
+    func importNotes(_ backup: Backup) -> UInt32 {
+        var count: UInt32 = 0
+        change { count = try replica.importNotes(backup: backup) }
+        return count
+    }
+
     /// Every note that is not in the bin as a zip of Markdown files; the
     /// core says what is in it. Nothing in it is encrypted.
     func exportZip() -> Data {

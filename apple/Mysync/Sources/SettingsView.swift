@@ -16,6 +16,10 @@ struct SettingsView: View {
     @State private var confirmingSignOut = false
     /// The copy of all notes about to be saved, while the system asks where.
     @State private var export: ZipFile?
+    @State private var choosingBackup = false
+    /// A backup that has been read, while the screen says what is in it.
+    @State private var found: FoundBackup?
+    @State private var importProblem: String?
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
@@ -44,10 +48,17 @@ struct SettingsView: View {
                         Label("Export all notes", systemImage: "square.and.arrow.up")
                     }
                     .disabled(notes.notes.isEmpty)
+                    Button { choosingBackup = true } label: {
+                        Label("Import from Standard Notes", systemImage: "square.and.arrow.down")
+                    }
+                    // On the row, not the form: the form already has the sheet that saves the export.
+                    .fileImporter(isPresented: $choosingBackup, allowedContentTypes: [.zip, .plainText, .json]) { result in
+                        if case let .success(url) = result { read(url) }
+                    }
                 } header: {
                     Text("Backup")
                 } footer: {
-                    Text("A zip with one Markdown file per note, readable without mysync. Keep one somewhere that is not this phone or your server.")
+                    Text("The export is a zip with one Markdown file per note, readable without mysync; keep one somewhere that is not this phone or your server. To import, choose a decrypted Standard Notes backup: the zip, or the “Standard Notes Backup and Import File.txt” inside it.")
                 }
                 Section {
                     NavigationLink {
@@ -116,7 +127,35 @@ struct SettingsView: View {
                 case let .failure(error): finished("The export could not be saved (\(error.localizedDescription)).")
                 }
             }
+            .sheet(item: $found) { found in
+                ImportView(summary: found.summary) {
+                    let added = notes.importNotes(found.backup)
+                    finished("Imported \(howMany(added)).")
+                }
+            }
+            .alert("Import", isPresented: Binding(get: { importProblem != nil }, set: { if !$0 { importProblem = nil } })) {
+                Button("OK") {}
+            } message: {
+                Text(importProblem ?? "")
+            }
             .task { await checkTwoStep() }
+        }
+    }
+
+    /// Reads the chosen file; what it holds and what would come of it is the core's to say.
+    private func read(_ url: URL) {
+        Task {
+            do {
+                let backup = try await Task.detached {
+                    // A file from the Files app is only readable between these two calls.
+                    let scoped = url.startAccessingSecurityScopedResource()
+                    defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+                    return try readBackup(file: Data(contentsOf: url), now: now())
+                }.value
+                found = FoundBackup(backup: backup, summary: notes.importSummary(backup))
+            } catch {
+                importProblem = words(error)
+            }
         }
     }
 
@@ -131,6 +170,51 @@ struct SettingsView: View {
         } catch {
             twoStepProblem = "Two-step sign-in cannot be checked right now (\(words(error)))."
         }
+    }
+}
+
+private struct FoundBackup: Identifiable {
+    let id = UUID()
+    let backup: Backup
+    let summary: ImportSummary
+}
+
+/// Says what is in a backup, and imports it once that is confirmed.
+private struct ImportView: View {
+    let summary: ImportSummary
+    let confirm: () -> Void
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    Text(summary.headline).font(.headline)
+                    ForEach(summary.facts, id: \.self) { fact in
+                        Label(fact, systemImage: "info.circle")
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                    }
+                } footer: {
+                    Text("Titles, tags, dates and links between notes are kept. Nothing is changed in Standard Notes.")
+                }
+                Section {
+                    FormButton(title: summary.action, busy: false) {
+                        confirm()
+                        dismiss()
+                    }
+                    .disabled(summary.fresh == 0)
+                }
+            }
+            .navigationTitle("Import from Standard Notes")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Cancel") { dismiss() }
+                }
+            }
+        }
+        .presentationDetents([.medium, .large])
     }
 }
 
