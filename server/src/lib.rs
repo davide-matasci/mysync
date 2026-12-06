@@ -8,7 +8,8 @@ pub mod limiter;
 pub mod store;
 pub mod totp;
 
-use axum::extract::{ConnectInfo, DefaultBodyLimit, Path, Query, State};
+use axum::extract::{ConnectInfo, DefaultBodyLimit, FromRequestParts, Path, Query, State};
+use axum::http::request::Parts;
 use axum::http::{header, Extensions, HeaderMap, HeaderValue, Method, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
@@ -25,8 +26,10 @@ use tower_http::cors::{AllowOrigin, CorsLayer};
 
 pub use store::Registration;
 
-/// The largest request accepted, in bytes.
+/// The largest sync accepted, in bytes. Only a signed-in device gets to send one.
 const MAX_BODY: usize = 64 * 1024 * 1024;
+/// The largest of every other request: none of them carries more than a few keys.
+const MAX_SMALL_BODY: usize = 64 * 1024;
 
 #[derive(Clone)]
 struct App {
@@ -61,9 +64,9 @@ pub fn router(store: Arc<Store>, origins: &[String]) -> Router {
         .route("/v1/totp/setup", post(totp_setup))
         .route("/v1/totp/enable", post(totp_enable))
         .route("/v1/totp/disable", post(totp_disable))
-        .route("/v1/sync", post(sync))
+        .route("/v1/sync", post(sync).layer(DefaultBodyLimit::max(MAX_BODY)))
         .route("/v1/items/{id}/revisions", get(revisions))
-        .layer(DefaultBodyLimit::max(MAX_BODY))
+        .layer(DefaultBodyLimit::max(MAX_SMALL_BODY))
         .layer(cors)
         .with_state(App { store, limiter: Arc::default() })
 }
@@ -257,8 +260,19 @@ async fn totp_disable(
     }
 }
 
-async fn sync(State(app): State<App>, headers: HeaderMap, Json(request): Json<SyncRequest>) -> ApiResult {
-    let user = app.store.authenticate(token(&headers)?)?;
+/// The account a request is signed in to. Looked up before the body is
+/// read, so that nobody else can make the server take in a large one.
+struct SignedIn(i64);
+
+impl FromRequestParts<App> for SignedIn {
+    type Rejection = StoreError;
+
+    async fn from_request_parts(parts: &mut Parts, app: &App) -> Result<Self, StoreError> {
+        Ok(SignedIn(app.store.authenticate(token(&parts.headers)?)?))
+    }
+}
+
+async fn sync(State(app): State<App>, SignedIn(user): SignedIn, Json(request): Json<SyncRequest>) -> ApiResult {
     Ok(Json(app.store.sync(user, &request)?).into_response())
 }
 

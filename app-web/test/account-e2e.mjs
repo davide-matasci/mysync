@@ -141,7 +141,7 @@ try {
   // The menu leads from the vault to the account page and back, signed in all along.
   await vault.locator('nav.apps').getByRole('link', { name: 'Account' }).click()
   await vault.getByText('Signed in as davide').waitFor()
-  assert.equal(vault.url(), accountPage, 'the account is taken out of the address')
+  assert.equal(vault.url(), accountPage)
   assert.equal(await vault.locator('nav.apps a[aria-current]').innerText(), 'Account')
   await vault.locator('nav.apps').getByRole('link', { name: 'Passwords' }).click()
   await vault.locator('.sidebar').waitFor()

@@ -343,3 +343,17 @@ fn a_backup_replaces_the_one_before_and_is_a_database_of_its_own() {
     assert!(Store::open(&data, Registration::Open).is_err());
     std::fs::remove_dir_all(&dir).unwrap();
 }
+
+#[tokio::test]
+async fn only_a_signed_in_device_can_send_much() {
+    let app = app(Registration::Open);
+    let token = signed_in(&app, "ann", 1).await;
+    let big = "x".repeat(200 * 1024);
+    // Nothing that comes before signing in is that long.
+    let (status, _) = call(&app, "POST", "/v1/login", None, json!({ "username": "ann", "auth_key": big })).await;
+    assert_eq!(status, StatusCode::PAYLOAD_TOO_LARGE);
+    // A sync may be, but not from somebody who is not signed in.
+    let sync = json!({ "since": 0, "changes": [{ "id": "a", "base_rev": 0, "deleted": false, "blob": crypto::encode(big.as_bytes()) }] });
+    assert_eq!(call(&app, "POST", "/v1/sync", None, sync.clone()).await.0, StatusCode::UNAUTHORIZED);
+    assert_eq!(call(&app, "POST", "/v1/sync", Some(&token), sync).await.0, StatusCode::OK);
+}

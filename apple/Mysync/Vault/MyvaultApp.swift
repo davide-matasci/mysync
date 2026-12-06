@@ -6,6 +6,7 @@ import SwiftUI
 struct MyvaultApp: App {
     @StateObject private var app = VaultApp()
     @Environment(\.scenePhase) private var phase
+    @State private var cover = PrivacyCover()
 
     var body: some Scene {
         WindowGroup {
@@ -23,32 +24,22 @@ struct MyvaultApp: App {
                     )
                 }
             }
-            // Nothing of the vault shows in the app switcher.
-            .overlay {
-                if phase != .active && app.vault != nil && !app.locked { Cover() }
-            }
             .animation(.easeInOut(duration: 0.2), value: app.locked)
             .animation(.easeInOut(duration: 0.25), value: app.vault == nil)
             .tint(.mysync)
         }
         .onChange(of: phase) { phase in
+            // Nothing of the vault shows in the app switcher: it is covered
+            // as soon as the app is no longer in front, and uncovered only
+            // once it is settled whether the vault is locked.
+            if phase != .active, app.vault != nil { cover.show() }
             switch phase {
-            case .active: app.cameToFront()
+            case .active:
+                app.cameToFront()
+                cover.hide()
             case .background: app.wentAway()
             default: break
             }
-        }
-    }
-}
-
-/// What is on the screen while the app is not in front.
-private struct Cover: View {
-    var body: some View {
-        ZStack {
-            Color(.systemBackground).ignoresSafeArea()
-            Image(systemName: "key.fill")
-                .font(.system(size: 52))
-                .foregroundStyle(Color.mysync)
         }
     }
 }
@@ -112,11 +103,13 @@ final class VaultApp: ObservableObject {
     }
 
     /// Asks the device who is holding it. A device with no passcode has
-    /// nothing to ask with, and the vault opens.
+    /// nothing to ask with, and the vault opens; for any other reason the
+    /// device cannot ask, it stays closed.
     func unlock() async {
         let context = LAContext()
-        guard context.canEvaluatePolicy(.deviceOwnerAuthentication, error: nil) else {
-            locked = false
+        var reason: NSError?
+        guard context.canEvaluatePolicy(.deviceOwnerAuthentication, error: &reason) else {
+            if reason?.code == LAError.passcodeNotSet.rawValue { locked = false }
             return
         }
         let passed = (try? await context.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: "Unlock your logins")) ?? false
