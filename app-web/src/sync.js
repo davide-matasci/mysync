@@ -1,6 +1,6 @@
 // What every app keeps on this device: the core's replica, stored as the
 // core asks to have it stored, and the sync. The notes (notes.js) and the
-// logins (vault/vault.js) are each a layer of their own on top of this.
+// logins (vault/vault.js) and the tasks (tasks/tasks.js) are each a layer of their own on top of this.
 
 import { Replica, Session, sync_status } from './core/mysync_core.js'
 import { core, send } from './api.js'

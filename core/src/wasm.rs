@@ -6,6 +6,7 @@ use crate::client;
 use crate::crypto;
 use crate::notes::{self, Query};
 use crate::tables;
+use crate::tasks;
 use crate::vault;
 use serde::Serialize;
 use serde_json::json;
@@ -386,6 +387,81 @@ impl Replica {
     /// Brings in the logins of the file that are not here yet; says how many.
     pub fn import_logins(&mut self, file: &LoginFile, now: f64) -> JsResult<u32> {
         Ok(self.0.import_logins(&file.0, now as i64)? as u32)
+    }
+
+    pub fn task(&self, id: &str) -> JsResult<Option<String>> {
+        self.0.task(id).map(|task| to_json(&task)).transpose()
+    }
+
+    /// The lists of tasks, by name: `[{ id, name, open }]`. The inbox is not one of them.
+    pub fn task_lists(&self) -> JsResult<String> {
+        to_json(&self.0.task_lists())
+    }
+
+    /// What is still to do in a list; the inbox is the empty id.
+    pub fn tasks_in(&self, list: &str) -> JsResult<String> {
+        to_json(&self.0.tasks_in(list))
+    }
+
+    pub fn tasks_done_in(&self, list: &str) -> JsResult<String> {
+        to_json(&self.0.tasks_done_in(list))
+    }
+
+    /// Everything due on `today` (`2026-03-31`, where the user is) or before.
+    pub fn tasks_due(&self, today: &str) -> JsResult<String> {
+        to_json(&self.0.tasks_due(today)?)
+    }
+
+    pub fn tasks_upcoming(&self, today: &str) -> JsResult<String> {
+        to_json(&self.0.tasks_upcoming(today)?)
+    }
+
+    pub fn task_bin(&self) -> JsResult<String> {
+        to_json(&self.0.task_bin())
+    }
+
+    /// Writes a task, a new one when `id` is empty; `typed_json` is
+    /// `{ title, notes, list, due, repeat: { every, unit, afterDone } | null }`.
+    /// Says which task it is.
+    pub fn save_task(&mut self, id: &str, typed_json: &str, now: f64) -> JsResult<String> {
+        let typed: tasks::Typed = serde_json::from_str(typed_json)?;
+        self.0.save_task((!id.is_empty()).then_some(id), &typed, now as i64).map_err(|error| fail(error.into()))
+    }
+
+    /// Ticks a task off; one that repeats is due again instead.
+    pub fn complete_task(&mut self, id: &str, now: f64, today: &str) -> JsResult<()> {
+        Ok(self.0.complete_task(id, now as i64, today)?)
+    }
+
+    /// Takes a tick back: due and last done as they were before it.
+    pub fn untick_task(&mut self, id: &str, due: &str, last_done: &str, now: f64) -> JsResult<()> {
+        Ok(self.0.untick_task(id, due, last_done, now as i64)?)
+    }
+
+    pub fn reopen_task(&mut self, id: &str, now: f64) -> JsResult<()> {
+        Ok(self.0.reopen_task(id, now as i64)?)
+    }
+
+    pub fn trash_task(&mut self, id: &str, now: f64) -> JsResult<()> {
+        Ok(self.0.trash_task(id, now as i64)?)
+    }
+
+    pub fn restore_task(&mut self, id: &str, now: f64) -> JsResult<()> {
+        Ok(self.0.restore_task(id, now as i64)?)
+    }
+
+    pub fn empty_task_bin(&mut self, now: f64) -> JsResult<u32> {
+        Ok(self.0.empty_task_bin(now as i64)? as u32)
+    }
+
+    /// Makes a list, when `id` is empty, or gives that one another name. Says which list it is.
+    pub fn save_task_list(&mut self, id: &str, name: &str, now: f64) -> JsResult<String> {
+        self.0.save_task_list((!id.is_empty()).then_some(id), name, now as i64).map_err(|error| fail(error.into()))
+    }
+
+    /// Deletes a list; its tasks go to the bin. Says how many.
+    pub fn delete_task_list(&mut self, id: &str, now: f64) -> JsResult<u32> {
+        Ok(self.0.delete_task_list(id, now as i64)? as u32)
     }
 
     /// Every login as a CSV file; nothing in it is encrypted.

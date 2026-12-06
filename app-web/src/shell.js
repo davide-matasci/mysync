@@ -1,4 +1,4 @@
-// What the notes app and the vault do alike around their own screens:
+// What the notes app, the vault and the tasks do alike around their own screens:
 // starting up, opening what is stored, the sync's status line, and leaving
 // when another tab or the server takes the account away.
 
@@ -21,7 +21,7 @@ function takeNotice(app) {
 }
 
 /**
- * Starts the app called `app` ("mysync", "myvault"): `open(session)` when
+ * Starts the app called `app` ("mysync", "myvault", "mytasks"): `open(session)` when
  * the site is signed in, `signIn(last, notice)` when it is not. `before`
  * runs once the core is loaded.
  */

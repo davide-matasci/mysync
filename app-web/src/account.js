@@ -79,7 +79,7 @@ export async function signOutOthers(link) {
 const endSession = (link) => send(link.logout_request())
 
 // Signing out is of the whole site: every app's records go with it.
-const APPS = { mysync: 'notes', myvault: 'logins' }
+const APPS = { mysync: 'notes', myvault: 'logins', mytasks: 'tasks' }
 
 /** Asks before signing out when changes would be lost with it; false when the answer is no. */
 export function maySignOut() {
@@ -87,7 +87,7 @@ export function maySignOut() {
     .map(([app, what]) => [unsentIn(app), what])
     .filter(([count]) => count)
     .map(([count, what]) => `${count} change${count === 1 ? '' : 's'} to your ${what}`)
-  return !lost.length || confirm(`Not yet on the server, and lost if you sign out now: ${lost.join(' and ')}.\n\nSign out anyway?`)
+  return !lost.length || confirm(`Not yet on the server, and lost if you sign out now: ${lost.join(', ')}.\n\nSign out anyway?`)
 }
 
 /**

@@ -438,6 +438,22 @@ impl Replica {
         self.update(id, fields, now).map(|_| ())
     }
 
+    /// Takes a tick back: the task is to do again, due on the day it was due
+    /// before and last done when it was then (empty for never). The days a
+    /// repeating task's times are counted from stay as they are.
+    pub fn untick_task(&mut self, id: &str, due: &str, last_done: &str, now: i64) -> Result<()> {
+        let mut fields = self.task_fields(id)?;
+        fields.remove(DONE);
+        for (name, text) in [(DUE, due), (LAST_DONE, last_done)] {
+            if text.is_empty() {
+                fields.remove(name);
+            } else {
+                fields.insert(name.into(), day(text)?.text().into());
+            }
+        }
+        self.update(id, fields, now).map(|_| ())
+    }
+
     /// Makes a task that was ticked off one to do again.
     pub fn reopen_task(&mut self, id: &str, now: i64) -> Result<()> {
         let mut fields = self.task_fields(id)?;
@@ -732,6 +748,14 @@ mod tests {
         let task = replica.task(&id).unwrap();
         assert_eq!((task.repeat_text.as_str(), task.last_done.as_deref()), ("Every 2 weeks", Some("2026-05-05")));
         assert_eq!(Repeat { every: 1, unit: Unit::Month, after_done: true }.text(), "Every month, after it is done");
+        // A tick taken back: due when it was, and still counted from the 5th.
+        replica.complete_task(&id, 8, "2026-05-20").unwrap();
+        assert_eq!(due(&replica, &id), "2026-06-02");
+        replica.untick_task(&id, "2026-05-19", "2026-05-05", 8).unwrap();
+        let task = replica.task(&id).unwrap();
+        assert_eq!((task.due.as_deref(), task.last_done.as_deref()), (Some("2026-05-19"), Some("2026-05-05")));
+        assert!(replica.untick_task(&id, "soon", "", 8).is_err());
+
         // No longer repeating: ticked off like any other. Repeating again: to do again.
         replica.save_task(Some(&id), &typed("the rent", "2026-05-19"), 9).unwrap();
         replica.complete_task(&id, 10, "2026-05-19").unwrap();

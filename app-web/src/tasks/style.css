@@ -1,0 +1,50 @@
+@import '../style.css';
+
+select, textarea { font: inherit; color: inherit; border: 1px solid var(--line); background: var(--bg); border-radius: 8px; padding: 0.5rem 0.7rem; min-width: 0; }
+textarea { resize: vertical; }
+.sidebar footer .link { text-decoration: none; }
+
+.views { list-style: none; margin: 0; padding: 0.5rem 0.4rem; overflow-y: auto; flex: 1; }
+.views button { display: flex; justify-content: space-between; gap: 0.75rem; width: 100%; border: 0; border-radius: 8px; padding: 0.45rem 0.6rem; text-align: left; }
+.views .name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.views .count { color: var(--muted); font-variant-numeric: tabular-nums; }
+.views li.selected button { background: color-mix(in srgb, var(--accent) 18%, transparent); font-weight: 600; }
+.views .label { padding: 0.9rem 0.6rem 0.1rem; font-size: 0.7rem; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); }
+.views .new button { color: var(--accent); font-size: 0.9rem; }
+
+.pane .bar h2 { margin: 0; font-size: 1.15rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pane .bar button { flex-shrink: 0; padding: 0.3rem 0.7rem; font-size: 0.85rem; }
+.sheet { flex: 1; min-height: 0; overflow-y: auto; }
+.sheet > * { width: 100%; max-width: 40rem; margin: 0 auto; padding: 0 1rem; }
+form.add { display: flex; gap: 0.5rem; padding-top: 1rem; }
+form.add input { flex: 1; }
+.sheet > .message:empty { min-height: 0.6rem; }
+
+.tasks { list-style: none; padding-bottom: 5rem; }
+.tasks li { display: flex; align-items: flex-start; gap: 0.2rem; border-bottom: 1px solid var(--line); }
+.tasks .tick { flex-shrink: 0; width: 1.35rem; height: 1.35rem; margin: 0.75rem 0.45rem 0 0.1rem; padding: 0; border: 2px solid var(--muted); border-radius: 50%; position: relative; }
+.tasks .tick:hover { border-color: var(--accent); }
+.tasks .tick[aria-checked='true'] { background: var(--accent); border-color: var(--accent); }
+.tasks .tick[aria-checked='true']::after { content: ''; position: absolute; left: 0.36rem; top: 0.14rem; width: 0.3rem; height: 0.6rem; border: solid var(--accent-text); border-width: 0 2px 2px 0; transform: rotate(45deg); }
+.tasks .what { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 0.1rem; border: 0; border-radius: 8px; padding: 0.6rem 0.4rem; text-align: left; }
+.tasks button.what:hover { background: color-mix(in srgb, var(--accent) 8%, transparent); }
+.tasks .title { overflow-wrap: anywhere; }
+.tasks .meta { font-size: 0.8rem; color: var(--muted); }
+.tasks .meta:empty { display: none; }
+.tasks .due.late { color: var(--danger); font-weight: 600; }
+.tasks li.done .title { color: var(--muted); text-decoration: line-through; }
+.tasks li.binned { align-items: center; }
+.tasks li.binned button { flex-shrink: 0; padding: 0.3rem 0.7rem; font-size: 0.85rem; }
+.tasks .none { padding: 1.2rem 0.4rem; color: var(--muted); border-bottom: 0; }
+.tasks .more { border-bottom: 0; padding-top: 0.6rem; }
+.tasks .more button { border: 0; padding: 0.4rem; color: var(--muted); font-size: 0.85rem; }
+
+dialog.task { width: min(30rem, calc(100vw - 2rem)); }
+dialog.settings .fields textarea, dialog.settings .fields select { font-size: 1rem; color: var(--text); }
+dialog.settings .fields .repeat, dialog.settings .fields .rhythm { display: flex; flex-wrap: wrap; gap: 0.5rem; }
+dialog.settings .fields .rhythm input { width: 5rem; }
+dialog.settings .fields .actions { display: flex; align-items: center; gap: 0.5rem; }
+dialog.settings .fields .actions button { align-self: auto; }
+
+.toast { display: flex; align-items: baseline; gap: 0.9rem; }
+.toast .link { color: inherit; font-weight: 600; flex-shrink: 0; }
