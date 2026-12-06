@@ -8,12 +8,15 @@ final class RecordStore: @unchecked Sendable {
     private var db: OpaquePointer?
     /// One batch at a time, in the order the core drained them.
     private let lock = NSLock()
+    /// Drained from the core and not yet on disk: kept if a write fails, so
+    /// that the next one tries them again.
+    private var waiting: [StorageChange] = []
 
     init(server: String, username: String) throws {
         let folder = try FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask, appropriateFor: nil, create: true)
         let host = URL(string: server)?.host ?? server
-        let port = URL(string: server)?.port.map { ":\($0)" } ?? ""
-        let name = "\(username)@\(host)\(port)".replacingOccurrences(of: "/", with: "_")
+        let port = URL(string: server)?.port.map { "_\($0)" } ?? ""
+        let name = "\(username)@\(host)\(port)".replacingOccurrences(of: "/", with: "_").replacingOccurrences(of: ":", with: "_")
         let file = folder.appendingPathComponent("\(name).sqlite")
         guard sqlite3_open_v2(file.path, &db, SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE | SQLITE_OPEN_FULLMUTEX, nil) == SQLITE_OK else {
             throw failure()
@@ -49,11 +52,11 @@ final class RecordStore: @unchecked Sendable {
     func save(_ replica: Replica) throws {
         lock.lock()
         defer { lock.unlock() }
-        let changes = try replica.drainPersist()
-        if changes.isEmpty { return }
+        waiting += try replica.drainPersist()
+        if waiting.isEmpty { return }
         try run("BEGIN IMMEDIATE")
         do {
-            for change in changes {
+            for change in waiting {
                 if let value = change.value {
                     try run("INSERT INTO records (key, value) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value", [change.key, value])
                 } else {
@@ -61,6 +64,7 @@ final class RecordStore: @unchecked Sendable {
                 }
             }
             try run("COMMIT")
+            waiting = []
         } catch {
             sqlite3_exec(db, "ROLLBACK", nil, nil, nil)
             throw error

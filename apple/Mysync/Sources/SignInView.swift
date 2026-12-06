@@ -35,6 +35,7 @@ struct SignInView: View {
                 }
                 .textInputAutocapitalization(.never)
                 .autocorrectionDisabled()
+                .onSubmit { if !busy { signIn() } }
 
                 Section {
                     Button("Sign in", action: signIn)

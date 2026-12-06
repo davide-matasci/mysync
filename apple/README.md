@@ -46,6 +46,11 @@ xcodebuild build -project apple/Mysync/Mysync.xcodeproj -scheme Mysync \
   -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO
 ```
 
+That unsigned build is what CI makes; it compiles everything but cannot
+use the Keychain, so signing in fails with error -34018. To run the app, let
+Xcode sign it (the default when you press Run), or leave out
+`CODE_SIGNING_ALLOWED=NO`.
+
 The app keeps the session in the Keychain and the encrypted records in one
 SQLite file per account, under Application Support.
 
