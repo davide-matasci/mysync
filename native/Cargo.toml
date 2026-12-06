@@ -1,0 +1,23 @@
+[package]
+name = "mysync-native"
+description = "The mysync core as native apps see it: the bindings Swift is generated from"
+version.workspace = true
+edition.workspace = true
+
+[lib]
+crate-type = ["lib", "staticlib"]
+
+[[bin]]
+name = "uniffi-bindgen"
+path = "src/bin/uniffi-bindgen.rs"
+required-features = ["bindgen"]
+
+[features]
+# Only for the tool that writes the Swift code (scripts/build-apple.sh).
+bindgen = ["uniffi/cli"]
+
+[dependencies]
+mysync-core = { path = "../core" }
+serde_json = "1"
+thiserror = "2"
+uniffi = "0.33"

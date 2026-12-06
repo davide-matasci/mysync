@@ -1,0 +1,645 @@
+//! The mysync core as a native app sees it.
+//!
+//! Swift (and later Kotlin) code is generated from this file. It adds nothing
+//! of its own: every rule is the core's, and this only gives the core's types
+//! a shape those languages can hold. The browser has the same thing in
+//! `core/src/wasm.rs`.
+//!
+//! An app does three things itself: it draws the screens, it stores the
+//! records [`Replica::drain_persist`] hands it, and it carries each
+//! [`Request`] to the server and brings the [`Response`] back.
+
+use mysync_core::{client, crypto, notes, tables};
+use std::sync::{Arc, Mutex, MutexGuard};
+
+uniffi::setup_scaffolding!();
+
+/// Why something did not work, in words fit to show.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error, uniffi::Error)]
+pub enum MysyncError {
+    #[error("{message}")]
+    Failed {
+        /// The server's status code; 0 when this is not the server's answer.
+        status: u16,
+        message: String,
+        /// The server could not be reached: nothing is wrong, try again later.
+        unreachable: bool,
+        /// Signing in needs the code from the authenticator app.
+        code_required: bool,
+        /// The code from the authenticator app was not accepted.
+        wrong_code: bool,
+    },
+}
+
+impl From<client::Failure> for MysyncError {
+    fn from(failure: client::Failure) -> MysyncError {
+        MysyncError::Failed {
+            status: failure.status,
+            message: failure.message,
+            unreachable: failure.unreachable,
+            code_required: failure.code_required,
+            wrong_code: failure.wrong_code,
+        }
+    }
+}
+
+impl From<mysync_core::Error> for MysyncError {
+    fn from(error: mysync_core::Error) -> MysyncError {
+        client::Failure::from(error).into()
+    }
+}
+
+type Result<T> = std::result::Result<T, MysyncError>;
+
+fn invalid(what: impl std::fmt::Display) -> MysyncError {
+    mysync_core::Error::Invalid(what.to_string()).into()
+}
+
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    // A panic elsewhere must not make the notes unreachable for good.
+    mutex.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+fn fields(json: &str) -> Result<mysync_core::merge::Fields> {
+    serde_json::from_str(json).map_err(invalid)
+}
+
+fn query(json: &str) -> Result<notes::Query> {
+    notes::Query::parse(json).ok_or_else(|| invalid("not a search"))
+}
+
+// ---------------------------------------------------------------- records
+
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct Note {
+    pub id: String,
+    pub text: String,
+    /// What the user typed as the title; may be empty.
+    pub own_title: String,
+    /// What to show as the title.
+    pub title: String,
+    pub untitled: bool,
+    /// The beginning of the text, on one line, for lists.
+    pub preview: String,
+    pub tags: Vec<String>,
+    /// Milliseconds since 1970.
+    pub created_at: i64,
+    pub updated_at: i64,
+    /// Set on a conflict copy: the id of the note it collided with.
+    pub conflict_of: Option<String>,
+    /// Not yet on the server.
+    pub unsent: bool,
+    /// Set while the note is in the bin: when it was put there.
+    pub trashed_at: Option<i64>,
+}
+
+impl From<notes::Note> for Note {
+    fn from(note: notes::Note) -> Note {
+        Note {
+            id: note.id,
+            text: note.text,
+            own_title: note.own_title,
+            title: note.title,
+            untitled: note.untitled,
+            preview: note.preview,
+            tags: note.tags,
+            created_at: note.created_at,
+            updated_at: note.updated_at,
+            conflict_of: note.conflict_of,
+            unsent: note.unsent,
+            trashed_at: note.trashed_at,
+        }
+    }
+}
+
+fn all(notes: Vec<notes::Note>) -> Vec<Note> {
+    notes.into_iter().map(Note::from).collect()
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct TagCount {
+    pub tag: String,
+    pub count: u32,
+}
+
+/// A saved search. `query_json` is missing when what was stored cannot be read.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct SavedView {
+    pub id: String,
+    pub name: String,
+    pub query_json: Option<String>,
+    /// The search in words.
+    pub description: String,
+    /// How many notes it finds.
+    pub count: u32,
+}
+
+/// A search in words, and whether it says anything yet.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct QueryInfo {
+    pub description: String,
+    pub blank: bool,
+}
+
+/// One record of the device's own storage; the value is already encrypted.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct StoredRecord {
+    pub key: String,
+    pub value: String,
+}
+
+/// A change to the device's own storage. No value means: remove the record.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct StorageChange {
+    pub key: String,
+    pub value: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct Conflict {
+    /// The note, which now holds the other device's version.
+    pub id: String,
+    /// A new note holding this device's version.
+    pub copy_id: String,
+}
+
+/// What a sync changed, for the app to show.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct SyncOutcome {
+    pub pushed: u32,
+    pub changed: Vec<String>,
+    pub merged: Vec<String>,
+    pub conflicts: Vec<Conflict>,
+    pub unreadable: Vec<String>,
+    pub refused: Vec<String>,
+    pub server_rolled_back: bool,
+    /// Changes are still waiting: sync again right away.
+    pub more_to_push: bool,
+}
+
+impl From<mysync_core::SyncOutcome> for SyncOutcome {
+    fn from(outcome: mysync_core::SyncOutcome) -> SyncOutcome {
+        SyncOutcome {
+            pushed: outcome.pushed as u32,
+            changed: outcome.changed,
+            merged: outcome.merged,
+            conflicts: outcome.conflicts.into_iter().map(|c| Conflict { id: c.id, copy_id: c.copy_id }).collect(),
+            unreadable: outcome.unreadable,
+            refused: outcome.refused,
+            server_rolled_back: outcome.server_rolled_back,
+            more_to_push: outcome.more_to_push,
+        }
+    }
+}
+
+/// What to send to the server.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct Request {
+    pub method: String,
+    pub url: String,
+    /// Goes in the `Authorization` header, after `Bearer `.
+    pub token: Option<String>,
+    /// JSON, to send as `application/json`.
+    pub body: Option<String>,
+}
+
+impl From<client::Request> for Request {
+    fn from(request: client::Request) -> Request {
+        Request { method: request.method.into(), url: request.url, token: request.token, body: request.body }
+    }
+}
+
+/// What came back. `status` is 0 when the server could not be reached.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct Response {
+    pub status: u16,
+    pub body: String,
+}
+
+impl From<Response> for client::Response {
+    fn from(response: Response) -> client::Response {
+        client::Response { status: response.status, body: response.body }
+    }
+}
+
+/// A device that is signed in. Apps keep this between runs, in the keychain.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct SessionInfo {
+    pub server: String,
+    pub username: String,
+    pub token: String,
+    /// The key the notes are sealed with. It never goes to the server.
+    pub master_key: String,
+}
+
+impl From<SessionInfo> for client::Session {
+    fn from(info: SessionInfo) -> client::Session {
+        client::Session { server: info.server, username: info.username, token: info.token, master_key: info.master_key }
+    }
+}
+
+/// What an authenticator app needs to be set up.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct TwoStepSetup {
+    pub secret: String,
+    pub uri: String,
+}
+
+/// One version of a note the server has.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct NoteVersion {
+    pub rev: u64,
+    /// Milliseconds since 1970, by the server's clock.
+    pub at: i64,
+    pub deleted: bool,
+    /// Missing for a deletion, and for a version that cannot be read.
+    pub note: Option<Note>,
+}
+
+/// One cell of a table; positions count UTF-16 units from the start of its line.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct TableCell {
+    pub from: u32,
+    pub to: u32,
+    pub text_from: u32,
+    pub text_to: u32,
+    /// Characters of room to add after the cell so that its column lines up.
+    pub pad: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct TextTable {
+    /// The line the table starts on, counting from 0.
+    pub line: u32,
+    pub rows: Vec<Vec<TableCell>>,
+}
+
+// ---------------------------------------------------------- free functions
+
+/// Tidies what was typed as the server's address: `sync.example.org` works.
+#[uniffi::export]
+pub fn server_url(text: String) -> String {
+    client::server_url(&text)
+}
+
+/// Tidies a tag as typed: lower case, no leading #, no commas or spaces.
+#[uniffi::export]
+pub fn clean_tag(text: String) -> String {
+    notes::clean_tag(&text)
+}
+
+#[uniffi::export]
+pub fn describe_query(query_json: String) -> Result<QueryInfo> {
+    let query = query(&query_json)?;
+    Ok(QueryInfo { description: query.describe(), blank: query.is_blank() })
+}
+
+/// The tables in a note's text, for an editor to line up.
+#[uniffi::export]
+pub fn table_layout(text: String) -> Vec<TextTable> {
+    let cell = |cell: tables::Cell| TableCell {
+        from: cell.from as u32,
+        to: cell.to as u32,
+        text_from: cell.text_from as u32,
+        text_to: cell.text_to as u32,
+        pad: cell.pad as u32,
+    };
+    tables::layout(&text)
+        .into_iter()
+        .map(|table| TextTable {
+            line: table.line as u32,
+            rows: table.rows.into_iter().map(|row| row.into_iter().map(cell).collect()).collect(),
+        })
+        .collect()
+}
+
+/// The text of a new, empty table row.
+#[uniffi::export]
+pub fn table_row(columns: u32) -> String {
+    tables::empty_row(columns as usize)
+}
+
+/// The text of a new table.
+#[uniffi::export]
+pub fn table_skeleton(columns: u32) -> String {
+    tables::skeleton(columns as usize)
+}
+
+/// Asks whether the server takes new accounts; read with [`registration_open`].
+#[uniffi::export]
+pub fn registration_request(server: String) -> Request {
+    client::registration_request(&server).into()
+}
+
+#[uniffi::export]
+pub fn registration_open(response: Response) -> bool {
+    client::registration_open(&response.into())
+}
+
+/// Creates an account; signing in comes after. Takes a second or two: not
+/// for the main thread.
+#[uniffi::export]
+pub fn register_request(server: String, username: String, password: String) -> Result<Request> {
+    Ok(client::register_request(&server, &username, &password)?.into())
+}
+
+/// Fails, with the reason, unless the answer is a good one.
+#[uniffi::export]
+pub fn check(response: Response) -> Result<()> {
+    client::Response::from(response).ok().map(|_| ()).map_err(MysyncError::from)
+}
+
+// ------------------------------------------------------------------ SignIn
+
+/// Signing in, in three steps: [`SignIn::params_request`], then
+/// [`SignIn::login_request`] with its answer, then [`SignIn::session`].
+#[derive(uniffi::Object)]
+pub struct SignIn(Mutex<client::SignIn>);
+
+#[uniffi::export]
+impl SignIn {
+    #[uniffi::constructor]
+    pub fn new(server: String, username: String) -> Arc<SignIn> {
+        Arc::new(SignIn(Mutex::new(client::SignIn::new(&server, &username))))
+    }
+
+    pub fn params_request(&self) -> Request {
+        lock(&self.0).params_request().into()
+    }
+
+    /// `code` is the one from the authenticator app, or empty. Takes a second
+    /// or two: not for the main thread.
+    pub fn login_request(&self, password: String, code: String, params: Response) -> Result<Request> {
+        Ok(lock(&self.0).login_request(&password, &code, &params.into())?.into())
+    }
+
+    pub fn session(&self, login: Response) -> Result<SessionInfo> {
+        let session = lock(&self.0).session(&login.into())?;
+        Ok(SessionInfo {
+            server: session.server,
+            username: session.username,
+            token: session.token,
+            master_key: session.master_key,
+        })
+    }
+}
+
+// ----------------------------------------------------------------- Replica
+
+/// The notes on this device.
+#[derive(uniffi::Object)]
+pub struct Replica(Mutex<mysync_core::Replica>);
+
+#[uniffi::export]
+impl Replica {
+    /// `records` is everything stored from [`Replica::drain_persist`] so far.
+    #[uniffi::constructor]
+    pub fn new(master_key: String, records: Vec<StoredRecord>) -> Result<Arc<Replica>> {
+        let key = crypto::decode_key(&master_key)?;
+        let replica = mysync_core::Replica::load(key, records.iter().map(|r| (r.key.as_str(), r.value.as_str())))?;
+        Ok(Arc::new(Replica(Mutex::new(replica))))
+    }
+
+    /// What to write to the device's storage now. Call it after every change
+    /// and every sync, and store all of it before anything else is stored.
+    pub fn drain_persist(&self) -> Result<Vec<StorageChange>> {
+        let ops = lock(&self.0).drain_persist()?;
+        Ok(ops.into_iter().map(|op| StorageChange { key: op.key, value: op.value }).collect())
+    }
+
+    /// Every note that is not in the bin, the most recently changed first.
+    pub fn notes(&self) -> Vec<Note> {
+        all(lock(&self.0).notes())
+    }
+
+    pub fn note(&self, id: String) -> Option<Note> {
+        lock(&self.0).note(&id).map(Note::from)
+    }
+
+    /// The notes in the bin, the most recently binned first.
+    pub fn bin(&self) -> Vec<Note> {
+        all(lock(&self.0).bin())
+    }
+
+    /// The ids of the notes a search finds.
+    pub fn matching(&self, query_json: String) -> Result<Vec<String>> {
+        Ok(lock(&self.0).matching(&query(&query_json)?))
+    }
+
+    /// Every tag in use, with the number of notes that carry it.
+    pub fn tags(&self) -> Vec<TagCount> {
+        lock(&self.0).tags().into_iter().map(|t| TagCount { tag: t.tag, count: t.count as u32 }).collect()
+    }
+
+    /// The saved searches, by name.
+    pub fn views(&self) -> Vec<SavedView> {
+        let views = lock(&self.0).views();
+        views
+            .into_iter()
+            .map(|view| SavedView {
+                id: view.id,
+                name: view.name,
+                query_json: view.query.and_then(|query| serde_json::to_string(&query).ok()),
+                description: view.description,
+                count: view.count as u32,
+            })
+            .collect()
+    }
+
+    /// The notes whose text links to this note.
+    pub fn linking_to(&self, id: String) -> Vec<Note> {
+        all(lock(&self.0).linking_to(&id))
+    }
+
+    /// Number of changes not yet confirmed by the server.
+    pub fn unsent(&self) -> u32 {
+        lock(&self.0).unsent() as u32
+    }
+
+    /// A new note; gives back its id. `now` is milliseconds since 1970.
+    pub fn create_note(&self, title: String, text: String, tags: Vec<String>, now: i64) -> Result<String> {
+        let fields = serde_json::json!({ "title": title, "text": text, "tags": tags });
+        Ok(lock(&self.0).create("note", fields.as_object().cloned().unwrap_or_default(), now)?)
+    }
+
+    /// Changes a note's title, text or tags; what is left out stays as it is.
+    /// Says whether anything changed.
+    pub fn edit_note(
+        &self,
+        id: String,
+        title: Option<String>,
+        text: Option<String>,
+        tags: Option<Vec<String>>,
+        now: i64,
+    ) -> Result<bool> {
+        let mut replica = lock(&self.0);
+        let mut fields = replica.get(&id).ok_or_else(|| mysync_core::Error::NotFound(id.clone()))?.content.fields;
+        if let Some(title) = title {
+            fields.insert("title".into(), title.into());
+        }
+        if let Some(text) = text {
+            fields.insert("text".into(), text.into());
+        }
+        if let Some(tags) = tags {
+            fields.insert("tags".into(), tags.into());
+        }
+        Ok(replica.update(&id, fields, now)?)
+    }
+
+    /// Saves a search under a name; `id` names the view to change. Gives back the view's id.
+    pub fn save_view(&self, id: Option<String>, name: String, query_json: String, now: i64) -> Result<String> {
+        let mut replica = lock(&self.0);
+        let fields = fields(&serde_json::json!({ "name": name, "query": query_json }).to_string())?;
+        match id.filter(|id| replica.get(id).is_some()) {
+            Some(id) => replica.update(&id, fields, now).map(|_| id),
+            None => replica.create("view", fields, now),
+        }
+        .map_err(MysyncError::from)
+    }
+
+    /// Deletes a view for good. Notes go through [`Replica::trash`] instead.
+    pub fn delete_view(&self, id: String, now: i64) -> Result<()> {
+        Ok(lock(&self.0).delete(&id, now)?)
+    }
+
+    /// Deleting a note: it goes to the bin, where it stays until it is
+    /// restored or the bin is emptied.
+    pub fn trash(&self, id: String, now: i64) -> Result<()> {
+        Ok(lock(&self.0).trash(&id, now)?)
+    }
+
+    pub fn restore(&self, id: String, now: i64) -> Result<()> {
+        Ok(lock(&self.0).restore(&id, now)?)
+    }
+
+    /// Deletes what is in the bin for good. Gives back how many notes went.
+    pub fn empty_bin(&self, now: i64) -> Result<u32> {
+        Ok(lock(&self.0).empty_bin(now)? as u32)
+    }
+
+    pub fn trash_all(&self, ids: Vec<String>, now: i64) -> Result<u32> {
+        Ok(lock(&self.0).trash_all(&ids, now)? as u32)
+    }
+
+    pub fn restore_all(&self, ids: Vec<String>, now: i64) -> Result<u32> {
+        Ok(lock(&self.0).restore_all(&ids, now)? as u32)
+    }
+
+    /// Adds a tag to the notes, or takes it off them; how many changed.
+    pub fn tag_all(&self, ids: Vec<String>, tag: String, add: bool, now: i64) -> Result<u32> {
+        Ok(lock(&self.0).tag_all(&ids, &tag, add, now)? as u32)
+    }
+}
+
+// ----------------------------------------------------------------- Session
+
+/// A signed-in device: writes the requests and reads the answers.
+#[derive(uniffi::Object)]
+pub struct Session(client::Session);
+
+#[uniffi::export]
+impl Session {
+    #[uniffi::constructor]
+    pub fn new(info: SessionInfo) -> Arc<Session> {
+        Arc::new(Session(info.into()))
+    }
+
+    /// Starts a sync; its answer goes to [`Session::finish_sync`].
+    pub fn sync_request(&self, replica: &Replica) -> Result<Request> {
+        Ok(self.0.sync_request(&mut lock(&replica.0))?.into())
+    }
+
+    /// Takes in the answer to a sync. After a failure nothing is lost: every
+    /// change stays marked as unsent, and the next sync sends it again.
+    pub fn finish_sync(&self, replica: &Replica, response: Response) -> Result<SyncOutcome> {
+        Ok(self.0.finish_sync(&mut lock(&replica.0), &response.into())?.into())
+    }
+
+    pub fn logout_request(&self) -> Request {
+        self.0.logout_request().into()
+    }
+
+    pub fn history_request(&self, id: String) -> Request {
+        self.0.history_request(&id).into()
+    }
+
+    /// Every version of a note the server has, newest first.
+    pub fn history(&self, replica: &Replica, id: String, response: Response) -> Result<Vec<NoteVersion>> {
+        let versions = self.0.history(&lock(&replica.0), &id, &response.into())?;
+        Ok(versions
+            .into_iter()
+            .map(|v| NoteVersion { rev: v.rev, at: v.at, deleted: v.deleted, note: v.note.map(Note::from) })
+            .collect())
+    }
+
+    /// First step of a new password: the account's current parameters.
+    pub fn password_params_request(&self) -> Request {
+        self.0.password_params_request().into()
+    }
+
+    /// Takes a few seconds: not for the main thread.
+    pub fn password_request(&self, current: String, new: String, params: Response) -> Result<Request> {
+        Ok(self.0.password_request(&current, &new, &params.into())?.into())
+    }
+
+    pub fn account_request(&self) -> Request {
+        self.0.account_request().into()
+    }
+
+    /// Whether two-step sign-in is on, from the answer to [`Session::account_request`].
+    pub fn two_step_on(&self, response: Response) -> Result<bool> {
+        Ok(self.0.two_step_on(&response.into())?)
+    }
+
+    pub fn two_step_setup_request(&self) -> Result<Request> {
+        Ok(self.0.two_step_setup_request()?.into())
+    }
+
+    pub fn two_step_setup(&self, response: Response) -> Result<TwoStepSetup> {
+        let setup = self.0.two_step_setup(&response.into())?;
+        Ok(TwoStepSetup { secret: setup.secret, uri: setup.uri })
+    }
+
+    pub fn two_step_enable_request(&self, code: String) -> Result<Request> {
+        Ok(self.0.two_step_enable_request(&code)?.into())
+    }
+
+    pub fn two_step_disable_request(&self, code: String) -> Result<Request> {
+        Ok(self.0.two_step_disable_request(&code)?.into())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn notes_survive_a_restart_through_the_bindings() {
+        let key = crypto::encode(&[7; 32]);
+        let replica = Replica::new(key.clone(), vec![]).unwrap();
+        let id = replica.create_note("Plan".into(), "one".into(), vec!["home".into()], 1).unwrap();
+        assert!(replica.edit_note(id.clone(), None, Some("two".into()), None, 2).unwrap());
+        assert!(!replica.edit_note(id.clone(), None, Some("two".into()), None, 3).unwrap());
+        let query = r#"{"kind":"group","items":[{"kind":"cond","field":"tag","value":"home"}]}"#;
+        let view = replica.save_view(None, "At home".into(), query.into(), 4).unwrap();
+        assert_eq!(replica.save_view(Some(view.clone()), "Home".into(), query.into(), 5).unwrap(), view);
+
+        let stored: Vec<StoredRecord> = replica
+            .drain_persist()
+            .unwrap()
+            .into_iter()
+            .filter_map(|change| change.value.map(|value| StoredRecord { key: change.key, value }))
+            .collect();
+        let again = Replica::new(key, stored).unwrap();
+        let note = again.note(id.clone()).unwrap();
+        assert_eq!((note.title.as_str(), note.text.as_str(), note.unsent), ("Plan", "two", true));
+        let views = again.views();
+        assert_eq!((views[0].name.as_str(), views[0].count, views[0].description.as_str()), ("Home", 1, "tag: home"));
+        assert_eq!(again.matching(views[0].query_json.clone().unwrap()).unwrap(), std::slice::from_ref(&id));
+
+        again.trash(id.clone(), 6).unwrap();
+        assert_eq!((again.notes().len(), again.bin().len(), again.empty_bin(7).unwrap()), (0, 1, 1));
+        assert!(matches!(again.trash(id, 8), Err(MysyncError::Failed { status: 0, .. })));
+        assert!(Replica::new("not a key".into(), vec![]).is_err());
+    }
+}
