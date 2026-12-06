@@ -174,7 +174,7 @@ struct NoteListView: View {
             .animation(.default, value: shown.map(\.id))
             .overlay {
                 if shown.isEmpty {
-                    if notes.notes.isEmpty && notes.syncing {
+                    if notes.notes.isEmpty && notes.fetching {
                         ProgressView("Fetching your notes…")
                     } else if notes.notes.isEmpty {
                         EmptyState(systemImage: "note.text", title: "No notes yet.", hint: "Tap the pencil to write the first one.")

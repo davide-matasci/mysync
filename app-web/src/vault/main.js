@@ -105,7 +105,7 @@ async function openVault(session) {
         h('button', { type: 'button', onclick: () => { inBin = false; select(null) } }, 'All logins'),
         h('button.danger', { type: 'button', disabled: !logins.length, onclick: () => emptyBin() }, 'Empty bin')))
     }
-    if (!logins.length) items.push(h('li.none', {}, inBin ? 'The bin is empty.' : search.value.trim() ? 'No login matches.' : 'No logins yet.'))
+    if (!logins.length) items.push(h('li.none', {}, inBin ? 'The bin is empty.' : search.value.trim() ? 'No login matches.' : vault.fetching ? 'Fetching your logins…' : 'No logins yet.'))
     if (!inBin && binned) items.push(h('li.more', {}, h('button', { type: 'button', onclick: () => { inBin = true; search.value = ''; select(null) } }, `Bin (${binned})`)))
     list.replaceChildren(...items)
   }
@@ -466,6 +466,7 @@ async function openVault(session) {
 
   vault.addEventListener('change', () => { renderList(); tellUnsent() })
   vault.addEventListener('status', () => tellUnsent())
+  vault.addEventListener('fetching', () => renderList())
   vault.addEventListener('synced', ({ detail: outcome }) => {
     if (openId && !vault.login(openId)) {
       // Deleted on another device.

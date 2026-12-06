@@ -322,13 +322,16 @@ pub struct SyncStatus {
 }
 
 /// `problem` is what went wrong, if anything did; `offline` that the server
-/// could not be reached.
-pub fn sync_status(unsent: usize, syncing: bool, offline: bool, problem: &str) -> SyncStatus {
+/// could not be reached; `fetching` that the device is still getting what the
+/// account holds for the first time, so that what it shows is not all of it.
+pub fn sync_status(unsent: usize, syncing: bool, fetching: bool, offline: bool, problem: &str) -> SyncStatus {
     let changes = format!("{unsent} change{}", if unsent == 1 { "" } else { "s" });
     let (text, kind) = if !problem.is_empty() {
         (problem.to_string(), "error")
     } else if offline {
         (format!("Offline — {changes} waiting"), "waiting")
+    } else if fetching {
+        ("Fetching…".to_string(), "waiting")
     } else if unsent == 0 {
         ("All changes saved".to_string(), "ok")
     } else if syncing {
@@ -537,9 +540,18 @@ mod tests {
     #[test]
     fn the_status_line_says_what_is_not_saved_yet() {
         let said = |unsent, syncing, offline, problem| {
-            let status = sync_status(unsent, syncing, offline, problem);
+            let status = sync_status(unsent, syncing, false, offline, problem);
             (status.text, status.kind)
         };
+        let fetching = |unsent, offline, problem| {
+            let status = sync_status(unsent, true, true, offline, problem);
+            (status.text, status.kind)
+        };
+        // An empty list is not "all saved" while the account is still on its way.
+        assert_eq!(fetching(0, false, ""), ("Fetching…".into(), "waiting"));
+        assert_eq!(fetching(1, false, ""), ("Fetching…".into(), "waiting"));
+        assert_eq!(fetching(0, true, ""), ("Offline — 0 changes waiting".into(), "waiting"));
+        assert_eq!(fetching(0, false, "No space left"), ("No space left".into(), "error"));
         assert_eq!(said(0, true, false, ""), ("All changes saved".into(), "ok"));
         assert_eq!(said(1, true, false, ""), ("Saving…".into(), "waiting"));
         assert_eq!(said(2, false, false, ""), ("2 changes to send".into(), "waiting"));

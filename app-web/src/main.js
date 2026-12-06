@@ -415,7 +415,7 @@ async function openNotes(session) {
       list.append(h('li.more', {}, h('button', { type: 'button', onclick: () => { listPages += 1; renderList() } },
         `Show more (${shown.length - drawn.length} not shown)`)))
     }
-    if (!shown.length) list.append(h('li.none', {}, inBin && !searching ? 'The bin is empty.' : all.length ? 'No note matches.' : 'No notes yet.'))
+    if (!shown.length) list.append(h('li.none', {}, inBin && !searching ? 'The bin is empty.' : all.length ? 'No note matches.' : notes.fetching ? 'Fetching your notes…' : 'No notes yet.'))
   }
 
   function renderSelectBar() {
@@ -633,6 +633,7 @@ async function openNotes(session) {
 
   notes.addEventListener('change', () => { renderList(); renderBanner(); tellUnsent() })
   notes.addEventListener('status', () => tellUnsent())
+  notes.addEventListener('fetching', () => renderList())
   notes.addEventListener('synced', ({ detail: outcome }) => {
     if (openId && !notes.get(openId)) {
       // Deleted on another device.

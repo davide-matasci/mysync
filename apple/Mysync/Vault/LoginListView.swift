@@ -22,7 +22,9 @@ struct LoginListView: View {
             }
             .listStyle(.plain)
             .overlay {
-                if vault.logins.isEmpty {
+                if vault.logins.isEmpty && vault.fetching {
+                    ProgressView("Fetching your logins…")
+                } else if vault.logins.isEmpty {
                     EmptyState(systemImage: "key", title: "No logins yet.", hint: "Add one with +, or import them from another password manager in Settings.")
                 } else if shown.isEmpty {
                     EmptyState(systemImage: "magnifyingglass", title: "No login matches.")

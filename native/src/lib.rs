@@ -556,10 +556,11 @@ pub struct SyncStatus {
 }
 
 /// `problem` is what went wrong, if anything did; `offline` that the server
-/// could not be reached.
+/// could not be reached; `fetching` that the device is still getting what the
+/// account holds for the first time.
 #[uniffi::export]
-pub fn sync_status(unsent: u32, syncing: bool, offline: bool, problem: String) -> SyncStatus {
-    let status = client::sync_status(unsent as usize, syncing, offline, &problem);
+pub fn sync_status(unsent: u32, syncing: bool, fetching: bool, offline: bool, problem: String) -> SyncStatus {
+    let status = client::sync_status(unsent as usize, syncing, fetching, offline, &problem);
     SyncStatus { text: status.text, kind: status.kind.into() }
 }
 
