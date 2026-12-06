@@ -67,6 +67,9 @@ export async function openRecords(session, app = 'mysync') {
   const open = indexedDB.open(databaseName(session, app), 1)
   open.onupgradeneeded = () => open.result.createObjectStore('records')
   const db = await request(open)
+  // Signing out removes the database. A page that is still open, or asleep
+  // in the background, must not hold that up.
+  db.onversionchange = () => db.close()
   return {
     /** All records, as `[[key, value], ...]`. */
     async all() {

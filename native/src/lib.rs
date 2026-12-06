@@ -60,10 +60,6 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
-fn fields(json: &str) -> Result<mysync_core::merge::Fields> {
-    serde_json::from_str(json).map_err(invalid)
-}
-
 fn query(json: &str) -> Result<notes::Query> {
     notes::Query::parse(json).ok_or_else(|| invalid("not a search"))
 }
@@ -733,34 +729,17 @@ impl Replica {
         tags: Option<Vec<String>>,
         now: i64,
     ) -> Result<bool> {
-        let mut replica = lock(&self.0);
-        let mut fields = replica.get(&id).ok_or_else(|| mysync_core::Error::NotFound(id.clone()))?.content.fields;
-        if let Some(title) = title {
-            fields.insert("title".into(), title.into());
-        }
-        if let Some(text) = text {
-            fields.insert("text".into(), text.into());
-        }
-        if let Some(tags) = tags {
-            fields.insert("tags".into(), tags.into());
-        }
-        Ok(replica.update(&id, fields, now)?)
+        Ok(lock(&self.0).edit_note(&id, title, text, tags, now)?)
     }
 
     /// Saves a search under a name; `id` names the view to change. Gives back the view's id.
     pub fn save_view(&self, id: Option<String>, name: String, query_json: String, now: i64) -> Result<String> {
-        let mut replica = lock(&self.0);
-        let fields = fields(&serde_json::json!({ "name": name, "query": query_json }).to_string())?;
-        match id.filter(|id| replica.get(id).is_some()) {
-            Some(id) => replica.update(&id, fields, now).map(|_| id),
-            None => replica.create("view", fields, now),
-        }
-        .map_err(MysyncError::from)
+        Ok(lock(&self.0).save_view(id.as_deref(), &name, &query_json, now)?)
     }
 
     /// Deletes a view for good. Notes go through [`Replica::trash`] instead.
     pub fn delete_view(&self, id: String, now: i64) -> Result<()> {
-        Ok(lock(&self.0).delete(&id, now)?)
+        Ok(lock(&self.0).delete_view(&id, now)?)
     }
 
     /// Deleting a note: it goes to the bin, where it stays until it is

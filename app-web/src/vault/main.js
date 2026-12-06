@@ -77,6 +77,9 @@ async function openVault(session) {
   let inBin = false
   /** While a login is being written: `{ id }`, the id null for a new one. */
   let editing = null
+  // A login that is being typed and not yet saved counts as unsent too, so
+  // that signing out elsewhere on the site warns about it.
+  const tellUnsent = () => setUnsent('myvault', vault.unsent + (editing?.changed?.() ? 1 : 0))
   let revealed = false
   let codeTimer = null
 
@@ -294,13 +297,14 @@ async function openVault(session) {
     const cancel = () => {
       if (editing.changed() && !confirm('Discard what you typed?')) return
       editing = null
+      tellUnsent()
       select(openId)
     }
     shell.dataset.open = 'note'
     renderList()
     renderBanner()
     body.replaceChildren(
-      h('form.edit', { onsubmit, autocomplete: 'off' },
+      h('form.edit', { onsubmit, autocomplete: 'off', oninput: tellUnsent, onclick: tellUnsent },
         h('h2', {}, login ? 'Edit login' : 'New login'),
         h('label', {}, 'Name', name),
         h('label', {}, 'Username', username),
@@ -325,6 +329,7 @@ async function openVault(session) {
       } catch {}
     }
     editing = null
+    tellUnsent()
   }
 
   function deleteOpen() {
@@ -498,8 +503,8 @@ async function openVault(session) {
     records.close()
   }
 
-  vault.addEventListener('change', () => { renderList(); renderStatus(); setUnsent('myvault', vault.unsent) })
-  vault.addEventListener('status', () => { renderStatus(); setUnsent('myvault', vault.unsent) })
+  vault.addEventListener('change', () => { renderList(); renderStatus(); tellUnsent() })
+  vault.addEventListener('status', () => { renderStatus(); tellUnsent() })
   vault.addEventListener('synced', ({ detail: outcome }) => {
     if (outcome.refused?.length) say('The server offered a deletion or an older version that did not come from your devices. Your version was kept.')
     if (openId && !vault.login(openId)) {

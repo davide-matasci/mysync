@@ -14,7 +14,7 @@ const PREVIEW_CHARS: usize = 120;
 const TAG_CHARS: usize = 40;
 const QUERY_DEPTH: usize = 8;
 /// The field a note in the bin carries: when it was put there.
-pub(crate) const TRASHED: &str = "trashed";
+pub(crate) use crate::merge::TRASHED;
 
 /// Tidies a tag as typed: lower case, no leading #, no commas or spaces.
 pub fn clean_tag(text: &str) -> String {
@@ -292,6 +292,64 @@ impl Replica {
         Ok(())
     }
 
+    /// The item, if it is a note. Whatever else shares the account (logins,
+    /// views, settings) is not for these operations to touch.
+    fn note_item(&self, id: &str) -> Option<ItemView> {
+        self.get(id).filter(|item| item.content.kind == "note")
+    }
+
+    fn view_item(&self, id: &str) -> Option<ItemView> {
+        self.get(id).filter(|item| item.content.kind == "view")
+    }
+
+    /// Changes a note's title, text or tags; what is left out stays as it
+    /// is. Says whether anything changed.
+    pub fn edit_note(
+        &mut self,
+        id: &str,
+        title: Option<String>,
+        text: Option<String>,
+        tags: Option<Vec<String>>,
+        now: i64,
+    ) -> crate::Result<bool> {
+        let mut fields = self.note_item(id).ok_or_else(|| crate::Error::NotFound(id.into()))?.content.fields;
+        if let Some(title) = title {
+            fields.insert("title".into(), title.into());
+        }
+        if let Some(text) = text {
+            fields.insert("text".into(), text.into());
+        }
+        if let Some(tags) = tags {
+            fields.insert("tags".into(), tags.into());
+        }
+        self.update(id, fields, now)
+    }
+
+    /// Saves a search under a name; `id` names the view to change. What the
+    /// view holds besides stays. Gives back the view's id.
+    pub fn save_view(&mut self, id: Option<&str>, name: &str, query_json: &str, now: i64) -> crate::Result<String> {
+        match id.and_then(|id| self.view_item(id)) {
+            Some(view) => {
+                let mut fields = view.content.fields;
+                fields.insert("name".into(), name.into());
+                fields.insert("query".into(), query_json.into());
+                self.update(&view.id, fields, now).map(|_| view.id)
+            }
+            None => {
+                let mut fields = crate::merge::Fields::new();
+                fields.insert("name".into(), name.into());
+                fields.insert("query".into(), query_json.into());
+                self.create("view", fields, now)
+            }
+        }
+    }
+
+    /// Deletes a view for good. Only a view: notes go through the bin.
+    pub fn delete_view(&mut self, id: &str, now: i64) -> crate::Result<()> {
+        self.view_item(id).ok_or_else(|| crate::Error::NotFound(id.into()))?;
+        self.delete(id, now)
+    }
+
     fn every_note(&self) -> impl Iterator<Item = Note> {
         self.list().into_iter().filter(|item| item.content.kind == "note").map(|item| Note::of(&item))
     }
@@ -315,7 +373,7 @@ impl Replica {
     /// until it is restored or the bin is emptied. A note with nothing in it
     /// is not worth keeping and goes at once.
     pub fn trash(&mut self, id: &str, now: i64) -> crate::Result<()> {
-        let item = self.get(id).ok_or_else(|| crate::Error::NotFound(id.into()))?;
+        let item = self.note_item(id).ok_or_else(|| crate::Error::NotFound(id.into()))?;
         let note = Note::of(&item);
         if note.untitled && note.text.trim().is_empty() {
             return self.delete(id, now);
@@ -327,7 +385,7 @@ impl Replica {
 
     /// Puts several notes in the bin; ids that are no longer there are passed over.
     pub fn trash_all(&mut self, ids: &[String], now: i64) -> crate::Result<usize> {
-        let ids: Vec<&String> = ids.iter().filter(|id| self.get(id).is_some()).collect();
+        let ids: Vec<&String> = ids.iter().filter(|id| self.note_item(id).is_some()).collect();
         for id in &ids {
             self.trash(id, now)?;
         }
@@ -336,7 +394,7 @@ impl Replica {
 
     /// Takes several notes back out of the bin.
     pub fn restore_all(&mut self, ids: &[String], now: i64) -> crate::Result<usize> {
-        let ids: Vec<&String> = ids.iter().filter(|id| self.get(id).is_some()).collect();
+        let ids: Vec<&String> = ids.iter().filter(|id| self.note_item(id).is_some()).collect();
         for id in &ids {
             self.restore(id, now)?;
         }
@@ -349,7 +407,7 @@ impl Replica {
         let tag = clean_tag(tag);
         let mut changed = 0;
         for id in ids {
-            let Some(item) = self.get(id) else { continue };
+            let Some(item) = self.note_item(id) else { continue };
             let mut tags = Note::of(&item).tags;
             if tag.is_empty() || tags.contains(&tag) == add {
                 continue;
@@ -369,7 +427,7 @@ impl Replica {
 
     /// Takes a note back out of the bin.
     pub fn restore(&mut self, id: &str, now: i64) -> crate::Result<()> {
-        let mut fields = self.get(id).ok_or_else(|| crate::Error::NotFound(id.into()))?.content.fields;
+        let mut fields = self.note_item(id).ok_or_else(|| crate::Error::NotFound(id.into()))?.content.fields;
         fields.remove(TRASHED);
         self.update(id, fields, now).map(|_| ())
     }
@@ -385,7 +443,7 @@ impl Replica {
     }
 
     pub fn note(&self, id: &str) -> Option<Note> {
-        self.get(id).map(|item| Note::of(&item))
+        self.note_item(id).map(|item| Note::of(&item))
     }
 
     /// The ids of the notes a search finds, the most recently changed first.
@@ -623,5 +681,33 @@ mod tests {
         assert_eq!(views.iter().map(|view| view.name.as_str()).collect::<Vec<_>>(), ["Broken", "with x"]);
         assert_eq!(views[0].query, None);
         assert_eq!((views[1].count, views[1].description.as_str()), (2, "tag: x"));
+    }
+
+    #[test]
+    fn what_is_not_a_note_is_left_alone() {
+        let mut replica = replica();
+        let login = add(&mut replica, "login", json!({ "name": "Bank", "password": "p" }), 1);
+        let view = add(&mut replica, "view", json!({ "name": "v", "query": "{}", "later": 1 }), 2);
+        let note = add(&mut replica, "note", json!({ "title": "N", "text": "x" }), 3);
+        let all = [login.clone(), view.clone(), note.clone()];
+
+        assert!(replica.trash(&login, 10).is_err() && replica.restore(&view, 10).is_err());
+        assert!(replica.edit_note(&login, Some("x".into()), None, None, 10).is_err());
+        assert!(replica.delete_view(&login, 10).is_err() && replica.delete_view(&note, 10).is_err());
+        assert!(replica.note(&login).is_none());
+        assert_eq!(replica.tag_all(&all, "t", true, 11).unwrap(), 1);
+        assert_eq!(replica.trash_all(&all, 12).unwrap(), 1);
+        assert_eq!(
+            replica.get(&login).unwrap().content.fields,
+            json!({ "name": "Bank", "password": "p" }).as_object().unwrap().clone()
+        );
+
+        // Saving a view under a note's id makes a new view; a view keeps what it does not know.
+        let made = replica.save_view(Some(&note), "w", "{}", 13).unwrap();
+        assert_ne!(made, note);
+        assert_eq!(replica.save_view(Some(&view), "renamed", "{}", 14).unwrap(), view);
+        assert_eq!(replica.get(&view).unwrap().content.fields["later"], json!(1));
+        replica.delete_view(&view, 15).unwrap();
+        assert_eq!(replica.views().len(), 1);
     }
 }
