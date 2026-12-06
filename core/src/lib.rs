@@ -6,6 +6,7 @@
 
 pub mod crypto;
 pub mod merge;
+pub mod notes;
 pub mod protocol;
 pub mod replica;
 #[cfg(target_arch = "wasm32")]

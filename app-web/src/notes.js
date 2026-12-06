@@ -1,10 +1,14 @@
 // The notes on this device: a thin wrapper around the core's replica that
 // stores what the core asks to have stored and runs the sync.
 
-import { Replica } from './core/mysync_core.js'
+import { Replica, clean_tag, describe_query } from './core/mysync_core.js'
 import { api } from './api.js'
 
-export { cleanTag } from './tags.js'
+/** Tidies a tag as typed: lower case, no leading #, no commas. */
+export const cleanTag = (text) => clean_tag(text)
+
+/** A search from the form: `{ description, blank }`. */
+export const describeQuery = (query) => JSON.parse(describe_query(JSON.stringify(query)))
 
 const EDIT_SYNC_DELAY = 1500
 const IDLE_SYNC_INTERVAL = 20000
@@ -33,16 +37,19 @@ export class Notes extends EventTarget {
     this.stopped = false
   }
 
+  /** Every note, the most recently changed first. */
   list() {
-    return JSON.parse(this.replica.list())
-      .filter((item) => item.content.type === 'note')
-      .map(toNote)
-      .sort((a, b) => b.updatedAt - a.updatedAt)
+    return JSON.parse(this.replica.notes())
   }
 
   get(id) {
-    const item = this.replica.get(id)
-    return item ? toNote(JSON.parse(item)) : null
+    const note = this.replica.note(id)
+    return note ? JSON.parse(note) : null
+  }
+
+  /** The ids of the notes a search finds. */
+  matching(query) {
+    return new Set(JSON.parse(this.replica.matching(JSON.stringify(query))))
   }
 
   get unsent() {
@@ -84,12 +91,12 @@ export class Notes extends EventTarget {
     this.changed()
   }
 
-  /** The saved searches, by name. Each is an encrypted item, synced like a note. */
+  /**
+   * The saved searches, by name: `{ id, name, query, description, count }`.
+   * Each is an encrypted item, synced like a note; `query` is null when it cannot be read.
+   */
   views() {
-    return JSON.parse(this.replica.list())
-      .filter((item) => item.content.type === 'view')
-      .map((item) => ({ id: item.id, name: String(item.content.fields.name ?? ''), query: String(item.content.fields.query ?? '') }))
-      .sort((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id))
+    return JSON.parse(this.replica.views())
   }
 
   /** Saves a search under a name; `id` names the view to change. `query` is JSON text. */
@@ -129,9 +136,7 @@ export class Notes extends EventTarget {
 
   /** Every tag in use, with the number of notes that carry it. */
   tags() {
-    const counts = new Map()
-    for (const note of this.list()) for (const tag of note.tags) counts.set(tag, (counts.get(tag) || 0) + 1)
-    return [...counts].sort(([a], [b]) => a.localeCompare(b)).map(([tag, count]) => ({ tag, count }))
+    return JSON.parse(this.replica.tags())
   }
 
   remove(id) {
@@ -146,7 +151,7 @@ export class Notes extends EventTarget {
       let note = null
       if (!revision.deleted) {
         try {
-          note = toNote({ id, content: JSON.parse(this.replica.decrypt(id, revision.blob)), dirty: false })
+          note = JSON.parse(this.replica.decrypt_note(id, revision.blob))
         } catch {}
       }
       return { rev: revision.rev, at: revision.created_at, deleted: revision.deleted, note }
@@ -155,7 +160,7 @@ export class Notes extends EventTarget {
 
   /** The notes whose text links to this note. */
   linkingTo(id) {
-    return this.list().filter((note) => note.id !== id && note.text.includes(`[[${id}]]`))
+    return JSON.parse(this.replica.linking_to(id))
   }
 
   /**
@@ -267,25 +272,5 @@ export class Notes extends EventTarget {
 
   emit(type, detail) {
     this.dispatchEvent(new CustomEvent(type, { detail }))
-  }
-}
-
-function toNote(item) {
-  const { text = '', title = '', tags } = item.content.fields
-  return {
-    id: item.id,
-    text,
-    /** What the user typed as the title; may be empty. */
-    ownTitle: title,
-    /** What to show as the title. */
-    title: title.trim() || 'Untitled',
-    untitled: !title.trim(),
-    /** The beginning of the text, on one line, for the list. */
-    preview: text.replace(/\s+/g, ' ').trim().slice(0, 120),
-    tags: Array.isArray(tags) ? tags.filter((tag) => typeof tag === 'string') : [],
-    createdAt: item.content.created_at,
-    updatedAt: item.content.updated_at,
-    conflictOf: item.content.conflict_of ?? null,
-    unsent: item.dirty,
   }
 }

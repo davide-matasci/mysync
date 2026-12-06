@@ -4,6 +4,7 @@
 
 use crate::crypto::{self, KdfParams};
 use crate::merge::Fields;
+use crate::notes::{self, Note, Query};
 use crate::protocol::{RegisterRequest, SyncResponse};
 use serde::Serialize;
 use serde_json::json;
@@ -59,6 +60,23 @@ pub fn unwrap_master_key(wrap_key: &str, wrapped: &str) -> JsResult<String> {
     Ok(crypto::encode(&master))
 }
 
+/// Tidies a tag as typed.
+#[wasm_bindgen]
+pub fn clean_tag(text: &str) -> String {
+    notes::clean_tag(text)
+}
+
+fn query(json: &str) -> JsResult<Query> {
+    Query::parse(json).ok_or_else(|| JsError::new("not a search"))
+}
+
+/// A search in words, and whether it says anything yet: `{ description, blank }`.
+#[wasm_bindgen]
+pub fn describe_query(json: &str) -> JsResult<String> {
+    let query = query(json)?;
+    to_json(&json!({ "description": query.describe(), "blank": query.is_blank() }))
+}
+
 #[wasm_bindgen]
 pub struct Replica(crate::Replica);
 
@@ -78,6 +96,36 @@ impl Replica {
 
     pub fn get(&self, id: &str) -> JsResult<Option<String>> {
         self.0.get(id).map(|item| to_json(&item)).transpose()
+    }
+
+    pub fn notes(&self) -> JsResult<String> {
+        to_json(&self.0.notes())
+    }
+
+    pub fn note(&self, id: &str) -> JsResult<Option<String>> {
+        self.0.note(id).map(|note| to_json(&note)).transpose()
+    }
+
+    /// The ids of the notes a search finds.
+    pub fn matching(&self, query_json: &str) -> JsResult<String> {
+        to_json(&self.0.matching(&query(query_json)?))
+    }
+
+    pub fn tags(&self) -> JsResult<String> {
+        to_json(&self.0.tags())
+    }
+
+    pub fn views(&self) -> JsResult<String> {
+        to_json(&self.0.views())
+    }
+
+    pub fn linking_to(&self, id: &str) -> JsResult<String> {
+        to_json(&self.0.linking_to(id))
+    }
+
+    /// Reads a blob as the server holds it, such as an old revision, as a note.
+    pub fn decrypt_note(&self, id: &str, blob: &str) -> JsResult<String> {
+        to_json(&Note::read(id, &self.0.decrypt(id, blob)?, false))
     }
 
     pub fn unsent(&self) -> u32 {

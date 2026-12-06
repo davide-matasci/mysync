@@ -1,0 +1,433 @@
+//! Notes as every app shows them, and the searches over them.
+//!
+//! What a note's title, preview and tags are, which notes a search finds and
+//! what a saved view means are decided here, so that the browser and the
+//! native apps cannot come to disagree about them.
+
+use crate::replica::{Content, ItemView};
+use crate::Replica;
+use serde::Serialize;
+use serde_json::Value;
+use std::collections::BTreeMap;
+
+const PREVIEW_CHARS: usize = 120;
+const TAG_CHARS: usize = 40;
+const QUERY_DEPTH: usize = 8;
+
+/// Tidies a tag as typed: lower case, no leading #, no commas or spaces.
+pub fn clean_tag(text: &str) -> String {
+    let mut out = String::new();
+    let mut in_gap = false;
+    for c in text.trim().trim_start_matches('#').chars() {
+        if c == ',' || c.is_whitespace() {
+            if !in_gap {
+                out.push('-');
+            }
+            in_gap = true;
+        } else {
+            in_gap = false;
+            out.extend(c.to_lowercase());
+        }
+    }
+    out.chars().take(TAG_CHARS).collect()
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Note {
+    pub id: String,
+    pub text: String,
+    /// What the user typed as the title; may be empty.
+    pub own_title: String,
+    /// What to show as the title.
+    pub title: String,
+    pub untitled: bool,
+    /// The beginning of the text, on one line, for lists.
+    pub preview: String,
+    pub tags: Vec<String>,
+    pub created_at: i64,
+    pub updated_at: i64,
+    /// Set on a conflict copy: the id of the note it collided with.
+    pub conflict_of: Option<String>,
+    /// Not yet on the server.
+    pub unsent: bool,
+}
+
+impl Note {
+    pub fn read(id: &str, content: &Content, unsent: bool) -> Note {
+        let string = |name: &str| content.fields.get(name).and_then(Value::as_str).unwrap_or_default().to_string();
+        let text = string("text");
+        let own_title = string("title");
+        let untitled = own_title.trim().is_empty();
+        let mut preview = String::new();
+        for word in text.split_whitespace() {
+            if !preview.is_empty() {
+                preview.push(' ');
+            }
+            preview.push_str(word);
+            if preview.chars().count() >= PREVIEW_CHARS {
+                preview = preview.chars().take(PREVIEW_CHARS).collect();
+                break;
+            }
+        }
+        let tags = match content.fields.get("tags") {
+            Some(Value::Array(tags)) => tags.iter().filter_map(Value::as_str).map(String::from).collect(),
+            _ => Vec::new(),
+        };
+        Note {
+            id: id.into(),
+            title: if untitled { "Untitled".into() } else { own_title.trim().into() },
+            untitled,
+            preview,
+            text,
+            own_title,
+            tags,
+            created_at: content.created_at,
+            updated_at: content.updated_at,
+            conflict_of: content.conflict_of.clone(),
+            unsent,
+        }
+    }
+
+    fn of(item: &ItemView) -> Note {
+        Note::read(&item.id, &item.content, item.dirty)
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Op {
+    And,
+    Or,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Field {
+    Any,
+    Title,
+    Content,
+    Tag,
+}
+
+/// A search: a tree of conditions on a note's title, text and tags.
+///
+/// Title and content match when they contain the value, whatever the case; a
+/// tag matches when the note carries exactly that tag. A condition without a
+/// value, and a group without any, is left out rather than matching nothing.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(tag = "kind", rename_all = "lowercase")]
+pub enum Query {
+    Group { op: Op, not: bool, items: Vec<Query> },
+    Cond { field: Field, not: bool, value: String },
+}
+
+impl Query {
+    /// A stored search, checked; `None` when it is not one. Parts that make
+    /// no sense are dropped, and whatever is unknown reads as the default.
+    pub fn parse(json: &str) -> Option<Query> {
+        let query = Query::tidy(&serde_json::from_str(json).ok()?, 0)?;
+        matches!(query, Query::Group { .. }).then_some(query)
+    }
+
+    fn tidy(node: &Value, depth: usize) -> Option<Query> {
+        if depth > QUERY_DEPTH {
+            return None;
+        }
+        let not = node.get("not").and_then(Value::as_bool).unwrap_or(false);
+        match node.get("kind")?.as_str()? {
+            "group" => Some(Query::Group {
+                op: if node.get("op").and_then(Value::as_str) == Some("or") { Op::Or } else { Op::And },
+                not,
+                items: node.get("items")?.as_array()?.iter().filter_map(|item| Query::tidy(item, depth + 1)).collect(),
+            }),
+            "cond" => Some(Query::Cond {
+                field: match node.get("field").and_then(Value::as_str) {
+                    Some("title") => Field::Title,
+                    Some("content") => Field::Content,
+                    Some("tag") => Field::Tag,
+                    _ => Field::Any,
+                },
+                not,
+                value: node.get("value")?.as_str()?.into(),
+            }),
+            _ => None,
+        }
+    }
+
+    /// Whether the search has no condition with a value yet.
+    pub fn is_blank(&self) -> bool {
+        match self {
+            Query::Group { items, .. } => items.iter().all(Query::is_blank),
+            Query::Cond { value, .. } => value.trim().is_empty(),
+        }
+    }
+
+    pub fn matches(&self, note: &Note) -> bool {
+        self.evaluate(note) != Some(false)
+    }
+
+    /// `None` when this part says nothing.
+    fn evaluate(&self, note: &Note) -> Option<bool> {
+        let (result, not) = match self {
+            Query::Group { op, not, items } => {
+                let mut parts = items.iter().filter_map(|item| item.evaluate(note)).peekable();
+                parts.peek()?;
+                (if *op == Op::Or { parts.any(|part| part) } else { parts.all(|part| part) }, not)
+            }
+            Query::Cond { field, not, value } => {
+                let value = value.trim().to_lowercase();
+                if value.is_empty() {
+                    return None;
+                }
+                let found = match field {
+                    Field::Tag => note.tags.contains(&clean_tag(&value)),
+                    Field::Title => note.own_title.to_lowercase().contains(&value),
+                    Field::Content => note.text.to_lowercase().contains(&value),
+                    Field::Any => format!("{}\n{}\n{}", note.own_title, note.text, note.tags.join("\n"))
+                        .to_lowercase()
+                        .contains(&value),
+                };
+                (found, not)
+            }
+        };
+        Some(result != *not)
+    }
+
+    /// The search in words: title: “milk” AND NOT (tag: weekly OR content: “oat”).
+    pub fn describe(&self) -> String {
+        self.words(true)
+    }
+
+    fn words(&self, top: bool) -> String {
+        if self.is_blank() {
+            return String::new();
+        }
+        let (text, not) = match self {
+            Query::Group { op, not, items } => {
+                let parts: Vec<String> =
+                    items.iter().map(|item| item.words(false)).filter(|part| !part.is_empty()).collect();
+                let text = parts.join(if *op == Op::Or { " OR " } else { " AND " });
+                (if parts.len() > 1 && (*not || !top) { format!("({text})") } else { text }, not)
+            }
+            Query::Cond { field, not, value } => {
+                let value = value.trim();
+                let text = match field {
+                    Field::Any => format!("“{value}”"),
+                    Field::Title => format!("title: “{value}”"),
+                    Field::Content => format!("content: “{value}”"),
+                    Field::Tag => format!("tag: {}", clean_tag(value)),
+                };
+                (text, not)
+            }
+        };
+        if *not {
+            format!("NOT {text}")
+        } else {
+            text
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct TagCount {
+    pub tag: String,
+    pub count: usize,
+}
+
+/// A saved search. `query` is `None` when what was stored cannot be read.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct View {
+    pub id: String,
+    pub name: String,
+    pub query: Option<Query>,
+    /// The search in words.
+    pub description: String,
+    /// How many notes it finds.
+    pub count: usize,
+}
+
+impl Replica {
+    /// Every note, the most recently changed first.
+    pub fn notes(&self) -> Vec<Note> {
+        let mut notes: Vec<Note> =
+            self.list().iter().filter(|item| item.content.kind == "note").map(Note::of).collect();
+        notes.sort_by_key(|note| std::cmp::Reverse(note.updated_at));
+        notes
+    }
+
+    pub fn note(&self, id: &str) -> Option<Note> {
+        self.get(id).map(|item| Note::of(&item))
+    }
+
+    /// The ids of the notes a search finds, the most recently changed first.
+    pub fn matching(&self, query: &Query) -> Vec<String> {
+        self.notes().into_iter().filter(|note| query.matches(note)).map(|note| note.id).collect()
+    }
+
+    /// Every tag in use, with the number of notes that carry it.
+    pub fn tags(&self) -> Vec<TagCount> {
+        let mut counts = BTreeMap::new();
+        for note in self.notes() {
+            for tag in note.tags {
+                *counts.entry(tag).or_insert(0) += 1;
+            }
+        }
+        counts.into_iter().map(|(tag, count)| TagCount { tag, count }).collect()
+    }
+
+    /// The saved searches, by name.
+    pub fn views(&self) -> Vec<View> {
+        let notes = self.notes();
+        let mut views: Vec<View> = self
+            .list()
+            .iter()
+            .filter(|item| item.content.kind == "view")
+            .map(|item| {
+                let string = |name: &str| item.content.fields.get(name).and_then(Value::as_str).unwrap_or_default();
+                let query = Query::parse(string("query"));
+                View {
+                    id: item.id.clone(),
+                    name: string("name").into(),
+                    description: query.as_ref().map(Query::describe).unwrap_or_default(),
+                    count: query.as_ref().map_or(0, |query| notes.iter().filter(|note| query.matches(note)).count()),
+                    query,
+                }
+            })
+            .collect();
+        views.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()).then_with(|| a.id.cmp(&b.id)));
+        views
+    }
+
+    /// The notes whose text links to this note.
+    pub fn linking_to(&self, id: &str) -> Vec<Note> {
+        let link = format!("[[{id}]]");
+        self.notes().into_iter().filter(|note| note.id != id && note.text.contains(&link)).collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::crypto;
+    use serde_json::json;
+
+    fn replica() -> Replica {
+        Replica::load(crypto::generate_key().unwrap(), std::iter::empty()).unwrap()
+    }
+
+    fn add(replica: &mut Replica, kind: &str, fields: Value, now: i64) -> String {
+        replica.create(kind, fields.as_object().unwrap().clone(), now).unwrap()
+    }
+
+    fn query(json: Value) -> Query {
+        Query::parse(&json.to_string()).unwrap()
+    }
+
+    #[test]
+    fn tags_are_tidied() {
+        assert_eq!(clean_tag("  ##Shopping List, weekly "), "shopping-list-weekly");
+        assert_eq!(clean_tag("È"), "è");
+        assert_eq!(clean_tag(&"x".repeat(60)).len(), 40);
+    }
+
+    #[test]
+    fn a_note_is_read_from_its_fields() {
+        let mut replica = replica();
+        let id =
+            add(&mut replica, "note", json!({ "title": " ", "text": "one\n\n two\tthree", "tags": ["a", 7, "b"] }), 5);
+        let note = replica.note(&id).unwrap();
+        assert_eq!((note.title.as_str(), note.untitled), ("Untitled", true));
+        assert_eq!(note.preview, "one two three");
+        assert_eq!(note.tags, ["a", "b"]);
+        assert!(note.unsent);
+        let long = add(&mut replica, "note", json!({ "title": " Plan ", "text": "word ".repeat(100) }), 6);
+        let note = replica.note(&long).unwrap();
+        assert_eq!(note.title, "Plan");
+        assert_eq!(note.preview.chars().count(), 120);
+        assert_eq!(serde_json::to_value(&note).unwrap()["ownTitle"], " Plan ");
+    }
+
+    #[test]
+    fn searches_combine_conditions() {
+        let mut replica = replica();
+        let milk = add(&mut replica, "note", json!({ "title": "Shopping", "text": "Oat MILK", "tags": ["home"] }), 1);
+        let diary =
+            add(&mut replica, "note", json!({ "title": "Diary", "text": "milk spilled", "tags": ["journal"] }), 2);
+        let plan = add(&mut replica, "note", json!({ "title": "Plan", "text": "nothing", "tags": ["home"] }), 3);
+        add(&mut replica, "view", json!({ "name": "x", "query": "{}" }), 4);
+
+        let both = query(json!({ "kind": "group", "op": "and", "items": [
+            { "kind": "cond", "field": "content", "value": "milk" },
+            { "kind": "cond", "field": "tag", "value": "#Home" },
+        ] }));
+        assert_eq!(replica.matching(&both), std::slice::from_ref(&milk));
+
+        let either = query(json!({ "kind": "group", "op": "or", "items": [
+            { "kind": "cond", "field": "title", "value": "diary" },
+            { "kind": "cond", "field": "any", "value": "journal" },
+            { "kind": "cond", "field": "title", "value": "plan" },
+        ] }));
+        assert_eq!(replica.matching(&either), [plan.clone(), diary.clone()]);
+
+        let nested = query(json!({ "kind": "group", "op": "and", "items": [
+            { "kind": "cond", "field": "tag", "value": "home" },
+            { "kind": "group", "op": "or", "not": true, "items": [
+                { "kind": "cond", "field": "content", "value": "milk" },
+                { "kind": "cond", "field": "content", "value": "" },
+            ] },
+        ] }));
+        assert_eq!(replica.matching(&nested), std::slice::from_ref(&plan));
+        assert_eq!(nested.describe(), "tag: home AND NOT content: “milk”");
+
+        // A search that says nothing finds everything.
+        let blank = query(json!({ "kind": "group", "items": [{ "kind": "cond", "value": " " }] }));
+        assert!(blank.is_blank());
+        assert_eq!(replica.matching(&blank).len(), 3);
+        assert_eq!(blank.describe(), "");
+    }
+
+    #[test]
+    fn searches_are_described_in_words() {
+        let q = query(json!({ "kind": "group", "op": "and", "items": [
+            { "kind": "cond", "field": "title", "value": "milk" },
+            { "kind": "group", "op": "or", "not": true, "items": [
+                { "kind": "cond", "field": "tag", "value": "Weekly" },
+                { "kind": "cond", "field": "any", "not": true, "value": "oat" },
+            ] },
+        ] }));
+        assert_eq!(q.describe(), "title: “milk” AND NOT (tag: weekly OR NOT “oat”)");
+    }
+
+    #[test]
+    fn stored_searches_are_checked() {
+        assert_eq!(Query::parse("nonsense"), None);
+        assert_eq!(Query::parse(r#"{"kind":"cond","value":"x"}"#), None);
+        let tidy = Query::parse(
+            r#"{"kind":"group","op":"xor","items":[{"kind":"cond","field":"author","value":"x"},{"kind":"cond"},7]}"#,
+        );
+        assert_eq!(
+            serde_json::to_value(tidy).unwrap(),
+            json!({ "kind": "group", "op": "and", "not": false, "items": [{ "kind": "cond", "field": "any", "not": false, "value": "x" }] })
+        );
+    }
+
+    #[test]
+    fn tags_views_and_links() {
+        let mut replica = replica();
+        let a = add(&mut replica, "note", json!({ "title": "A", "text": "", "tags": ["x", "y"] }), 1);
+        let b = add(&mut replica, "note", json!({ "title": "B", "text": format!("see [[{a}]]"), "tags": ["x"] }), 2);
+        let stored =
+            json!({ "kind": "group", "op": "and", "items": [{ "kind": "cond", "field": "tag", "value": "x" }] })
+                .to_string();
+        add(&mut replica, "view", json!({ "name": "with x", "query": stored }), 3);
+        add(&mut replica, "view", json!({ "name": "Broken", "query": "?" }), 3);
+
+        assert_eq!(replica.tags(), [TagCount { tag: "x".into(), count: 2 }, TagCount { tag: "y".into(), count: 1 }]);
+        assert_eq!(replica.linking_to(&a).iter().map(|note| note.id.clone()).collect::<Vec<_>>(), [b]);
+        let views = replica.views();
+        assert_eq!(views.iter().map(|view| view.name.as_str()).collect::<Vec<_>>(), ["Broken", "with x"]);
+        assert_eq!(views[0].query, None);
+        assert_eq!((views[1].count, views[1].description.as_str()), (2, "tag: x"));
+    }
+}
