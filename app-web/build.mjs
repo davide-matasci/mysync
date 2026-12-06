@@ -6,6 +6,9 @@
 // Scripts, styles and the WebAssembly file get a fingerprint in their name,
 // so a browser never mixes files from two versions; only index.html keeps
 // its name.
+//
+// sw.js gets the list of all of them, so that the browser keeps a copy and
+// the app opens with no connection.
 import { build } from 'esbuild'
 import { createHash } from 'node:crypto'
 import { cp, mkdir, readFile, rm, writeFile } from 'node:fs/promises'
@@ -45,4 +48,14 @@ const page = (await readFile('src/index.html', 'utf8'))
 await writeFile('dist/index.html', page)
 // What the running app compares itself with, to notice that a newer one is out.
 await writeFile('dist/version.json', JSON.stringify({ build: `${built('src/main.js')} ${built('src/style.css')}` }))
-await cp('src/icon.svg', 'dist/icon.svg')
+const plain = ['icon.svg', 'icon-192.png', 'icon-512.png', 'apple-touch-icon.png', 'manifest.webmanifest']
+for (const file of plain) await cp(`src/${file}`, `dist/${file}`)
+
+// The page first: './' is how the service worker knows it.
+const files = ['./', built('src/main.js'), built('src/style.css'), wasmFile, ...plain]
+const all = createHash('sha256')
+for (const file of files) all.update(await readFile(`dist/${file === './' ? 'index.html' : file}`))
+const worker = (await readFile('src/sw.js', 'utf8'))
+  .replace("'__BUILD__'", JSON.stringify(all.digest('hex').slice(0, 12)))
+  .replace("['__FILES__']", JSON.stringify(files))
+await writeFile('dist/sw.js', worker)

@@ -23,8 +23,11 @@ const shots = process.env.SHOTS
 const binary = process.env.MYSYNC_BIN || join(root, 'target/debug/mysync')
 
 // The web app, from a plain static file server.
-const types = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.wasm': 'application/wasm', '.svg': 'image/svg+xml' }
+const types = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.wasm': 'application/wasm', '.svg': 'image/svg+xml', '.png': 'image/png', '.webmanifest': 'application/manifest+json' }
+// Set to cut the web app's host off, as when there is no connection.
+let webDown = false
 const web = createServer((request, response) => {
+  if (webDown) return request.socket.destroy()
   const path = normalize(new URL(request.url, origin).pathname).replace(/^\/$/, '/index.html')
   try {
     const body = readFileSync(join(root, 'app-web/dist', path))
@@ -627,6 +630,29 @@ try {
   assert.ok((await a.page.evaluate(() => window.mysync.editor.text())).endsWith('after\n\n| h |  |\n| --- | --- |\n|  |  |'))
   await a.page.getByRole('button', { name: 'Delete' }).click()
   await saved(a.page)
+
+  // With no connection at all the app still opens, from the copy the browser
+  // keeps; what is written then is sent once the connection is back.
+  await eventually(async () => assert.ok(await a.page.evaluate(() => navigator.serviceWorker.controller !== null)), 'the browser keeps a copy of the app')
+  const before = await a.page.evaluate(() => window.mysync.notes.list().length)
+  webDown = true
+  await a.context.setOffline(true)
+  await a.page.reload()
+  await a.page.locator('.notes .title').first().waitFor()
+  assert.equal(await a.page.evaluate(() => window.mysync.notes.list().length), before, 'the notes are there offline')
+  await a.page.getByRole('button', { name: 'New note' }).first().click()
+  await type(a.page, 'written with no connection')
+  await a.page.evaluate(() => window.mysync.notes.flush())
+  await a.page.locator('.status', { hasText: 'Offline' }).waitFor()
+  if (shots) await a.page.screenshot({ path: join(shots, '17-offline.png') })
+  await a.page.reload()
+  await eventually(async () => assert.ok((await noteTexts(a.page)).includes('written with no connection')), 'the offline note survives a reload')
+  webDown = false
+  await a.context.setOffline(false)
+  await saved(a.page)
+  // Installable: the page names a manifest, and the manifest an icon.
+  const manifest = await (await fetch(`${origin}/manifest.webmanifest`)).json()
+  assert.equal((await fetch(`${origin}/${manifest.icons[1].src}`)).status, 200)
 
   // A second tab takes over; the first one steps aside.
   const second = await a.context.newPage()
