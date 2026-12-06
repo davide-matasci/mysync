@@ -2,14 +2,13 @@ import MysyncCore
 import SwiftUI
 import UniformTypeIdentifiers
 
-/// Bringing logins in and out, and signing out.
+/// Bringing logins in and out, and the way to the account.
 struct VaultSettingsView: View {
     @ObservedObject var vault: VaultModel
     let signOut: () -> Void
 
     /// What was just done.
     @State private var done = ""
-    @State private var confirmingSignOut = false
     @State private var confirmingExport = false
     /// The copy of all logins about to be saved, while the system asks where.
     @State private var export: CsvFile?
@@ -45,15 +44,18 @@ struct VaultSettingsView: View {
                     Text("To import, choose the unencrypted .json or .csv export of Bitwarden, or the .csv export of 1Password, Chrome, Firefox or Safari; delete that file afterwards. The export is a .csv file other password managers read.")
                 }
                 Section {
-                } footer: {
-                    Text("The vault locks when the app has been out of sight for a minute, and opens with Face ID, Touch ID or this device’s passcode. A device without a passcode cannot lock it.\n\nThe password and two-step sign-in are the account’s: change them in the mysync notes app or on the web.")
-                }
-                Section {
-                    Button { confirmingSignOut = true } label: {
-                        Label("Sign out", systemImage: "rectangle.portrait.and.arrow.right").foregroundStyle(.red)
+                    NavigationLink {
+                        AccountView(
+                            account: vault.account,
+                            info: vault.info,
+                            warning: signOutWarning(unsent: vault.unsent, kept: "logins", other: "mysync notes"),
+                            signOut: signOut
+                        )
+                    } label: {
+                        Label("Account", systemImage: "person.crop.circle")
                     }
                 } footer: {
-                    Text("Signed in as \(vault.info.username) on \(URL(string: vault.info.server)?.host ?? vault.info.server)")
+                    Text("Password, two-step sign-in and signing out, for mysync and myvault alike.\n\nThe vault locks when the app has been out of sight for a minute, and opens with Face ID, Touch ID or this device’s passcode. A device without a passcode cannot lock it.")
                 }
             }
             .navigationTitle("Settings")
@@ -62,12 +64,6 @@ struct VaultSettingsView: View {
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Done") { dismiss() }
                 }
-            }
-            .alert("Sign out?", isPresented: $confirmingSignOut) {
-                Button("Sign out", role: .destructive, action: signOut)
-                Button("Cancel", role: .cancel) {}
-            } message: {
-                Text(signOutWarning(unsent: vault.unsent))
             }
             .alert("Export without encryption?", isPresented: $confirmingExport) {
                 Button("Export") { export = CsvFile(data: vault.exportCsv()) }
