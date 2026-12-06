@@ -108,7 +108,7 @@ struct NoteListView: View {
             .textInputAutocapitalization(.never)
             .autocorrectionDisabled()
             .navigationDestination(for: String.self) { id in
-                NoteEditorView(notes: notes, id: id)
+                NoteEditorView(notes: notes, id: id) { open.append($0) }
             }
             .toolbar {
                 if selecting {

@@ -3,17 +3,19 @@ import SwiftUI
 import UIKit
 
 /// The editor for a note's text. The text stays plain Markdown; the view
-/// shows it styled and lines up its tables, as the web app's editor does.
+/// shows it styled, lines up its tables and shows links to other notes by
+/// their titles, as the web app's editor does.
 /// SwiftUI's own TextEditor cannot do that, nor switch off smart dashes and
 /// quotes, which turn `---` into `—-` and so break tables and code.
 struct MarkdownTextView: UIViewRepresentable {
     /// What to show. It only replaces what is in the view where it differs.
     let text: String
+    var links = NoteLinks()
     /// Called at once for every change the user makes.
     let changed: (String) -> Void
 
     func makeCoordinator() -> Coordinator {
-        Coordinator(changed: changed)
+        Coordinator(links: links, changed: changed)
     }
 
     func makeUIView(context: Context) -> UITextView {
@@ -33,11 +35,15 @@ struct MarkdownTextView: UIViewRepresentable {
 
     func updateUIView(_ view: UITextView, context: Context) {
         context.coordinator.changed = changed
+        context.coordinator.links = links
         context.coordinator.show(text)
+        // The other notes' titles may have changed.
+        context.coordinator.drawLinks()
     }
 
-    final class Coordinator: NSObject, UITextViewDelegate {
+    final class Coordinator: NSObject, UITextViewDelegate, UIGestureRecognizerDelegate {
         var changed: (String) -> Void
+        var links: NoteLinks
         private weak var view: UITextView?
         private let placeholder = UILabel()
         private let bar = EditorBar()
@@ -45,13 +51,14 @@ struct MarkdownTextView: UIViewRepresentable {
         private var tables: [TextTable] = []
         private var sent: String?
 
-        init(changed: @escaping (String) -> Void) {
+        init(links: NoteLinks, changed: @escaping (String) -> Void) {
+            self.links = links
             self.changed = changed
         }
 
         func attach(to view: UITextView) {
             self.view = view
-            placeholder.text = "Write something…"
+            placeholder.text = "Write something, or type / for formatting…"
             placeholder.font = MarkdownStyle.body
             placeholder.textColor = .placeholderText
             placeholder.translatesAutoresizingMaskIntoConstraints = false
@@ -63,15 +70,23 @@ struct MarkdownTextView: UIViewRepresentable {
             bar.hide = { [weak view] in view?.resignFirstResponder() }
             view.inputAccessoryView = bar
             // Whether a table fits depends on how wide the view is.
-            (view as? EditorTextView)?.resized = { [weak self] in self?.restyle() }
+            if let view = view as? EditorTextView {
+                view.resized = { [weak self] in self?.restyle() }
+                view.plain = { [weak self] in self?.plain($0) ?? "" }
+            }
+            let tap = UITapGestureRecognizer(target: self, action: #selector(tapped))
+            tap.delegate = self
+            view.addGestureRecognizer(tap)
             restyle()
         }
 
         /// Brings in a text from outside: the note being opened, or a sync.
         /// Only the part that differs is replaced, so the cursor stays put.
         func show(_ text: String) {
-            guard let view, view.text != text else { return }
-            let (old, new) = (view.text as NSString, text as NSString)
+            guard let view else { return }
+            let current = plain()
+            if current == text { return }
+            let (old, new) = (current as NSString, text as NSString)
             var start = 0
             let limit = min(old.length, new.length)
             while start < limit, old.character(at: start) == new.character(at: start) { start += 1 }
@@ -80,19 +95,104 @@ struct MarkdownTextView: UIViewRepresentable {
                 oldEnd -= 1
                 newEnd -= 1
             }
+            // The view holds each link as one character: never cut one in two.
+            let shown = NoteLink.pattern.matches(in: current, range: NSRange(location: 0, length: old.length)).map(\.range)
+            for link in shown {
+                if start > link.location, start < NSMaxRange(link) { start = link.location }
+                if oldEnd > link.location, oldEnd < NSMaxRange(link) {
+                    newEnd += NSMaxRange(link) - oldEnd
+                    oldEnd = NSMaxRange(link)
+                }
+            }
+            // From places in the text to places in the view.
+            let place = { (at: Int) in at - shown.filter { NSMaxRange($0) <= at }.count * (NoteLink.length - 1) }
+            let (from, to) = (place(start), place(oldEnd))
             let insert = new.substring(with: NSRange(location: start, length: newEnd - start))
             var cursor = view.selectedRange.location
             if old.length == 0 {
                 cursor = 0
-            } else if cursor >= oldEnd {
-                cursor += newEnd - oldEnd
-            } else if cursor > start {
-                cursor = newEnd
+            } else if cursor >= to {
+                cursor += (insert as NSString).length - (to - from)
+            } else if cursor > from {
+                cursor = from + (insert as NSString).length
             }
-            view.textStorage.replaceCharacters(in: NSRange(location: start, length: oldEnd - start), with: NSAttributedString(string: insert, attributes: MarkdownStyle.typing))
+            view.textStorage.replaceCharacters(in: NSRange(location: from, length: to - from), with: NSAttributedString(string: insert, attributes: MarkdownStyle.typing))
             view.selectedRange = NSRange(location: cursor, length: 0)
+            // What could be undone no longer fits the text.
+            view.undoManager?.removeAllActions()
             sent = text
+            linkify()
             restyle()
+        }
+
+        /// The note's text: what the view holds, each link as its id again.
+        private func plain(_ range: NSRange? = nil) -> String {
+            guard let storage = view?.textStorage else { return "" }
+            var text = ""
+            storage.enumerateAttribute(.attachment, in: range ?? NSRange(location: 0, length: storage.length)) { value, part, _ in
+                if let link = value as? NoteLink {
+                    text += String(repeating: link.text, count: part.length)
+                } else {
+                    text += (storage.string as NSString).substring(with: part)
+                }
+            }
+            return text
+        }
+
+        /// Turns every link that is there as text into one shown by title.
+        private func linkify() {
+            guard let view else { return }
+            let storage = view.textStorage
+            let found = NoteLink.pattern.matches(in: storage.string, range: NSRange(location: 0, length: storage.length))
+            if found.isEmpty { return }
+            var cursor = view.selectedRange.location
+            storage.beginEditing()
+            for match in found.reversed() {
+                let id = (storage.string as NSString).substring(with: match.range(at: 1))
+                storage.replaceCharacters(in: match.range, with: NSAttributedString(attachment: NoteLink(id: id)))
+                if cursor >= NSMaxRange(match.range) {
+                    cursor -= NoteLink.length - 1
+                } else if cursor > match.range.location {
+                    cursor = match.range.location + 1
+                }
+            }
+            storage.endEditing()
+            view.selectedRange = NSRange(location: cursor, length: 0)
+            view.undoManager?.removeAllActions()
+        }
+
+        /// Shows each link with the current title of its note.
+        func drawLinks() {
+            guard let view else { return }
+            let storage = view.textStorage
+            var stale: [(NoteLink, NSRange)] = []
+            storage.enumerateAttribute(.attachment, in: NSRange(location: 0, length: storage.length)) { value, part, _ in
+                if let link = value as? NoteLink, link.draw(title: links.title(link.id), traits: view.traitCollection) { stale.append((link, part)) }
+            }
+            if stale.isEmpty { return }
+            // Set again, so that the text is laid out around the new size.
+            storage.beginEditing()
+            for (link, part) in stale { storage.addAttribute(.attachment, value: link, range: part) }
+            storage.endEditing()
+        }
+
+        @objc private func tapped(_ tap: UITapGestureRecognizer) {
+            guard let view, let position = view.closestPosition(to: tap.location(in: view)) else { return }
+            let at = view.offset(from: view.beginningOfDocument, to: position)
+            for index in [at - 1, at] where index >= 0 && index < view.textStorage.length {
+                guard let link = view.textStorage.attribute(.attachment, at: index, effectiveRange: nil) as? NoteLink,
+                      let from = view.position(from: view.beginningOfDocument, offset: index),
+                      let to = view.position(from: from, offset: 1),
+                      let span = view.textRange(from: from, to: to),
+                      view.firstRect(for: span).insetBy(dx: -3, dy: -3).contains(tap.location(in: view)) else { continue }
+                view.resignFirstResponder()
+                links.open(link.id)
+                return
+            }
+        }
+
+        func gestureRecognizer(_ recognizer: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool {
+            true
         }
 
         private func restyle() {
@@ -103,14 +203,18 @@ struct MarkdownTextView: UIViewRepresentable {
             tables = tableLayout(text: view.text)
             let width = view.bounds.width - view.textContainerInset.left - view.textContainerInset.right - 2 * view.textContainer.lineFragmentPadding
             MarkdownStyle.apply(to: view.textStorage, tables: tables, width: width > 0 ? width : .greatestFiniteMagnitude)
+            drawLinks()
             view.typingAttributes = MarkdownStyle.typing
             updateBar()
         }
 
         func textViewDidChange(_ view: UITextView) {
-            if view.text != sent {
-                sent = view.text
-                changed(view.text)
+            // A link typed or pasted in full becomes one shown by title.
+            if view.markedTextRange == nil { linkify() }
+            let text = plain()
+            if text != sent {
+                sent = text
+                changed(text)
             }
             restyle()
         }
@@ -212,16 +316,91 @@ struct MarkdownTextView: UIViewRepresentable {
             view.scrollRangeToVisible(view.selectedRange)
         }
 
+        // ------------------------------------------- formatting and links
+
+        private static let slash = try! NSRegularExpression(pattern: #"/[\w ]*$"#)
+        private static let openLink = try! NSRegularExpression(pattern: #"\[\[[^\[\]\n\x{FFFC}]*$"#)
+
+        /// What was typed on the cursor's line since the last match of
+        /// `pattern`, if that reaches up to the cursor.
+        private func typed(_ pattern: NSRegularExpression) -> NSRange? {
+            guard let view, view.selectedRange.length == 0 else { return nil }
+            let text = view.text as NSString
+            let cursor = view.selectedRange.location
+            let start = text.lineRange(for: NSRange(location: cursor, length: 0)).location
+            return pattern.firstMatch(in: view.text, range: NSRange(location: start, length: cursor - start))?.range
+        }
+
+        /// The "/" before the cursor and what follows it, when that asks for
+        /// a command: at the start of a line or after a space.
+        private func slash() -> (range: NSRange, commands: [SlashCommand])? {
+            guard let view, let range = typed(Self.slash) else { return nil }
+            let text = view.text as NSString
+            if range.location > 0, let before = Unicode.Scalar(text.character(at: range.location - 1)), !CharacterSet.whitespacesAndNewlines.contains(before) { return nil }
+            let word = text.substring(with: NSRange(location: range.location + 1, length: range.length - 1)).trimmingCharacters(in: .whitespaces).lowercased()
+            let commands = SlashCommand.all.filter { word.isEmpty || $0.label.lowercased().contains(word) }
+            return commands.isEmpty ? nil : (range, commands)
+        }
+
+        private func run(_ command: SlashCommand) {
+            guard let view else { return }
+            // The slash and what was typed after it go.
+            let typed = slash()?.range ?? NSRange(location: view.selectedRange.location, length: 0)
+            let start = typed.location
+            let text = view.text as NSString
+            if command.noteLink {
+                edit(typed, "[[", cursor: start + 2)
+            } else if command.table {
+                // A table starts on a line of its own; the cursor goes to its first cell.
+                let lead = start > text.lineRange(for: NSRange(location: start, length: 0)).location ? "\n" : ""
+                edit(typed, lead + tableSkeleton(columns: 2), cursor: start + (lead as NSString).length + 2)
+            } else if let prefix = command.prefix {
+                let line = text.lineRange(for: NSRange(location: start, length: 0))
+                // Replace a heading, list or quote mark the line already has.
+                let existing = SlashCommand.mark.firstMatch(in: view.text, range: line)?.range.length ?? 0
+                let end = min(line.location + existing, start)
+                edit(typed, "", cursor: start)
+                edit(NSRange(location: line.location, length: end - line.location), prefix, cursor: start + (prefix as NSString).length - (end - line.location))
+            } else {
+                let anchor = start + (command.before as NSString).length
+                edit(typed, command.before + command.sample + command.after, cursor: anchor)
+                view.selectedRange = NSRange(location: anchor, length: (command.sample as NSString).length)
+            }
+        }
+
+        /// Puts a link to the note in place of the "[[" and what was typed after it.
+        private func link(to id: String?) {
+            guard let view, let id, var typed = typed(Self.openLink) else { return }
+            let text = view.text as NSString
+            if NSMaxRange(typed) + 2 <= text.length, text.substring(with: NSRange(location: NSMaxRange(typed), length: 2)) == "]]" { typed.length += 2 }
+            // As text first; the change that follows shows it by title.
+            edit(typed, "[[\(id)]]", cursor: typed.location + NoteLink.length)
+        }
+
         /// The row above the keyboard: what helps where the cursor is.
         private func updateBar() {
-            if place() == nil {
-                bar.show([])
-            } else {
+            guard let view else { return }
+            if let typed = typed(Self.openLink) {
+                // After "[[": the other notes by title; choosing one links to it.
+                let word = (view.text as NSString).substring(with: NSRange(location: typed.location + 2, length: typed.length - 2)).trimmingCharacters(in: .whitespaces)
+                let targets = links.targets()
+                var items = targets.filter { word.isEmpty || $0.title.localizedCaseInsensitiveContains(word) }.prefix(20).map { target in
+                    EditorBar.Item(title: target.title, image: "link") { [weak self] in self?.link(to: target.id) }
+                }
+                if !word.isEmpty, !targets.contains(where: { $0.title.caseInsensitiveCompare(word) == .orderedSame }) {
+                    items.append(.init(title: "New note “\(word)”", image: "plus") { [weak self] in self?.link(to: self?.links.create(word)) })
+                }
+                bar.show(items)
+            } else if let slash = slash(), slash.range.length > 1 || place() == nil {
+                bar.show(slash.commands.map { command in .init(title: command.label) { [weak self] in self?.run(command) } })
+            } else if place() != nil {
                 bar.show([
                     .init(title: "Previous cell", image: "arrow.left.to.line") { [weak self] in self?.moveCell(-1) },
                     .init(title: "Next cell", image: "arrow.right.to.line") { [weak self] in self?.moveCell(1) },
                     .init(title: "New row", image: "plus") { [weak self] in self?.newTableRow() },
                 ])
+            } else {
+                bar.show(SlashCommand.all.map { command in .init(title: command.label) { [weak self] in self?.run(command) } })
             }
         }
     }
@@ -230,7 +409,26 @@ struct MarkdownTextView: UIViewRepresentable {
 /// A text view that says when its width changes.
 final class EditorTextView: UITextView {
     var resized: () -> Void = {}
+    /// The note's text in a range of what is shown, links as their ids.
+    var plain: (NSRange) -> String = { _ in "" }
     private var width: CGFloat = 0
+
+    // Copied text carries its links as the note's text has them.
+    override func copy(_ sender: Any?) {
+        if selectedRange.length > 0 { UIPasteboard.general.string = plain(selectedRange) }
+    }
+
+    override func cut(_ sender: Any?) {
+        guard selectedRange.length > 0, let selected = selectedTextRange else { return }
+        copy(sender)
+        replace(selected, withText: "")
+        delegate?.textViewDidChange?(self)
+    }
+
+    override func traitCollectionDidChange(_ previous: UITraitCollection?) {
+        super.traitCollectionDidChange(previous)
+        if previous?.userInterfaceStyle != traitCollection.userInterfaceStyle { resized() }
+    }
 
     override func layoutSubviews() {
         super.layoutSubviews()

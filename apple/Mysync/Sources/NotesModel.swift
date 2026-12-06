@@ -60,10 +60,15 @@ final class NotesModel: ObservableObject {
     }
 
     /// A new, empty note; gives back its id.
-    func create(tags: [String] = []) -> String? {
+    func create(title: String = "", tags: [String] = []) -> String? {
         var id: String?
-        change { id = try replica.createNote(title: "", text: "", tags: tags, now: now()) }
+        change { id = try replica.createNote(title: title, text: "", tags: tags, now: now()) }
         return id
+    }
+
+    /// The notes whose text links to this one.
+    func linkingTo(_ id: String) -> [Note] {
+        replica.linkingTo(id: id)
     }
 
     /// Changes a note's title or its text; what is left out stays as it is.
