@@ -1,3 +1,4 @@
+import { createHmac } from 'node:crypto'
 // End-to-end test: two browsers, the web app on one origin and a real server
 // on another, as in production.
 //
@@ -425,6 +426,69 @@ try {
   // Phone-sized screen: list and note are separate views.
   await b.page.setViewportSize({ width: 390, height: 780 })
   if (shots) await b.page.screenshot({ path: join(shots, '4-phone.png') })
+
+  // A new password signs the other device out; it signs in again with the new one.
+  const newPassword = 'a brand new passphrase'
+  await a.page.getByRole('button', { name: 'Settings' }).click()
+  await a.page.getByRole('button', { name: 'Change password…' }).click()
+  await a.page.getByLabel('Current password').fill('not the password')
+  await a.page.getByLabel('New password', { exact: true }).fill(newPassword)
+  await a.page.getByLabel('Repeat new password').fill(newPassword)
+  await a.page.getByRole('button', { name: 'Change password', exact: true }).click()
+  await a.page.getByText('The current password is not right.').waitFor()
+  await a.page.getByLabel('Current password').fill(password)
+  await a.page.getByRole('button', { name: 'Change password', exact: true }).click()
+  await a.page.getByText('Your password is changed.').waitFor()
+  await sync(a.page)
+  await saved(a.page)
+  await sync(b.page)
+  await b.page.getByText('Please sign in again.').waitFor()
+  await b.page.getByLabel('Password', { exact: true }).fill(password)
+  await b.page.keyboard.press('Enter')
+  await b.page.getByText('Wrong username or password.').waitFor()
+  await b.page.getByLabel('Password', { exact: true }).fill(newPassword)
+  await b.page.keyboard.press('Enter')
+  await b.page.locator('.notes .title').first().waitFor()
+  assert.equal((await noteTexts(b.page)).length, 3, 'B still has its notes')
+
+  // Two-step sign-in: turned on with a code from the authenticator app, then asked for.
+  const codeAt = (secret, step) => {
+    const counter = Buffer.alloc(8)
+    counter.writeBigUInt64BE(BigInt(step))
+    const digest = createHmac('sha1', secret).update(counter).digest()
+    const offset = digest[19] & 15
+    return String((digest.readUInt32BE(offset) & 0x7fffffff) % 1000000).padStart(6, '0')
+  }
+  await a.page.getByRole('button', { name: 'Settings' }).click()
+  await a.page.getByRole('button', { name: 'Turn on…' }).click()
+  const key = (await a.page.locator('.secret').innerText()).replace(/\s/g, '')
+  const bits = [...key].map((c) => 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567'.indexOf(c).toString(2).padStart(5, '0')).join('')
+  const secret = Buffer.from(bits.match(/.{8}/g).map((byte) => parseInt(byte, 2)))
+  // Not across the turn of a 30-second step: each code works once, so the test uses neighbouring steps.
+  while ((Date.now() / 1000) % 30 > 25) await new Promise((r) => setTimeout(r, 500))
+  const step = Math.floor(Date.now() / 30000)
+  if (shots) await a.page.screenshot({ path: join(shots, '15-two-step.png') })
+  const turnOn = a.page.locator('dialog').getByLabel('Then enter the code the app shows')
+  await turnOn.fill('000000')
+  await a.page.getByRole('button', { name: 'Turn on', exact: true }).click()
+  await a.page.getByText('That code is not right').waitFor()
+  await turnOn.fill(codeAt(secret, step - 1))
+  await a.page.getByRole('button', { name: 'Turn on', exact: true }).click()
+  await a.page.getByText('Two-step sign-in is on.').waitFor()
+  await b.page.getByRole('button', { name: 'Settings' }).click()
+  await b.page.getByRole('button', { name: 'Sign out' }).click()
+  await b.page.getByLabel('Password', { exact: true }).fill(newPassword)
+  await b.page.keyboard.press('Enter')
+  await b.page.getByText('Enter the code from your authenticator app.').waitFor()
+  await b.page.getByLabel('Code from your authenticator app').fill('000000')
+  await b.page.keyboard.press('Enter')
+  await b.page.getByText('That code is not right').waitFor()
+  await b.page.getByLabel('Code from your authenticator app').fill(codeAt(secret, step))
+  await b.page.keyboard.press('Enter')
+  await b.page.locator('.notes .title').first().waitFor()
+  await a.page.getByRole('button', { name: 'Settings' }).click()
+  await a.page.getByRole('button', { name: 'Turn off…' }).waitFor()
+  await a.page.getByRole('button', { name: 'Close' }).click()
 
   // A second tab takes over; the first one steps aside.
   const second = await a.context.newPage()

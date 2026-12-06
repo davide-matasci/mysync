@@ -15,6 +15,19 @@ pub struct RegisterRequest {
 pub struct LoginRequest {
     pub username: String,
     pub auth_key: String,
+    /// The code from the authenticator app, where two-step sign-in is on.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub totp: Option<String>,
+}
+
+/// A new password: new keys derived from it, and the same master key wrapped
+/// again. `auth_key` proves the current password.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PasswordRequest {
+    pub auth_key: String,
+    pub kdf: KdfParams,
+    pub new_auth_key: String,
+    pub wrapped_master_key: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

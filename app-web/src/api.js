@@ -1,9 +1,11 @@
 // Talks to the server, which lives elsewhere than this app.
 
 export class ApiError extends Error {
-  constructor(status, message) {
+  /** `data` is what the server said, when it said it in JSON. */
+  constructor(status, message, data = {}) {
     super(message)
     this.status = status
+    this.data = data
   }
 }
 
@@ -33,10 +35,12 @@ export async function api(server, method, path, { token, body } = {}) {
   const text = await response.text()
   if (!response.ok) {
     let message = `The server answered with an error (${response.status}).`
+    let data = {}
     try {
-      message = JSON.parse(text).error || message
+      data = JSON.parse(text)
+      message = data.error ? data.error[0].toUpperCase() + data.error.slice(1) + '.' : message
     } catch {}
-    throw new ApiError(response.status, message)
+    throw new ApiError(response.status, message, data)
   }
   return text
 }

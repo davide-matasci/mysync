@@ -4,17 +4,22 @@
 //! read anything it stores. Apps are separate and reach it over HTTPS from
 //! wherever they are hosted, so the API answers cross-origin requests.
 
+pub mod limiter;
 pub mod store;
+pub mod totp;
 
-use axum::extract::{DefaultBodyLimit, Path, Query, State};
-use axum::http::{header, HeaderMap, HeaderValue, Method, StatusCode};
+use axum::extract::{ConnectInfo, DefaultBodyLimit, Path, Query, State};
+use axum::http::{header, Extensions, HeaderMap, HeaderValue, Method, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
-use mysync_core::protocol::{LoginRequest, RegisterRequest, SyncRequest};
+use limiter::{Limiter, Rule, PER_ACCOUNT, PER_ADDRESS};
+use mysync_core::protocol::{LoginRequest, PasswordRequest, RegisterRequest, SyncRequest};
 use serde::Deserialize;
 use serde_json::json;
+use std::net::SocketAddr;
 use std::sync::Arc;
+use std::time::Instant;
 use store::{Store, StoreError};
 use tower_http::cors::{AllowOrigin, CorsLayer};
 
@@ -22,6 +27,12 @@ pub use store::Registration;
 
 /// The largest request accepted, in bytes.
 const MAX_BODY: usize = 64 * 1024 * 1024;
+
+#[derive(Clone)]
+struct App {
+    store: Arc<Store>,
+    limiter: Arc<Limiter>,
+}
 
 /// `origins` lists the web origins allowed to use the API from a browser
 /// (such as `https://notes.example.org`); empty means any. Sessions are sent
@@ -45,11 +56,16 @@ pub fn router(store: Arc<Store>, origins: &[String]) -> Router {
         .route("/v1/auth/params", get(auth_params))
         .route("/v1/login", post(login))
         .route("/v1/logout", post(logout))
+        .route("/v1/account", get(account))
+        .route("/v1/password", post(password))
+        .route("/v1/totp/setup", post(totp_setup))
+        .route("/v1/totp/enable", post(totp_enable))
+        .route("/v1/totp/disable", post(totp_disable))
         .route("/v1/sync", post(sync))
         .route("/v1/items/{id}/revisions", get(revisions))
         .layer(DefaultBodyLimit::max(MAX_BODY))
         .layer(cors)
-        .with_state(store)
+        .with_state(App { store, limiter: Arc::default() })
 }
 
 impl IntoResponse for StoreError {
@@ -58,6 +74,14 @@ impl IntoResponse for StoreError {
             StoreError::Invalid(what) => (StatusCode::BAD_REQUEST, what.to_string()),
             StoreError::Unauthorized => {
                 (StatusCode::UNAUTHORIZED, "not signed in, or wrong username or password".into())
+            }
+            StoreError::CodeRequired => {
+                let body = json!({ "error": "the code from your authenticator app is needed", "code_required": true });
+                return (StatusCode::UNAUTHORIZED, Json(body)).into_response();
+            }
+            StoreError::WrongCode => {
+                let body = json!({ "error": "that code is not right, or was used already", "wrong_code": true });
+                return (StatusCode::UNAUTHORIZED, Json(body)).into_response();
             }
             StoreError::RegistrationClosed => {
                 (StatusCode::FORBIDDEN, "this server does not accept new accounts".into())
@@ -82,17 +106,68 @@ fn token(headers: &HeaderMap) -> Result<&str, StoreError> {
         .ok_or(StoreError::Unauthorized)
 }
 
+/// The address a request comes from. Behind a reverse proxy on the same
+/// machine every connection comes from the machine itself; then the proxy's
+/// word (the last entry of X-Forwarded-For) is taken, and only then.
+fn client_address(headers: &HeaderMap, extensions: &Extensions) -> String {
+    let Some(ConnectInfo(peer)) = extensions.get::<ConnectInfo<SocketAddr>>() else {
+        return "unknown".into();
+    };
+    if peer.ip().is_loopback() {
+        let forwarded = headers.get("x-forwarded-for").and_then(|v| v.to_str().ok()).and_then(|v| v.rsplit(',').next());
+        if let Some(address) = forwarded.map(str::trim).filter(|a| !a.is_empty() && a.len() <= 64) {
+            return address.to_string();
+        }
+    }
+    peer.ip().to_string()
+}
+
+impl App {
+    /// Runs a check of a password or a code. Wrong answers are counted, per
+    /// address and per account, and too many of them close the door for a while.
+    fn guarded<T>(
+        &self,
+        address: &str,
+        username: &str,
+        check: impl FnOnce() -> Result<T, StoreError>,
+    ) -> Result<T, Response> {
+        let keys: [(String, Rule); 2] = [
+            (format!("address:{address}"), PER_ADDRESS),
+            (format!("account:{}", username.trim().to_lowercase()), PER_ACCOUNT),
+        ];
+        if let Some(wait) = self.limiter.blocked(&keys, Instant::now()) {
+            let minutes = wait.as_secs().div_ceil(60).max(1);
+            let unit = if minutes == 1 { "minute" } else { "minutes" };
+            let body = json!({ "error": format!("too many failed attempts; try again in {minutes} {unit}") });
+            let retry = [(header::RETRY_AFTER, wait.as_secs().max(1).to_string())];
+            return Err((StatusCode::TOO_MANY_REQUESTS, retry, Json(body)).into_response());
+        }
+        check().map_err(|error| {
+            if matches!(error, StoreError::Unauthorized | StoreError::WrongCode) {
+                self.limiter.failed(&keys, Instant::now());
+            }
+            error.into_response()
+        })
+    }
+
+    /// The signed-in account: its id and name.
+    fn session(&self, headers: &HeaderMap) -> Result<(i64, String), StoreError> {
+        let user = self.store.authenticate(token(headers)?)?;
+        Ok((user, self.store.account(user)?.0))
+    }
+}
+
 async fn health() -> &'static str {
     "ok"
 }
 
-async fn info(State(store): State<Arc<Store>>) -> ApiResult {
-    let body = json!({ "version": env!("CARGO_PKG_VERSION"), "registration_open": store.registration_open()? });
+async fn info(State(app): State<App>) -> ApiResult {
+    let body = json!({ "version": env!("CARGO_PKG_VERSION"), "registration_open": app.store.registration_open()? });
     Ok(Json(body).into_response())
 }
 
-async fn register(State(store): State<Arc<Store>>, Json(request): Json<RegisterRequest>) -> ApiResult {
-    store.register(&request)?;
+async fn register(State(app): State<App>, Json(request): Json<RegisterRequest>) -> ApiResult {
+    app.store.register(&request)?;
     Ok(Json(json!({})).into_response())
 }
 
@@ -101,25 +176,93 @@ struct ParamsQuery {
     username: String,
 }
 
-async fn auth_params(State(store): State<Arc<Store>>, Query(query): Query<ParamsQuery>) -> ApiResult {
-    Ok(Json(store.kdf_params(&query.username)?).into_response())
+async fn auth_params(State(app): State<App>, Query(query): Query<ParamsQuery>) -> ApiResult {
+    Ok(Json(app.store.kdf_params(&query.username)?).into_response())
 }
 
-async fn login(State(store): State<Arc<Store>>, Json(request): Json<LoginRequest>) -> ApiResult {
-    Ok(Json(store.login(&request)?).into_response())
+async fn login(
+    State(app): State<App>,
+    headers: HeaderMap,
+    extensions: Extensions,
+    Json(request): Json<LoginRequest>,
+) -> Response {
+    let address = client_address(&headers, &extensions);
+    match app.guarded(&address, &request.username, || app.store.login(&request)) {
+        Ok(login) => Json(login).into_response(),
+        Err(response) => response,
+    }
 }
 
-async fn logout(State(store): State<Arc<Store>>, headers: HeaderMap) -> ApiResult {
-    store.logout(token(&headers)?)?;
+async fn logout(State(app): State<App>, headers: HeaderMap) -> ApiResult {
+    app.store.logout(token(&headers)?)?;
     Ok(Json(json!({})).into_response())
 }
 
-async fn sync(State(store): State<Arc<Store>>, headers: HeaderMap, Json(request): Json<SyncRequest>) -> ApiResult {
-    let user = store.authenticate(token(&headers)?)?;
-    Ok(Json(store.sync(user, &request)?).into_response())
+async fn account(State(app): State<App>, headers: HeaderMap) -> ApiResult {
+    let (user, username) = app.session(&headers)?;
+    Ok(Json(json!({ "username": username, "two_step": app.store.account(user)?.1 })).into_response())
 }
 
-async fn revisions(State(store): State<Arc<Store>>, headers: HeaderMap, Path(id): Path<String>) -> ApiResult {
-    let user = store.authenticate(token(&headers)?)?;
-    Ok(Json(store.revisions(user, &id)?).into_response())
+async fn password(
+    State(app): State<App>,
+    headers: HeaderMap,
+    extensions: Extensions,
+    Json(request): Json<PasswordRequest>,
+) -> ApiResult {
+    let (user, username) = app.session(&headers)?;
+    let address = client_address(&headers, &extensions);
+    let token = token(&headers)?;
+    match app.guarded(&address, &username, || app.store.change_password(user, token, &request)) {
+        Ok(()) => Ok(Json(json!({})).into_response()),
+        Err(response) => Ok(response),
+    }
+}
+
+async fn totp_setup(State(app): State<App>, headers: HeaderMap) -> ApiResult {
+    let (user, _) = app.session(&headers)?;
+    let (secret, uri) = app.store.totp_setup(user)?;
+    Ok(Json(json!({ "secret": secret, "uri": uri })).into_response())
+}
+
+#[derive(Deserialize)]
+struct CodeRequest {
+    code: String,
+}
+
+async fn totp_enable(
+    State(app): State<App>,
+    headers: HeaderMap,
+    extensions: Extensions,
+    Json(request): Json<CodeRequest>,
+) -> ApiResult {
+    let (user, username) = app.session(&headers)?;
+    let address = client_address(&headers, &extensions);
+    match app.guarded(&address, &username, || app.store.totp_enable(user, &request.code)) {
+        Ok(()) => Ok(Json(json!({})).into_response()),
+        Err(response) => Ok(response),
+    }
+}
+
+async fn totp_disable(
+    State(app): State<App>,
+    headers: HeaderMap,
+    extensions: Extensions,
+    Json(request): Json<CodeRequest>,
+) -> ApiResult {
+    let (user, username) = app.session(&headers)?;
+    let address = client_address(&headers, &extensions);
+    match app.guarded(&address, &username, || app.store.totp_disable(user, &request.code)) {
+        Ok(()) => Ok(Json(json!({})).into_response()),
+        Err(response) => Ok(response),
+    }
+}
+
+async fn sync(State(app): State<App>, headers: HeaderMap, Json(request): Json<SyncRequest>) -> ApiResult {
+    let user = app.store.authenticate(token(&headers)?)?;
+    Ok(Json(app.store.sync(user, &request)?).into_response())
+}
+
+async fn revisions(State(app): State<App>, headers: HeaderMap, Path(id): Path<String>) -> ApiResult {
+    let user = app.store.authenticate(token(&headers)?)?;
+    Ok(Json(app.store.revisions(user, &id)?).into_response())
 }

@@ -1,5 +1,6 @@
 import init from './core/mysync_core.js'
-import { createAccount, registrationOpen, signIn } from './account.js'
+import qrcode from 'qrcode-generator'
+import { changePassword, createAccount, registrationOpen, signIn, twoStepDisable, twoStepEnable, twoStepOn, twoStepSetup } from './account.js'
 import { api, serverUrl } from './api.js'
 import { h } from './dom.js'
 import { createEditor } from './editor.js'
@@ -27,6 +28,8 @@ async function showSignIn(last, notice = '') {
   const password = h('input', { type: 'password', name: 'password', autocomplete: 'current-password', required: true })
   const repeat = h('input', { type: 'password', name: 'repeat', autocomplete: 'new-password' })
   const repeatRow = h('label.hidden', {}, 'Repeat password', repeat)
+  const code = codeInput()
+  const codeRow = h('label.hidden', {}, 'Code from your authenticator app', code)
   const warning = h('p.hint.hidden', {}, 'Your password encrypts your notes on this device before they are sent. Nobody can reset it for you: if you forget it, your notes cannot be recovered.')
   const message = h('p.message', { role: 'status' }, notice)
   const submit = h('button.primary', { type: 'submit' }, 'Sign in')
@@ -67,11 +70,20 @@ async function showSignIn(last, notice = '') {
     submit.disabled = true
     message.textContent = registering ? 'Creating your keys…' : 'Signing in…'
     try {
-      const session = await (registering ? createAccount : signIn)(serverUrl(server.value), name.value, password.value)
+      const session = await (registering ? createAccount(serverUrl(server.value), name.value, password.value) : signIn(serverUrl(server.value), name.value, password.value, code.value))
       saveSession(session)
       await openNotes(session)
     } catch (error) {
       submit.disabled = false
+      if (error?.data?.code_required || error?.data?.wrong_code) {
+        // The password was right; what is missing is the second step.
+        codeRow.classList.remove('hidden')
+        message.textContent = error.data.wrong_code ? 'That code is not right, or was used already. Wait for the next one.' : 'Enter the code from your authenticator app.'
+        code.value = ''
+        code.focus()
+        return
+      }
+      codeRow.classList.add('hidden')
       message.textContent = error?.status === 401 || /wrong password/.test(error?.message) ? 'Wrong username or password.' : error?.message || String(error)
     }
   }
@@ -83,6 +95,7 @@ async function showSignIn(last, notice = '') {
       h('label', {}, 'Username', name),
       h('label', {}, 'Password', password),
       repeatRow,
+      codeRow,
       warning,
       submit,
       toggle,
@@ -93,13 +106,24 @@ async function showSignIn(last, notice = '') {
   checkServer()
 }
 
+/** A field for the six digits an authenticator app shows. */
+function codeInput() {
+  return h('input', { type: 'text', name: 'code', inputmode: 'numeric', autocomplete: 'one-time-code', maxlength: '7', placeholder: '123456', autocapitalize: 'none', spellcheck: 'false' })
+}
+
 /** Only one tab works on the notes at a time; the newest one takes over. */
 function claimTab(session, onLost) {
   if (!navigator.locks) return
+  const mine = ++tabClaim
   navigator.locks
     .request(`mysync:${session.username}@${session.server}`, { steal: true }, () => new Promise(() => {}))
-    .catch(onLost)
+    // Signing in again in this same tab takes the lock from its own earlier
+    // claim; only a claim that is still this tab's latest has lost to another tab.
+    .catch(() => mine === tabClaim && onLost())
 }
+let tabClaim = 0
+/** This tab no longer works on the notes (signed out); losing the lock means nothing now. */
+const releaseTab = () => { tabClaim += 1 }
 
 async function openNotes(session) {
   let records
@@ -292,6 +316,14 @@ async function openNotes(session) {
     const close = () => dialog.remove()
     const importPicker = h('input.hidden', { type: 'file', 'aria-label': 'Backup file', accept: '.txt,.json,.zip,application/zip,application/json,text/plain', onchange: () => { const [file] = importPicker.files; close(); if (file) showImport(file) } })
     dialog.append(importPicker)
+    const twoStepHint = h('span.hint', {}, 'Signing in also asks for a code from an authenticator app on your phone.')
+    const twoStepButton = h('button', { type: 'button', disabled: true }, 'Checking…')
+    twoStepOn(session).then((on) => {
+      twoStepHint.textContent = on ? 'On. Signing in asks for a code from your authenticator app.' : twoStepHint.textContent
+      twoStepButton.textContent = on ? 'Turn off…' : 'Turn on…'
+      twoStepButton.disabled = false
+      twoStepButton.onclick = () => { close(); showTwoStep(on) }
+    }).catch((error) => { twoStepButton.textContent = 'Unavailable'; twoStepHint.textContent = error?.message || String(error) })
     const assistance = h('input', { type: 'checkbox', onchange: () => { notes.setSetting('typingAssistance', assistance.checked); applySettings() } })
     assistance.checked = notes.settings().typingAssistance
     dialog.append(
@@ -302,6 +334,12 @@ async function openNotes(session) {
         h('div.option', {}, h('span', {}, h('strong', {}, 'Import from Standard Notes'), h('span.hint', {}, 'Choose a decrypted backup: the zip, or the “Standard Notes Backup and Import File.txt” inside it.'))),
         h('button', { type: 'button', onclick: () => importPicker.click() }, 'Choose a backup…'),
         h('hr'),
+        h('div.option', {}, h('span', {}, h('strong', {}, 'Password'), h('span.hint', {}, 'Changing it signs your other devices out; they sign in again with the new one.'))),
+        h('button', { type: 'button', onclick: () => { close(); showPassword() } }, 'Change password…'),
+        h('hr'),
+        h('div.option', {}, h('span', {}, h('strong', {}, 'Two-step sign-in'), twoStepHint)),
+        twoStepButton,
+        h('hr'),
         h('p.hint', {}, 'Signed in as ', h('strong', {}, session.username), ' on ', new URL(session.server).host),
         h('button', { type: 'button', onclick: () => { close(); signOut() } }, 'Sign out'),
       ),
@@ -309,6 +347,108 @@ async function openNotes(session) {
     shell.append(dialog)
     dialog.addEventListener('close', close)
     dialog.showModal()
+  }
+
+  /** A small dialog with a form: `fields` go above the message and the button. */
+  function formDialog(title, fields, action, run) {
+    const dialog = h('dialog.settings')
+    const close = () => dialog.remove()
+    const message = h('p.message', { role: 'status' })
+    const submit = h('button.primary', { type: 'submit' }, action)
+    const onsubmit = async (event) => {
+      event.preventDefault()
+      submit.disabled = true
+      try {
+        if ((await run(message)) !== false) close()
+      } catch (error) {
+        message.textContent = error?.message || String(error)
+      }
+      submit.disabled = false
+    }
+    dialog.append(
+      h('header.bar', {}, h('strong', {}, title), h('span.spacer'), h('button', { type: 'button', onclick: close }, 'Close')),
+      h('form.body.fields', { onsubmit }, fields, message, submit),
+    )
+    shell.append(dialog)
+    dialog.addEventListener('close', close)
+    dialog.showModal()
+    return { close, message }
+  }
+
+  function showPassword() {
+    const current = h('input', { type: 'password', name: 'current', autocomplete: 'current-password', required: true })
+    const next = h('input', { type: 'password', name: 'new', autocomplete: 'new-password', required: true })
+    const repeat = h('input', { type: 'password', name: 'repeat', autocomplete: 'new-password', required: true })
+    formDialog('Change password', [
+      h('label', {}, 'Current password', current),
+      h('label', {}, 'New password', next),
+      h('label', {}, 'Repeat new password', repeat),
+      h('p.hint', {}, 'Nobody can reset this password for you: if you forget it, your notes cannot be recovered.'),
+    ], 'Change password', async (message) => {
+      if (next.value !== repeat.value) return (message.textContent = 'The two new passwords are not the same.'), false
+      if (next.value.length < 10) return (message.textContent = 'Use at least 10 characters; this password protects everything.'), false
+      message.textContent = 'Making the new keys…'
+      try {
+        await changePassword(session, current.value, next.value)
+      } catch (error) {
+        if (error?.status !== 401) throw error
+        return (message.textContent = 'The current password is not right.'), false
+      }
+      say('Your password is changed. Your other devices will ask for the new one.')
+    })
+    current.focus()
+  }
+
+  async function showTwoStep(on) {
+    const code = codeInput()
+    code.required = true
+    const wrong = (error, message) => {
+      if (!error?.data?.wrong_code) throw error
+      message.textContent = 'That code is not right, or was used already. Wait for the next one.'
+      code.value = ''
+      code.focus()
+      return false
+    }
+    if (on) {
+      formDialog('Turn off two-step sign-in', [
+        h('p.hint', {}, 'Signing in will ask for your password only.'),
+        h('label', {}, 'Code from your authenticator app', code),
+      ], 'Turn off', async (message) => {
+        try {
+          await twoStepDisable(session, code.value)
+        } catch (error) {
+          return wrong(error, message)
+        }
+        say('Two-step sign-in is off.')
+      })
+      code.focus()
+      return
+    }
+    let setup
+    try {
+      setup = await twoStepSetup(session)
+    } catch (error) {
+      say(error?.message || String(error))
+      return
+    }
+    const qr = qrcode(0, 'M')
+    qr.addData(setup.uri)
+    qr.make()
+    formDialog('Turn on two-step sign-in', [
+      h('p.hint', {}, 'Scan this with an authenticator app (on a phone, ', h('a', { href: setup.uri }, 'open it in the app'), '), or type the key in by hand.'),
+      h('img.qr', { src: qr.createDataURL(5, 10), alt: 'QR code for the authenticator app', width: '180', height: '180' }),
+      h('code.secret', { 'aria-label': 'Key' }, setup.secret.replace(/(.{4})/g, '$1 ').trim()),
+      h('label', {}, 'Then enter the code the app shows', code),
+      h('p.hint', {}, 'If you lose the app, you cannot sign in on a new device; whoever runs the server can turn this off again (mysync two-step-off).'),
+    ], 'Turn on', async (message) => {
+      try {
+        await twoStepEnable(session, code.value)
+      } catch (error) {
+        return wrong(error, message)
+      }
+      say('Two-step sign-in is on.')
+    })
+    code.focus()
   }
 
   /** Reads a backup, says what is in it, and imports it once that is confirmed. */
@@ -589,6 +729,7 @@ async function openNotes(session) {
     const unsent = notes.unsent
     if (unsent && !confirm(`${count(unsent)} not yet on the server will be lost if you sign out now.\n\nSign out anyway?`)) return
     notes.stop()
+    releaseTab()
     await notes.writes
     records.close()
     api(session.server, 'POST', '/v1/logout', { token: session.token }).catch(() => {})
@@ -623,6 +764,7 @@ async function openNotes(session) {
     // The session ended on the server. The notes stay in this browser,
     // unsent changes included, and sync again after signing in.
     notes.stop()
+    releaseTab()
     await notes.writes
     records.close()
     saveSession({ server: session.server, username: session.username })

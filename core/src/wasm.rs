@@ -43,6 +43,16 @@ pub fn sign_in_keys(password: &str, kdf_json: &str) -> JsResult<String> {
     to_json(&json!({ "auth_key": crypto::encode(&keys.auth_key), "wrap_key": crypto::encode(&keys.wrap_key) }))
 }
 
+/// What the server needs for a new password; `auth_key`, proving the current
+/// one, is added by the caller.
+#[wasm_bindgen]
+pub fn new_password(password: &str, master_key: &str) -> JsResult<String> {
+    let kdf = KdfParams::generate()?;
+    let keys = crypto::derive_password_keys(password, &kdf)?;
+    let wrapped = crypto::wrap_master_key(&keys.wrap_key, &crypto::decode_key(master_key)?)?;
+    to_json(&json!({ "kdf": kdf, "new_auth_key": crypto::encode(&keys.auth_key), "wrapped_master_key": wrapped }))
+}
+
 #[wasm_bindgen]
 pub fn unwrap_master_key(wrap_key: &str, wrapped: &str) -> JsResult<String> {
     let master = crypto::unwrap_master_key(&crypto::decode_key(wrap_key)?, wrapped)?;
