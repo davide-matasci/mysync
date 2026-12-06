@@ -12,7 +12,7 @@ shapes everything else: **an edit is never silently lost.**
 | --- | --- |
 | `core/` | Rust. The data model, the encryption and the sync rules. Used unchanged by the browser (as WebAssembly), by the iOS apps and by the server's tests. |
 | `server/` | Rust. Accounts and an append-only store of encrypted items (SQLite), in one binary. Runs on your own machine. |
-| `app-web/` | The browser apps: thin JavaScript interfaces over `core`. The notes app, with a Markdown editor (CodeMirror), and the password vault (`app-web/src/vault`). Static files, hosted anywhere (GitHub Pages, for one). |
+| `app-web/` | The browser apps: thin JavaScript interfaces over `core`. The notes app, with a Markdown editor (CodeMirror), the password vault (`app-web/src/vault`) and the tasks (`app-web/src/tasks`). Static files, hosted anywhere (GitHub Pages, for one). |
 | `native/` | Rust. The core's interface for Swift, from which `scripts/build-apple.sh` makes the Swift package. |
 | `apple/` | The Swift package and the two iOS apps, notes and password vault; see `apple/README.md`. |
 
@@ -84,10 +84,11 @@ MYSYNC_SERVER=https://sync.example.org sh scripts/build-web.sh   # -> app-web/di
 
 `MYSYNC_SERVER` is optional; it is the server address the sign-in screens
 start with. `app-web/dist` is one site: the notes at `notes/`, the password
-vault at `vault/`, the account page at `account/`; the address alone leads to
-the account page. It must be served over HTTPS, or from localhost. The three show
-one menu (Notes, Passwords, Account; `app-web/src/menu.js`). The notes and
-the vault share what is under their screens: the sync (`sync.js`) and the
+vault at `vault/`, the tasks at `tasks/`, the account page at `account/`; the
+address alone leads to the account page. It must be served over HTTPS, or from
+localhost. All of them show one menu (Notes, Passwords, Tasks, Account;
+`app-web/src/menu.js`). The notes, the vault and the tasks share what is under
+their screens: the sync (`sync.js`) and the
 starting up, status line and leaving (`shell.js`).
 
 **Password vault.** `vault/` is a second web app. It keeps logins (username,
@@ -95,8 +96,10 @@ password, website, the key for one-time codes, notes) in the same account as
 the notes: same server, same password, same encryption. The notes apps do not
 show logins and the vault does not show notes.
 
-**Tasks.** The core knows tasks too (`core/src/tasks.rs`); the apps for
-them are still to come. A task has a title, notes, a list and a day it is
+**Tasks.** `tasks/` is a third web app, over what the core knows about
+tasks (`core/src/tasks.rs`); there is no iOS app for them yet. It shows what
+is due today or overdue, what is coming, and each list; a tick can be taken
+back while its message is on the screen. A task has a title, notes, a list and a day it is
 due; one without a list is in the inbox. A task can repeat every so many
 days, weeks, months or years, on fixed days or counted from the day it was
 last done. Ticking a repeating task off moves it to its next time after
@@ -131,6 +134,7 @@ server as a new release.
 cargo test                            # core rules, server, randomised multi-device runs
 node app-web/test/e2e.mjs             # two browsers, web app and server on separate origins
 node app-web/test/vault-e2e.mjs       # the password vault, beside the notes app
+node app-web/test/tasks-e2e.mjs       # the tasks, beside the notes app
 node app-web/test/account-e2e.mjs     # the account page, and the apps as one site
 ```
 
