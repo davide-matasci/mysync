@@ -179,6 +179,12 @@ final class NotesModel: ObservableObject {
         settings = replica.settings()
     }
 
+    /// Every note that is not in the bin as a zip of Markdown files; the
+    /// core says what is in it. Nothing in it is encrypted.
+    func exportZip() -> Data {
+        replica.exportZip()
+    }
+
     func setTypingAssistance(_ on: Bool) {
         change { try replica.setTypingAssistance(on: on, now: now()) }
     }

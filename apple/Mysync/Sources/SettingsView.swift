@@ -1,6 +1,7 @@
 import CoreImage.CIFilterBuiltins
 import MysyncCore
 import SwiftUI
+import UniformTypeIdentifiers
 
 /// The account: how typing behaves, the password, two-step sign-in, signing out.
 struct SettingsView: View {
@@ -13,6 +14,8 @@ struct SettingsView: View {
     /// What was just done on one of the screens below.
     @State private var done = ""
     @State private var confirmingSignOut = false
+    /// The copy of all notes about to be saved, while the system asks where.
+    @State private var export: ZipFile?
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
@@ -33,6 +36,18 @@ struct SettingsView: View {
                     Text("Typing")
                 } footer: {
                     Text("Let the keyboard check spelling, correct and capitalise while you type. Applies to all your devices.")
+                }
+                Section {
+                    Button {
+                        export = ZipFile(data: notes.exportZip())
+                    } label: {
+                        Label("Export all notes", systemImage: "square.and.arrow.up")
+                    }
+                    .disabled(notes.notes.isEmpty)
+                } header: {
+                    Text("Backup")
+                } footer: {
+                    Text("A zip with one Markdown file per note, readable without mysync. Keep one somewhere that is not this phone or your server.")
                 }
                 Section {
                     NavigationLink {
@@ -89,6 +104,18 @@ struct SettingsView: View {
             } message: {
                 Text("\(notes.unsent) change\(notes.unsent == 1 ? "" : "s") not yet on the server will be lost if you sign out now.")
             }
+            .fileExporter(
+                isPresented: Binding(get: { export != nil }, set: { if !$0 { export = nil } }),
+                document: export,
+                contentType: .zip,
+                defaultFilename: "mysync-notes-\(Date().formatted(.iso8601.year().month().day()))"
+            ) { result in
+                switch result {
+                case .success: finished("Exported \(howMany(notes.notes.count)). The file is not encrypted: keep it somewhere safe.")
+                case let .failure(error) where (error as? CocoaError)?.code == .userCancelled: break
+                case let .failure(error): finished("The export could not be saved (\(error.localizedDescription)).")
+                }
+            }
             .task { await checkTwoStep() }
         }
     }
@@ -104,6 +131,24 @@ struct SettingsView: View {
         } catch {
             twoStepProblem = "Two-step sign-in cannot be checked right now (\(words(error)))."
         }
+    }
+}
+
+/// A zip as the system's "save to" sheet takes it.
+private struct ZipFile: FileDocument {
+    static let readableContentTypes = [UTType.zip]
+    let data: Data
+
+    init(data: Data) {
+        self.data = data
+    }
+
+    init(configuration: ReadConfiguration) throws {
+        data = configuration.file.regularFileContents ?? Data()
+    }
+
+    func fileWrapper(configuration: WriteConfiguration) throws -> FileWrapper {
+        FileWrapper(regularFileWithContents: data)
     }
 }
 
