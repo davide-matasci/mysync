@@ -1,6 +1,6 @@
 // Accounts: the steps are the core's (client.rs); this carries them out.
 
-import { SignIn, check, register_request, registration_open, registration_request } from './core/mysync_core.js'
+import { SignIn, check, register_request, registration_open, registration_request, unlock } from './core/mysync_core.js'
 import { core, send } from './api.js'
 
 // Stretching the password takes a second or two and blocks the page while it
@@ -21,6 +21,28 @@ export async function signIn(server, username, password, code = '') {
   } finally {
     steps.free()
   }
+}
+
+/**
+ * Signing in for an app that locks: the session to work with now, and the
+ * same sign-in with the key put away, to keep (`locked`).
+ */
+export async function signInLocked(server, username, password, code = '') {
+  const steps = new SignIn(server, username)
+  try {
+    const params = await send(steps.params_request())
+    await nextFrame()
+    const login = await send(core(() => steps.login_request(password, code, params)))
+    return { session: JSON.parse(core(() => steps.session(login))), locked: JSON.parse(core(() => steps.locked(login))) }
+  } finally {
+    steps.free()
+  }
+}
+
+/** Opens a locked sign-in with the password; no server is asked. */
+export async function unlockSession(locked, password) {
+  await nextFrame()
+  return JSON.parse(core(() => unlock(JSON.stringify(locked), password)))
 }
 
 export async function createAccount(server, username, password) {
