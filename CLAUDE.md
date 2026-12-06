@@ -1,0 +1,4 @@
+- Make changes through a pull request to `main`; CI must pass before merging.
+- Before finishing, run `cargo fmt --check` and both `cargo clippy` commands from CI with `-D warnings`.
+- After changing `core/` or `native/`, rerun `sh scripts/build-apple.sh` to regenerate the Swift package files.
+- Run Swift tests with `cd apple/MysyncCore && swift test`, pointing `MYSYNC_TEST_SERVER` at a running server.

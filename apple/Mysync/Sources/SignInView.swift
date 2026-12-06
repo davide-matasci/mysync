@@ -17,6 +17,20 @@ struct SignInView: View {
         NavigationStack {
             Form {
                 Section {
+                    VStack(spacing: 8) {
+                        Image(systemName: "lock.doc.fill")
+                            .font(.system(size: 52))
+                            .foregroundStyle(Color.mysync)
+                        Text("mysync").font(.largeTitle.bold())
+                        Text("Your notes, encrypted on this device.")
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                    }
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 12)
+                    .listRowBackground(Color.clear)
+                }
+                Section {
                     TextField("Server", text: $server, prompt: Text("sync.example.org"))
                         .keyboardType(.URL)
                         .textContentType(.URL)
@@ -38,11 +52,21 @@ struct SignInView: View {
                 .onSubmit { if !busy { signIn() } }
 
                 Section {
-                    Button("Sign in", action: signIn)
-                        .disabled(busy || server.isEmpty || username.isEmpty || password.isEmpty)
+                    Button(action: signIn) {
+                        HStack {
+                            if busy { ProgressView().tint(.white) }
+                            Text("Sign in").fontWeight(.semibold)
+                        }
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 6)
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .disabled(busy || server.isEmpty || username.isEmpty || password.isEmpty)
+                    .listRowInsets(EdgeInsets())
+                    .listRowBackground(Color.clear)
                 }
             }
-            .navigationTitle("mysync")
+            .navigationBarHidden(true)
             .onAppear {
                 if server.isEmpty { (server, username) = (app.server, app.username) }
             }

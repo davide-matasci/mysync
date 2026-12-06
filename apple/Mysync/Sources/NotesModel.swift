@@ -24,6 +24,8 @@ final class NotesModel: ObservableObject {
     @Published private(set) var notes: [Note] = []
     /// The notes in the bin, the most recently binned first.
     @Published private(set) var bin: [Note] = []
+    /// Every tag in use, with how many notes carry it.
+    @Published private(set) var tags: [TagCount] = []
     /// Number of changes not yet confirmed by the server.
     @Published private(set) var unsent: UInt32 = 0
     @Published private(set) var syncing = false
@@ -53,15 +55,19 @@ final class NotesModel: ObservableObject {
     }
 
     /// A new, empty note; gives back its id.
-    func create() -> String? {
+    func create(tags: [String] = []) -> String? {
         var id: String?
-        change { id = try replica.createNote(title: "", text: "", tags: [], now: now()) }
+        change { id = try replica.createNote(title: "", text: "", tags: tags, now: now()) }
         return id
     }
 
     /// Changes a note's title or its text; what is left out stays as it is.
     func edit(_ id: String, title: String? = nil, text: String? = nil) {
         change { _ = try replica.editNote(id: id, title: title, text: text, tags: nil, now: now()) }
+    }
+
+    func setTags(_ id: String, _ tags: [String]) {
+        change { _ = try replica.editNote(id: id, title: nil, text: nil, tags: tags, now: now()) }
     }
 
     /// Deleting: the note goes to the bin and stays there.
@@ -93,6 +99,7 @@ final class NotesModel: ObservableObject {
     private func refresh() {
         notes = replica.notes()
         bin = replica.bin()
+        tags = replica.tags()
         unsent = replica.unsent()
     }
 

@@ -8,11 +8,17 @@ struct MysyncApp: App {
 
     var body: some Scene {
         WindowGroup {
-            if let notes = app.notes {
-                NoteListView(notes: notes, signOut: app.signOut)
-            } else {
-                SignInView(app: app)
+            Group {
+                if let notes = app.notes {
+                    NoteListView(notes: notes, signOut: app.signOut)
+                        .transition(.opacity)
+                } else {
+                    SignInView(app: app)
+                        .transition(.opacity)
+                }
             }
+            .animation(.easeInOut(duration: 0.25), value: app.notes == nil)
+            .tint(.mysync)
         }
         // Sync when the app comes to the front, and for as long as it stays there.
         .onChange(of: phase) { phase in
