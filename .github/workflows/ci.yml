@@ -47,6 +47,9 @@ jobs:
           (cd app-web && npm ci)
           sh scripts/build-web.sh
 
+      - name: Web app unit tests
+        run: cd app-web && npm test
+
       - name: End-to-end test in a browser
         run: |
           cargo build --release -p mysync-server
