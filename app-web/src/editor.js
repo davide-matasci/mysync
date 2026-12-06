@@ -2,7 +2,7 @@ import { autocompletion, completionKeymap, startCompletion } from '@codemirror/a
 import { defaultKeymap, history, historyKeymap, indentWithTab } from '@codemirror/commands'
 import { markdown } from '@codemirror/lang-markdown'
 import { HighlightStyle, syntaxHighlighting } from '@codemirror/language'
-import { searchKeymap, highlightSelectionMatches, search } from '@codemirror/search'
+import { searchKeymap, highlightSelectionMatches, search, openSearchPanel, closeSearchPanel, searchPanelOpen } from '@codemirror/search'
 import { Annotation, Compartment, EditorState, StateEffect } from '@codemirror/state'
 import { Decoration, EditorView, MatchDecorator, ViewPlugin, WidgetType, drawSelection, keymap, placeholder } from '@codemirror/view'
 import { tags } from '@lezer/highlight'
@@ -198,6 +198,10 @@ export function createEditor(parent, { onChange, links }) {
   return {
     text: () => view.state.doc.toString(),
     focus: () => view.focus(),
+    /** Opens the search within the note, or closes it when it is open. */
+    toggleSearch() {
+      if (searchPanelOpen(view.state)) { closeSearchPanel(view); view.focus() } else openSearchPanel(view)
+    },
     /** Titles of other notes may have changed: redraw the links. */
     refreshLinks() {
       view.dispatch({ effects: titlesChanged.of(null) })

@@ -294,6 +294,12 @@ try {
   await a.page.getByRole('button', { name: 'New note' }).first().click()
   await a.page.getByLabel('Title').fill('Slash')
   await a.page.locator('.cm-content').click()
+  // The Find button opens the search within the note, and closes it again.
+  await a.page.getByRole('button', { name: 'Find', exact: true }).click()
+  await a.page.locator('.cm-search input[name=search]').waitFor()
+  if (shots) await a.page.screenshot({ path: join(shots, '11-find.png') })
+  await a.page.getByRole('button', { name: 'Find', exact: true }).click()
+  await a.page.locator('.cm-search').waitFor({ state: 'detached' })
   await a.page.keyboard.type('/')
   await a.page.locator('.cm-tooltip-autocomplete li', { hasText: 'Heading 1' }).waitFor()
   if (shots) await a.page.screenshot({ path: join(shots, '10-slash.png') })
