@@ -201,6 +201,23 @@ impl Replica {
         Ok(self.0.restore(id, now as i64)?)
     }
 
+    /// `ids_json` is a list of ids; the answer is how many notes it reached.
+    pub fn trash_all(&mut self, ids_json: &str, now: f64) -> JsResult<u32> {
+        let ids: Vec<String> = serde_json::from_str(ids_json)?;
+        Ok(self.0.trash_all(&ids, now as i64)? as u32)
+    }
+
+    pub fn restore_all(&mut self, ids_json: &str, now: f64) -> JsResult<u32> {
+        let ids: Vec<String> = serde_json::from_str(ids_json)?;
+        Ok(self.0.restore_all(&ids, now as i64)? as u32)
+    }
+
+    /// Adds a tag to the notes, or takes it off them; how many changed.
+    pub fn tag_all(&mut self, ids_json: &str, tag: &str, add: bool, now: f64) -> JsResult<u32> {
+        let ids: Vec<String> = serde_json::from_str(ids_json)?;
+        Ok(self.0.tag_all(&ids, tag, add, now as i64)? as u32)
+    }
+
     pub fn empty_bin(&mut self, now: f64) -> JsResult<u32> {
         Ok(self.0.empty_bin(now as i64)? as u32)
     }

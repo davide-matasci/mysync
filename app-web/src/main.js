@@ -149,6 +149,7 @@ async function openNotes(session) {
 
   const status = h('button.status', { type: 'button', title: 'Sync now', onclick: () => notes.syncNow() })
   const list = h('ul.notes')
+  const selectBar = h('div.selectbar')
   const tagBar = h('ul.tagbar')
   const backlinks = h('div.backlinks.hidden')
   const builder = createSearchBuilder({ tags: () => notes.tags().map(({ tag }) => tag), onChange: () => { renderList(); renderSearch() } })
@@ -225,6 +226,7 @@ async function openNotes(session) {
       h('header.bar', {}, h('button.grow', { type: 'button', onclick: () => openSearch(null) }, 'New search'), h('button.primary.grow', { type: 'button', onclick: () => newNote() }, 'New note')),
       searchBox,
       tagBar,
+      selectBar,
       list,
       h('footer.bar', {}, status, h('span.spacer'), h('button.link', { type: 'button', onclick: () => showSettings() }, 'Settings')),
     ),
@@ -567,6 +569,12 @@ async function openNotes(session) {
 
   /** Whether the list shows the bin. */
   let inBin = false
+  /** Choosing several notes: whether that is going on, which are chosen, and the one chosen last. */
+  let selecting = false
+  const picked = new Set()
+  let lastPicked = null
+  /** The notes the list is about, drawn or not. */
+  let shownNotes = []
   const LIST_PAGE = 100
   let listChoice = ''
   let listPages = 1
@@ -598,12 +606,16 @@ async function openNotes(session) {
     const shown = inBin && !searching ? bin : all.filter((note) => (found ? found.has(note.id) : !tagFilter || note.tags.includes(tagFilter)))
     // A long list is drawn a page at a time; the page count starts over when the choice changes.
     const choice = JSON.stringify([searching && builder.query, viewId, tagFilter, inBin])
-    if (choice !== listChoice) { listChoice = choice; listPages = 1 }
+    if (choice !== listChoice) { listChoice = choice; listPages = 1; selecting = false }
+    shownNotes = shown
+    for (const id of [...picked]) if (!selecting || !shown.some((note) => note.id === id)) picked.delete(id)
+    list.classList.toggle('selecting', selecting)
+    renderSelectBar()
     const drawn = shown.slice(0, listPages * LIST_PAGE)
     list.replaceChildren(
       ...drawn.map((note) =>
-        h('li', { class: note.id === openId ? 'selected' : '' },
-          h('button', { type: 'button', onclick: () => select(note.id) },
+        h('li', { class: selecting ? (picked.has(note.id) ? 'picked' : '') : note.id === openId ? 'selected' : '' },
+          h('button', { type: 'button', ...(selecting && { role: 'checkbox', 'aria-checked': String(picked.has(note.id)) }), onclick: (event) => (selecting ? pick(note.id, event.shiftKey) : select(note.id)) },
             h('span', { class: note.untitled ? 'title untitled' : 'title' }, note.title),
             note.preview && h('span.preview-line', {}, note.preview),
             h('span.meta', {},
@@ -626,6 +638,79 @@ async function openNotes(session) {
         `Show more (${shown.length - drawn.length} not shown)`)))
     }
     if (!shown.length) list.append(h('li.none', {}, inBin && !searching ? 'The bin is empty.' : all.length ? 'No note matches.' : 'No notes yet.'))
+  }
+
+  function renderSelectBar() {
+    const some = picked.size > 0
+    const ids = () => [...picked]
+    const done = (text) => { selecting = false; renderList(); if (text) say(text) }
+    const action = (label, run, kind = '') => h(`button${kind}`, { type: 'button', disabled: !some, onclick: run }, label)
+    selectBar.classList.toggle('hidden', !shownNotes.length)
+    if (!selecting) {
+      selectBar.replaceChildren(
+        h('span', {}, howMany(shownNotes.length)),
+        h('span.spacer'),
+        h('button.link', { type: 'button', onclick: () => { save(); selecting = true; lastPicked = null; renderList() } }, 'Select'),
+      )
+      return
+    }
+    const all = picked.size === shownNotes.length
+    selectBar.replaceChildren(
+      h('div.selectbar-row', {},
+        h('strong', { role: 'status' }, `${picked.size} selected`),
+        h('button.link', { type: 'button', onclick: () => { if (all) picked.clear(); else for (const note of shownNotes) picked.add(note.id); renderList() } }, all ? 'Select none' : `Select all ${shownNotes.length}`),
+        h('span.spacer'),
+        h('button.link', { type: 'button', onclick: () => done() }, 'Done'),
+      ),
+      h('div.selectbar-row', {}, inBin && !searching
+        ? action('Restore', () => done(`${howMany(notes.restoreAll(ids()))} restored.`))
+        : [
+          action('Delete', () => {
+            if (picked.has(openId)) { clearTimeout(saveTimer); openId = null; select(null) }
+            done(`${howMany(notes.trashAll(ids()))} moved to the bin.`)
+          }, '.danger'),
+          action('Add tag', () => tagPicked(true)),
+          action('Remove tag', () => tagPicked(false)),
+        ]),
+    )
+  }
+
+  /** Ticks a note, or unticks it; with Shift, everything between it and the one before. */
+  function pick(id, range) {
+    const at = (which) => shownNotes.findIndex((note) => note.id === which)
+    if (range && lastPicked && at(lastPicked) >= 0) {
+      const [from, to] = [at(lastPicked), at(id)].sort((a, b) => a - b)
+      for (const note of shownNotes.slice(from, to + 1)) picked.add(note.id)
+    } else if (picked.has(id)) picked.delete(id)
+    else picked.add(id)
+    lastPicked = id
+    renderList()
+  }
+
+  /** Asks for a tag, and adds it to the chosen notes or takes it off them. */
+  function tagPicked(add) {
+    const ids = [...picked]
+    const chosen = shownNotes.filter((note) => picked.has(note.id))
+    const known = add ? notes.tags().map(({ tag }) => tag) : [...new Set(chosen.flatMap((note) => note.tags))].sort()
+    if (!add && !known.length) return say('The selected notes have no tags.')
+    const field = add
+      ? h('input', { type: 'text', required: true, list: 'bulk-tags', autocapitalize: 'none', autocomplete: 'off', spellcheck: 'false' })
+      : h('select', {}, known.map((tag) => h('option', { value: tag }, `#${tag}`)))
+    formDialog(`${add ? 'Add a tag to' : 'Remove a tag from'} ${howMany(ids.length)}`, [
+      h('label', {}, 'Tag', field),
+      add && h('datalist', { id: 'bulk-tags' }, known.map((tag) => h('option', { value: tag }))),
+    ].filter(Boolean), add ? 'Add tag' : 'Remove tag', (message) => {
+      const tag = cleanTag(field.value)
+      if (!tag) {
+        message.textContent = 'Type a tag.'
+        return false
+      }
+      const changed = notes.tagAll(ids, tag, add)
+      selecting = false
+      renderList()
+      say(add ? `#${tag} added to ${howMany(changed)}.` : `#${tag} removed from ${howMany(changed)}.`)
+    })
+    field.focus()
   }
 
   function renderStatus() {
@@ -877,6 +962,7 @@ async function openNotes(session) {
   window.mysync = { notes, editor }
 }
 
+const howMany = (n) => `${n} note${n === 1 ? '' : 's'}`
 const count = (n) => `${n} change${n === 1 ? '' : 's'}`
 
 function when(ms) {

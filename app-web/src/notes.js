@@ -55,6 +55,26 @@ export class Notes extends EventTarget {
     this.changed()
   }
 
+  /** The same for several notes at once; each gives back how many notes it reached. */
+  trashAll(ids) {
+    return this.several(() => this.replica.trash_all(JSON.stringify(ids), Date.now()))
+  }
+
+  restoreAll(ids) {
+    return this.several(() => this.replica.restore_all(JSON.stringify(ids), Date.now()))
+  }
+
+  /** Adds a tag to the notes, or takes it off them. */
+  tagAll(ids, tag, add) {
+    return this.several(() => this.replica.tag_all(JSON.stringify(ids), tag, add, Date.now()))
+  }
+
+  several(change) {
+    const reached = change()
+    if (reached) this.changed()
+    return reached
+  }
+
   /** Deletes what is in the bin for good. Returns how many notes went. */
   emptyBin() {
     const gone = this.replica.empty_bin(Date.now())

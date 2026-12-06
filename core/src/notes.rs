@@ -286,6 +286,48 @@ impl Replica {
         self.update(id, fields, now).map(|_| ())
     }
 
+    /// Puts several notes in the bin; ids that are no longer there are passed over.
+    pub fn trash_all(&mut self, ids: &[String], now: i64) -> crate::Result<usize> {
+        let ids: Vec<&String> = ids.iter().filter(|id| self.get(id).is_some()).collect();
+        for id in &ids {
+            self.trash(id, now)?;
+        }
+        Ok(ids.len())
+    }
+
+    /// Takes several notes back out of the bin.
+    pub fn restore_all(&mut self, ids: &[String], now: i64) -> crate::Result<usize> {
+        let ids: Vec<&String> = ids.iter().filter(|id| self.get(id).is_some()).collect();
+        for id in &ids {
+            self.restore(id, now)?;
+        }
+        Ok(ids.len())
+    }
+
+    /// Adds a tag to several notes, or takes it off them. Returns how many
+    /// notes that changed.
+    pub fn tag_all(&mut self, ids: &[String], tag: &str, add: bool, now: i64) -> crate::Result<usize> {
+        let tag = clean_tag(tag);
+        let mut changed = 0;
+        for id in ids {
+            let Some(item) = self.get(id) else { continue };
+            let mut tags = Note::of(&item).tags;
+            if tag.is_empty() || tags.contains(&tag) == add {
+                continue;
+            }
+            if add {
+                tags.push(tag.clone());
+            } else {
+                tags.retain(|each| *each != tag);
+            }
+            let mut fields = item.content.fields;
+            fields.insert("tags".into(), tags.into());
+            self.update(id, fields, now)?;
+            changed += 1;
+        }
+        Ok(changed)
+    }
+
     /// Takes a note back out of the bin.
     pub fn restore(&mut self, id: &str, now: i64) -> crate::Result<()> {
         let mut fields = self.get(id).ok_or_else(|| crate::Error::NotFound(id.into()))?.content.fields;
@@ -488,6 +530,28 @@ mod tests {
         assert!(replica.note(&binned).is_none());
         // Only notes were ever in it.
         assert_eq!((replica.notes().len(), replica.views().len()), (1, 1));
+    }
+
+    #[test]
+    fn several_notes_at_once() {
+        let mut replica = replica();
+        let a = add(&mut replica, "note", json!({ "title": "A", "text": "a", "tags": ["x"] }), 1);
+        let b = add(&mut replica, "note", json!({ "title": "B", "text": "b" }), 2);
+        let c = add(&mut replica, "note", json!({ "title": "C", "text": "c" }), 3);
+        let some = [a.clone(), b.clone(), "gone".to_string()];
+
+        // Only the notes that do not have the tag yet change.
+        assert_eq!(replica.tag_all(&some, " #X ", true, 10).unwrap(), 1);
+        assert_eq!(replica.tags(), [TagCount { tag: "x".into(), count: 2 }]);
+        assert_eq!(replica.note(&a).unwrap().updated_at, 1);
+        assert_eq!(replica.tag_all(&some, "x", false, 11).unwrap(), 2);
+        assert!(replica.tags().is_empty());
+        assert_eq!(replica.tag_all(&some, " ", true, 12).unwrap(), 0);
+
+        assert_eq!(replica.trash_all(&some, 20).unwrap(), 2);
+        assert_eq!(replica.notes().iter().map(|note| note.id.clone()).collect::<Vec<_>>(), [c]);
+        assert_eq!(replica.restore_all(std::slice::from_ref(&b), 30).unwrap(), 1);
+        assert_eq!(replica.bin().iter().map(|note| note.id.clone()).collect::<Vec<_>>(), [a]);
     }
 
     #[test]
