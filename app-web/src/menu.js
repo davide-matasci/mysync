@@ -18,6 +18,17 @@ export function accountHref(account) {
   return account?.server ? `../account/#${new URLSearchParams({ server: account.server, username: account.username })}` : '../account/'
 }
 
+/**
+ * The one place for the account in an app's settings: the way to the
+ * account page, where the password and two-step sign-in are.
+ */
+export function accountSetting(account) {
+  return [
+    h('div.option', {}, h('span', {}, h('strong', {}, 'Account'), h('span.hint', {}, 'Password and two-step sign-in, for your notes and your passwords alike.'))),
+    h('a.button', { href: accountHref(account) }, 'Open the account page'),
+  ]
+}
+
 /** `here` is the page that shows the menu: 'notes', 'vault' or 'account'. */
 export function appMenu(here, account) {
   return h('nav.apps', { 'aria-label': 'mysync' },

@@ -3,7 +3,7 @@ import { maySignOut, signIn, signOut as signOutOfSite, signedOutByServer } from 
 import { signInForm } from '../account-forms.js'
 import { send } from '../api.js'
 import { h } from '../dom.js'
-import { accountHref, appMenu } from '../menu.js'
+import { accountSetting, appMenu } from '../menu.js'
 import { loadSession, openRecords, saveSession, setUnsent, watchSession } from '../storage.js'
 import { claimTab, releaseTab } from '../tab.js'
 import { Vault, generatePassword, readLogins, totpCode } from './vault.js'
@@ -428,7 +428,9 @@ async function openVault(session) {
         h('div.option', {}, h('span', {}, h('strong', {}, 'Export all logins'), h('span.hint', {}, 'A .csv file that other password managers can read. Every password is in it, readable by anyone who opens it.'))),
         h('button', { type: 'button', onclick: () => { close(); exportLogins() } }, 'Export…'),
         h('hr'),
-        h('p.hint', {}, 'The vault opens with the site\'s sign-in, the same as your notes: sign out when you leave a browser that is not yours. Your password and two-step sign-in are those of your mysync account; change them ', h('a', { href: accountHref(session) }, 'on the account page'), '.'),
+        accountSetting(session),
+        h('hr'),
+        h('p.hint', {}, 'The vault opens with the site\'s sign-in, the same as your notes: sign out when you leave a browser that is not yours.'),
         h('hr'),
         h('p.hint', {}, 'Signed in as ', h('strong', {}, session.username), ' on ', new URL(session.server).host),
         h('button', { type: 'button', onclick: () => { close(); signOut() } }, 'Sign out'),

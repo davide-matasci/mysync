@@ -119,9 +119,17 @@ try {
   const vault = await other('vault', vaultPage)
   await vault.locator('.sidebar').waitFor()
   assert.equal(await vault.locator('nav.apps a[aria-current]').innerText(), 'Passwords')
+  // The apps' settings have nothing of the account but the way to its page.
+  await vault.getByRole('button', { name: 'Settings' }).click()
+  assert.equal(await vault.getByRole('link', { name: 'Open the account page' }).getAttribute('href'), await vault.locator('nav.apps').getByRole('link', { name: 'Account' }).getAttribute('href'))
+  assert.equal(await vault.getByText('Change password').count(), 0)
+  await vault.getByRole('button', { name: 'Close' }).click()
   await picture(vault, 'vault-menu')
-  // The address alone leads to the notes.
+  // The address alone leads to the account page; the menu leads on to the notes.
   const notes = await other('notes', site)
+  await notes.waitForURL(accountPage)
+  await notes.getByText('Signed in as davide').waitFor()
+  await notes.locator('nav.apps').getByRole('link', { name: 'Notes' }).click()
   await notes.waitForURL(`${site}/notes/`)
   await notes.locator('.sidebar').waitFor()
   assert.equal(await notes.locator('nav.apps a[aria-current]').innerText(), 'Notes')
