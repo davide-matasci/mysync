@@ -1,10 +1,10 @@
 import Foundation
 import MysyncCore
 
-/// What an account keeps on this device, for either app: the core's replica,
+/// What an account keeps on this device, for every app: the core's replica,
 /// stored as the core asks to have it stored, and the sync. The notes
-/// (NotesModel) and the logins (VaultModel) are each a layer of their own on
-/// top of this. The web apps' counterpart is app-web/src/sync.js.
+/// (NotesModel), the logins (VaultModel) and the tasks (TasksModel) are each
+/// a layer of their own on top of this. The web apps' counterpart is app-web/src/sync.js.
 @MainActor
 class SyncedModel: ObservableObject {
     enum Connection: Equatable {

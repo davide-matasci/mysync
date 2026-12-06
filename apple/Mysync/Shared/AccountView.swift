@@ -2,7 +2,7 @@ import CoreImage.CIFilterBuiltins
 import MysyncCore
 import SwiftUI
 
-/// The account's own requests to the server, for either app.
+/// The account's own requests to the server, for every app.
 struct Account {
     let session: Session
 
@@ -41,13 +41,13 @@ struct Account {
 }
 
 /// What signing out does, said before it is done. `kept` is what this app
-/// holds ("notes", "logins"), `other` the app that shares the sign-in.
-func signOutWarning(unsent: some BinaryInteger, kept: String, other: String) -> String {
+/// holds ("notes", "logins", "tasks").
+func signOutWarning(unsent: some BinaryInteger, kept: String) -> String {
     let lost = unsent == 0 ? "" : "\(unsent) change\(unsent == 1 ? "" : "s") not yet on the server will be lost. "
-    return lost + "The \(other) app on this device is signed out too. Your \(kept) stay on the server."
+    return lost + "The other mysync apps on this device are signed out too. Your \(kept) stay on the server."
 }
 
-/// The account, the same screen in both apps: its password, two-step
+/// The account, the same screen in every app: its password, two-step
 /// sign-in, and signing out.
 struct AccountView: View {
     let account: Account

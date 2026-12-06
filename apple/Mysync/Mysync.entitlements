@@ -2,7 +2,7 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
-	<!-- The Keychain group the notes app and the vault keep the session in. -->
+	<!-- The Keychain group the notes app, the vault and the tasks keep the session in. -->
 	<key>keychain-access-groups</key>
 	<array>
 		<string>$(AppIdentifierPrefix)xyz.matasci.mysync.shared</string>

@@ -210,7 +210,7 @@ struct LockView: View {
             Button("Sign out", role: .destructive, action: app.signOut)
             Button("Cancel", role: .cancel) {}
         } message: {
-            Text(signOutWarning(unsent: vault.unsent, kept: "logins", other: "mysync notes"))
+            Text(signOutWarning(unsent: vault.unsent, kept: "logins"))
         }
     }
 }
