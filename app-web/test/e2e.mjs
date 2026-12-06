@@ -251,21 +251,43 @@ try {
   await eventually(async () => assert.equal(await b.page.locator('.cm-content').getAttribute('spellcheck'), 'false'), 'B follows the setting')
   assert.equal(await b.page.evaluate(() => window.mysync.notes.list().length), 2, 'settings are not listed as a note')
 
-  // Linking: "[[" offers the other notes, a click on the link opens the note,
-  // the target lists where it is linked from, and renaming it moves the links.
+  // Linking: "[[" offers the other notes; the text stores the target's id and
+  // the editor shows its title, so a rename needs nothing; the target lists
+  // where it is linked from.
+  const groceriesId = await a.page.evaluate(() => window.mysync.notes.list().find((n) => n.title === 'Groceries').id)
   await type(a.page, '\nsee [[Gro')
   await a.page.locator('.cm-tooltip-autocomplete li', { hasText: 'Groceries' }).waitFor()
   await a.page.keyboard.press('Enter')
-  await eventually(async () => assert.match(await a.page.evaluate(() => window.mysync.editor.text()), /see \[\[Groceries\]\]$/), 'the link was inserted')
+  await eventually(async () => { const t = await a.page.evaluate(() => window.mysync.editor.text()); assert.ok(t.endsWith(`see [[${groceriesId}]]`), JSON.stringify(t.slice(-80)) + ' ' + groceriesId) }, 'the link was inserted by id')
+  assert.equal(await a.page.locator('.cm-notelink').innerText(), 'Groceries')
   if (shots) await a.page.screenshot({ path: join(shots, '8-link.png') })
   await a.page.locator('.cm-notelink').click()
   await eventually(async () => assert.equal(await a.page.getByLabel('Title').inputValue(), 'Groceries'), 'the link opens the note')
   assert.match(await a.page.locator('.backlinks').innerText(), /Linked from Untitled/)
   await a.page.getByLabel('Title').fill('Food list')
   await a.page.getByLabel('Title').press('Enter')
-  await a.page.getByText('now point to').waitFor()
   await a.page.locator('.backlinks button').click()
-  assert.match(await a.page.evaluate(() => window.mysync.editor.text()), /see \[\[Food list\]\]$/)
+  assert.equal(await a.page.locator('.cm-notelink').innerText(), 'Food list')
+  // A link can also create its target; Backspace removes a link whole.
+  await type(a.page, ' and [[Recipes')
+  await a.page.locator('.cm-tooltip-autocomplete li', { hasText: 'New note “Recipes”' }).waitFor()
+  await a.page.keyboard.press('Enter')
+  await eventually(async () => assert.deepEqual(await a.page.locator('.cm-notelink').allInnerTexts(), ['Food list', 'Recipes']), 'the new note is linked')
+  assert.equal(await a.page.evaluate(() => window.mysync.notes.list().filter((n) => n.title === 'Recipes').length), 1)
+  await a.page.keyboard.press('Backspace')
+  assert.equal(await a.page.locator('.cm-notelink').count(), 1)
+  await a.page.evaluate(() => { const { notes } = window.mysync; notes.remove(notes.list().find((n) => n.title === 'Recipes').id) })
+  await saved(a.page)
+  // Links written the old way, by title, are turned into links by id.
+  assert.equal(await a.page.evaluate((id) => {
+    const { notes } = window.mysync
+    const other = notes.list().find((n) => n.id !== id)
+    notes.patch(other.id, { text: other.text + '\nold [[food LIST]] and [[Nothing]]' })
+    notes.convertTitleLinks()
+    return notes.get(other.id).text.endsWith(`old [[${id}]] and [[Nothing]]`)
+  }, groceriesId), true)
+  await a.page.reload()
+  await a.page.locator('.notes .title').first().waitFor()
   await saved(a.page)
 
   // The history tells a tag or title change apart from a text change, and shows them.

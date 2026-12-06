@@ -133,7 +133,6 @@ async function openNotes(session) {
   const list = h('ul.notes')
   const tagBar = h('ul.tagbar')
   const backlinks = h('div.backlinks.hidden')
-  let titleBefore = ''
   const search = h('input.search', { type: 'search', placeholder: 'Search', 'aria-label': 'Search notes', oninput: () => { filter = search.value.toLowerCase(); renderList() } })
   const banner = h('div.banner.hidden')
   const toast = h('div.toast.hidden', { role: 'status' })
@@ -145,7 +144,7 @@ async function openNotes(session) {
   const titleInput = h('input.title-input', {
     type: 'text', placeholder: 'Title', 'aria-label': 'Title', autocomplete: 'off', maxlength: '200',
     oninput: scheduleSave,
-    onchange: () => renamed(),
+    onchange: () => save(),
     onkeydown: (event) => { if (event.key === 'Enter') { event.preventDefault(); editor.focus() } },
   })
   const tagMenu = h('ul.tag-menu.hidden', { role: 'listbox', id: 'tag-menu', 'aria-label': 'Tags' })
@@ -204,40 +203,24 @@ async function openNotes(session) {
 
   const editor = createEditor(editorHost, {
     onChange: scheduleSave,
-    onLink: (title) => followLink(title),
-    linkTargets: () => [...new Set(notes.list().filter((note) => note.id !== openId && !note.untitled).map((note) => note.ownTitle.trim()))],
+    links: {
+      targets: () =>
+        notes.list().filter((note) => note.id !== openId).map((note) => ({ id: note.id, title: note.title, detail: note.untitled ? note.preview.slice(0, 40) : undefined })),
+      title: (id) => notes.get(id)?.title ?? null,
+      create(title) {
+        const id = notes.create('')
+        notes.patch(id, { title })
+        return id
+      },
+      open(id) {
+        if (notes.get(id)) select(id)
+        else say('The note this link pointed to has been deleted.')
+      },
+    },
   })
 
-  /** Opens the note a link names; a link to a note that does not exist yet creates it. */
-  function followLink(title) {
-    save()
-    const target = notes.byTitle(title)
-    if (target) return select(target.id)
-    const id = notes.create('')
-    notes.patch(id, { title })
-    select(id)
-    editor.focus()
-  }
-
-  /** The title field was left with a new title: links to this note follow it. */
-  function renamed() {
-    save()
-    const [from, to] = [titleBefore.trim(), titleInput.value.trim()]
-    titleBefore = titleInput.value
-    if (!openId || !from || !to || from.toLowerCase() === to.toLowerCase()) return
-    // Another note still answers to the old title: its links are not ours to move.
-    if (notes.byTitle(from)) return
-    const changed = notes.renameLinks(from, to)
-    if (changed) {
-      editor.merge(notes.get(openId).text)
-      say(`Links in ${changed === 1 ? '1 note' : `${changed} notes`} now point to “${to}”.`)
-    }
-    renderBacklinks()
-  }
-
   function renderBacklinks() {
-    const note = openId && notes.get(openId)
-    const from = note && !note.untitled ? notes.linkingTo(note.ownTitle).filter((other) => other.id !== note.id) : []
+    const from = openId ? notes.linkingTo(openId) : []
     backlinks.classList.toggle('hidden', !from.length)
     backlinks.replaceChildren('Linked from ', ...from.flatMap((other, i) => [i ? ', ' : '', h('button.link', { type: 'button', onclick: () => select(other.id) }, other.title)]))
   }
@@ -403,7 +386,7 @@ async function openNotes(session) {
     if (openId) {
       const note = notes.get(openId)
       editor.open(note.text)
-      titleInput.value = titleBefore = note.ownTitle
+      titleInput.value = note.ownTitle
       tagInput.value = ''
     }
     renderList()
@@ -453,7 +436,6 @@ async function openNotes(session) {
         editor.merge(chosen.text)
         save()
         notes.patch(id, { tags: chosen.tags })
-        renamed()
         renderTags()
         close()
       })
@@ -478,7 +460,8 @@ async function openNotes(session) {
                 ? [
                     h('div', { class: version.note.untitled ? 'title untitled' : 'title' }, version.note.title),
                     version.note.tags.length ? h('div.tags-line', {}, version.note.tags.map((tag) => h('span.chip', {}, tag))) : null,
-                    h('pre', {}, version.note.text),
+                    // Links are shown by the current title of their target, as in the editor.
+                    h('pre', {}, version.note.text.replace(/\[\[([0-9a-f-]{36})\]\]/g, (whole, target) => `[[${notes.get(target)?.title ?? 'deleted note'}]]`)),
                   ]
                 : [h('p.hint', {}, version.deleted ? 'The note was deleted here.' : 'This version cannot be read.')]),
             )
@@ -528,12 +511,13 @@ async function openNotes(session) {
     } else if (openId && outcome.changed.includes(openId)) {
       const note = notes.get(openId)
       editor.merge(note.text)
-      if (titleInput.value !== note.ownTitle) titleInput.value = titleBefore = note.ownTitle
+      if (titleInput.value !== note.ownTitle) titleInput.value = note.ownTitle
     }
     renderList()
     renderBanner()
     renderTags()
     renderBacklinks()
+    editor.refreshLinks()
     applySettings()
     if (outcome.conflicts.length) say('A note was changed on two devices at once. Both versions were kept; look for “Conflict copy”.')
     else if (outcome.unreadable.length) say('Some notes on the server could not be read with this account’s key.')
@@ -557,6 +541,7 @@ async function openNotes(session) {
     show(h('div.signin', {}, h('h1', {}, 'mysync'), h('p', {}, 'mysync was opened in another tab, which has taken over.'), h('button.primary', { type: 'button', onclick: () => location.reload() }, 'Use it here')))
   })
 
+  notes.convertTitleLinks()
   show(shell)
   select(null)
   applySettings()

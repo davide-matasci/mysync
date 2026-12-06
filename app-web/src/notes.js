@@ -108,31 +108,27 @@ export class Notes extends EventTarget {
     })
   }
 
-  /** The note a link points to: the most recently changed one with that title. */
-  byTitle(title) {
-    const wanted = sameTitle(title)
-    return this.list().find((note) => note.ownTitle && sameTitle(note.ownTitle) === wanted) ?? null
+  /** The notes whose text links to this note. */
+  linkingTo(id) {
+    return this.list().filter((note) => note.id !== id && note.text.includes(`[[${id}]]`))
   }
 
-  /** The notes whose text links to the note with this title. */
-  linkingTo(title) {
-    if (!title.trim()) return []
-    const wanted = sameTitle(title)
-    return this.list().filter((note) => linksIn(note.text).some((link) => sameTitle(link) === wanted))
-  }
-
-  /** After a note was renamed, makes the links to it follow. Returns how many notes changed. */
-  renameLinks(from, to) {
-    const wanted = sameTitle(from)
-    let changed = 0
-    for (const note of this.list()) {
-      const text = note.text.replace(LINK, (whole, title) => (sameTitle(title) === wanted ? `[[${to}]]` : whole))
-      if (text !== note.text) {
-        this.patch(note.id, { text })
-        changed++
-      }
+  /**
+   * Links were first written with the target's title, [[Title]]. This turns
+   * those that name an existing note into links by id. Runs when the notes
+   * are opened; it can go once no such link is left anywhere.
+   */
+  convertTitleLinks() {
+    const notes = this.list()
+    const byTitle = new Map()
+    for (const note of [...notes].reverse()) if (!note.untitled) byTitle.set(note.ownTitle.trim().toLowerCase(), note.id)
+    for (const note of notes) {
+      const text = note.text.replace(/\[\[([^\[\]\n]+)\]\]/g, (whole, title) => {
+        const id = byTitle.get(title.trim().toLowerCase())
+        return id ? `[[${id}]]` : whole
+      })
+      if (text !== note.text) this.patch(note.id, { text })
     }
-    return changed
   }
 
   changed() {
@@ -252,8 +248,3 @@ function toNote(item) {
 export function cleanTag(text) {
   return text.trim().replace(/^#+/, '').replace(/[,\s]+/g, '-').toLowerCase().slice(0, 40)
 }
-
-const LINK = /\[\[([^\[\]\n]+)\]\]/g
-const linksIn = (text) => [...text.matchAll(LINK)].map((match) => match[1])
-/** Titles are compared without regard to case or surrounding spaces. */
-const sameTitle = (title) => title.trim().toLowerCase()

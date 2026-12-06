@@ -3,8 +3,8 @@ import { defaultKeymap, history, historyKeymap, indentWithTab } from '@codemirro
 import { markdown } from '@codemirror/lang-markdown'
 import { HighlightStyle, syntaxHighlighting } from '@codemirror/language'
 import { searchKeymap, highlightSelectionMatches, search } from '@codemirror/search'
-import { Annotation, Compartment, EditorState } from '@codemirror/state'
-import { Decoration, EditorView, MatchDecorator, ViewPlugin, drawSelection, keymap, placeholder } from '@codemirror/view'
+import { Annotation, Compartment, EditorState, StateEffect } from '@codemirror/state'
+import { Decoration, EditorView, MatchDecorator, ViewPlugin, WidgetType, drawSelection, keymap, placeholder } from '@codemirror/view'
 import { tags } from '@lezer/highlight'
 
 const fromOutside = Annotation.define()
@@ -21,40 +21,80 @@ const highlight = HighlightStyle.define([
   { tag: [tags.processingInstruction, tags.meta, tags.quote], color: 'var(--muted)' },
 ])
 
-// A link to another note is its title in double square brackets: [[Title]].
-const LINK = /\[\[([^\[\]\n]+)\]\]/g
-const linkDecorator = new MatchDecorator({
-  regexp: LINK,
-  decoration: (match) => Decoration.mark({ class: 'cm-notelink', attributes: { 'data-note-link': match[1].trim() } }),
-})
-const noteLinks = ViewPlugin.fromClass(
-  class {
-    constructor(view) {
-      this.decorations = linkDecorator.createDeco(view)
-    }
-    update(update) {
-      this.decorations = linkDecorator.updateDeco(update, this.decorations)
-    }
-  },
-  { decorations: (plugin) => plugin.decorations },
-)
+// A link to another note is that note's id in double square brackets. The
+// text keeps the id, so the link survives a rename; the editor shows the
+// note's current title in its place.
+const LINK = /\[\[([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\]\]/g
+const titlesChanged = StateEffect.define()
+
+class LinkWidget extends WidgetType {
+  constructor(id, title) {
+    super()
+    this.id = id
+    this.title = title
+  }
+  eq(other) {
+    return other.id === this.id && other.title === this.title
+  }
+  toDOM() {
+    const link = document.createElement('span')
+    link.className = this.title == null ? 'cm-notelink missing' : 'cm-notelink'
+    link.dataset.noteLink = this.id
+    link.textContent = this.title ?? 'deleted note'
+    link.title = this.title == null ? 'The note this pointed to no longer exists' : 'Open this note'
+    return link
+  }
+  ignoreEvent() {
+    return false
+  }
+}
 
 /**
  * A Markdown editor in `parent`.
- * `onChange` fires when the user edits, `onLink(title)` when a note link is
- * clicked, and `linkTargets()` returns the titles that `[[` can complete to.
+ * `onChange` fires when the user edits. `links` connects it to the other notes:
+ *   links.targets()   the notes that can be linked: [{ id, title, detail }]
+ *   links.title(id)   a note's current title, or null if it is gone
+ *   links.create(t)   makes a note titled t and returns its id
+ *   links.open(id)    called when a link is clicked
  */
-export function createEditor(parent, { onChange, onLink, linkTargets }) {
-  // After "[[", offer the titles of the other notes.
+export function createEditor(parent, { onChange, links }) {
+  const linkDecorator = new MatchDecorator({
+    regexp: LINK,
+    decoration: (match) => Decoration.replace({ widget: new LinkWidget(match[1], links.title(match[1])) }),
+  })
+  const noteLinks = ViewPlugin.fromClass(
+    class {
+      constructor(view) {
+        this.decorations = linkDecorator.createDeco(view)
+      }
+      update(update) {
+        const renamed = update.transactions.some((t) => t.effects.some((e) => e.is(titlesChanged)))
+        this.decorations = renamed ? linkDecorator.createDeco(update.view) : linkDecorator.updateDeco(update, this.decorations)
+      }
+    },
+    {
+      decorations: (plugin) => plugin.decorations,
+      // The cursor steps over a link as one character; Backspace removes it whole.
+      provide: (plugin) => EditorView.atomicRanges.of((view) => view.plugin(plugin)?.decorations || Decoration.none),
+    },
+  )
+
+  // After "[[", offer the other notes by title; choosing one inserts its id.
   const completeLink = (context) => {
     const before = context.matchBefore(/\[\[[^\[\]\n]*/)
     if (!before) return null
-    const closed = context.state.sliceDoc(context.pos, context.pos + 2) === ']]'
-    return {
-      from: before.from + 2,
-      options: linkTargets().map((title) => ({ label: title, type: 'text', apply: closed ? title : `${title}]]` })),
-      validFor: /^[^\[\]\n]*$/,
+    const typed = before.text.slice(2).trim()
+    const insert = (id) => (view, _completion, from, to) => {
+      const closed = view.state.sliceDoc(to, to + 2) === ']]'
+      view.dispatch({ changes: { from, to: closed ? to + 2 : to, insert: `${id}]]` }, selection: { anchor: from + id.length + 2 } })
     }
+    const targets = links.targets()
+    const options = targets.map(({ id, title, detail }) => ({ label: title, detail, apply: insert(id) }))
+    if (typed && !targets.some(({ title }) => title.toLowerCase() === typed.toLowerCase())) {
+      // Labelled so that it never outranks an existing note that matches what was typed.
+      options.push({ label: `New note “${typed}”`, boost: -99, apply: (...args) => insert(links.create(typed))(...args) })
+    }
+    return { from: before.from + 2, options, validFor: /^[^\[\]\n]*$/ }
   }
   // Whether the browser checks spelling and corrects while typing.
   let assist = true
@@ -82,7 +122,7 @@ export function createEditor(parent, { onChange, onLink, linkTargets }) {
         const link = event.target.closest?.('[data-note-link]')
         if (!link || event.altKey) return false
         event.preventDefault()
-        onLink(link.dataset.noteLink)
+        links.open(link.dataset.noteLink)
         return true
       },
     }),
@@ -97,17 +137,17 @@ export function createEditor(parent, { onChange, onLink, linkTargets }) {
   return {
     text: () => view.state.doc.toString(),
     focus: () => view.focus(),
-    /** Starts a link at the cursor and offers the notes to link to. */
+    /** Starts a link at the cursor and offers the notes to link to; selected text becomes the search. */
     startLink() {
       const { from, to } = view.state.selection.main
-      const selected = view.state.sliceDoc(from, to)
-      if (selected) {
-        view.dispatch({ changes: { from, to, insert: `[[${selected}]]` }, selection: { anchor: from + selected.length + 4 } })
-      } else {
-        view.dispatch({ changes: { from, insert: '[[' }, selection: { anchor: from + 2 } })
-        startCompletion(view)
-      }
+      const selected = view.state.sliceDoc(from, to).replace(/[\[\]\n]/g, ' ')
+      view.dispatch({ changes: { from, to, insert: `[[${selected}` }, selection: { anchor: from + 2 + selected.length } })
       view.focus()
+      startCompletion(view)
+    },
+    /** Titles of other notes may have changed: redraw the links. */
+    refreshLinks() {
+      view.dispatch({ effects: titlesChanged.of(null) })
     },
     setTypingAssistance(on) {
       if (assist === on) return

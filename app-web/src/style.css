@@ -109,7 +109,10 @@ input {
 .title.untitled { font-style: italic; font-weight: 500; color: var(--muted); }
 .notes .preview-line { font-size: 0.85rem; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .backlinks { font-size: 0.85rem; color: var(--muted); padding: 0.45rem 0 0; }
-.editor .cm-notelink { color: var(--accent); text-decoration: underline; text-underline-offset: 2px; cursor: pointer; }
+.editor .cm-notelink { color: var(--accent); background: color-mix(in srgb, var(--accent) 12%, transparent); border-radius: 5px; padding: 0.05rem 0.35rem; cursor: pointer; }
+.editor .cm-notelink:hover { background: color-mix(in srgb, var(--accent) 24%, transparent); }
+.editor .cm-notelink.missing { color: var(--muted); background: transparent; text-decoration: line-through; cursor: default; }
+.editor .cm-completionDetail { color: var(--muted); font-style: normal; margin-left: 0.75rem; }
 .editor .cm-tooltip { background: var(--bg); color: var(--text); border: 1px solid var(--line); border-radius: 10px; box-shadow: 0 8px 28px rgb(0 0 0 / 0.22); overflow: hidden; }
 .editor .cm-tooltip-autocomplete > ul { font: inherit; font-size: 0.9rem; max-height: 14rem; padding: 0.3rem; }
 .editor .cm-tooltip-autocomplete > ul > li { padding: 0.35rem 0.6rem; border-radius: 6px; }
