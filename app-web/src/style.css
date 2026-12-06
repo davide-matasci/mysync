@@ -305,3 +305,10 @@ dialog.settings a { color: var(--accent); }
 .notes.selecting li.picked button { background: color-mix(in srgb, var(--accent) 12%, transparent); }
 .notes.selecting li.picked:not(.bin-head):not(.more) button::before { border-color: var(--accent); background: var(--accent); }
 .notes.selecting li.picked:not(.bin-head):not(.more) button::after { content: ''; position: absolute; left: 0.93rem; top: 0.86rem; width: 0.28rem; height: 0.55rem; border: solid var(--accent-text); border-width: 0 2px 2px 0; transform: rotate(45deg); }
+
+/* Tables: the Markdown as typed, in a fixed-width type so that the columns can line up. */
+.editor .cm-line.cm-table { font-family: var(--mono); font-size: 0.86em; white-space: pre; line-height: 1.75; }
+.editor .cm-line.cm-table-head { font-weight: 700; }
+.editor .cm-line.cm-table-rule { color: var(--muted); }
+.editor .cm-table-pad { display: inline-block; }
+.editor .cm-table-pipe { color: var(--line); font-weight: 400; }

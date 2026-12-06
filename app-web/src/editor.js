@@ -3,9 +3,10 @@ import { defaultKeymap, history, historyKeymap, indentWithTab } from '@codemirro
 import { markdown } from '@codemirror/lang-markdown'
 import { HighlightStyle, syntaxHighlighting } from '@codemirror/language'
 import { searchKeymap, highlightSelectionMatches, search, openSearchPanel, closeSearchPanel, searchPanelOpen } from '@codemirror/search'
-import { Annotation, Compartment, EditorState, StateEffect } from '@codemirror/state'
+import { Annotation, Compartment, EditorState, StateEffect, StateField } from '@codemirror/state'
 import { Decoration, EditorView, MatchDecorator, ViewPlugin, WidgetType, drawSelection, keymap, placeholder } from '@codemirror/view'
 import { tags } from '@lezer/highlight'
+import { table_layout, table_row, table_skeleton } from './core/mysync_core.js'
 
 const fromOutside = Annotation.define()
 
@@ -68,6 +69,7 @@ const SLASH_COMMANDS = [
   { label: 'Code', detail: '`code`', before: '`', after: '`' },
   { label: 'Code block', detail: '```', before: '```\n', after: '\n```' },
   { label: 'Divider', detail: '---', before: '---\n', after: '' },
+  { label: 'Table', detail: '| a | b |', table: true },
 ]
 
 function runSlashCommand(command) {
@@ -77,6 +79,10 @@ function runSlashCommand(command) {
     if (command.noteLink) {
       view.dispatch({ changes: { from: start, to, insert: '[[' }, selection: { anchor: start + 2 } })
       setTimeout(() => startCompletion(view))
+    } else if (command.table) {
+      // A table starts on a line of its own; the cursor goes to its first cell.
+      const lead = start > view.state.doc.lineAt(start).from ? '\n' : ''
+      view.dispatch({ changes: { from: start, to, insert: lead + table_skeleton(2) }, selection: { anchor: start + lead.length + 2 } })
     } else if (command.prefix) {
       const line = view.state.doc.lineAt(start)
       // Replace a heading, list or quote marker the line already has.
@@ -96,6 +102,117 @@ function runSlashCommand(command) {
     }
   }
 }
+
+// Tables stay the Markdown they are; the editor only makes them readable.
+// Their lines are set in a fixed-width type, and each cell is followed by as
+// much empty room as its column needs to line up. None of that is text: the
+// note is not changed by looking at it. Where the tables and their cells are
+// is the core's business (tables.rs).
+class PadWidget extends WidgetType {
+  constructor(width) {
+    super()
+    this.width = width
+  }
+  eq(other) {
+    return other.width === this.width
+  }
+  toDOM() {
+    const pad = document.createElement('span')
+    pad.className = 'cm-table-pad'
+    pad.style.width = `${this.width}ch`
+    return pad
+  }
+}
+
+const TABLE_LINES = ['cm-table cm-table-head', 'cm-table cm-table-rule', 'cm-table']
+
+function readTables(state) {
+  const tables = JSON.parse(table_layout(state.doc.toString()))
+  const marks = []
+  for (const table of tables) {
+    table.rows.forEach((cells, row) => {
+      const line = state.doc.line(table.line + row + 1)
+      marks.push(Decoration.line({ class: TABLE_LINES[Math.min(row, 2)] }).range(line.from))
+      const pipe = (at) => line.text[at] === '|' && marks.push(Decoration.mark({ class: 'cm-table-pipe' }).range(line.from + at, line.from + at + 1))
+      if (cells.length) pipe(cells[0].from - 1)
+      for (const cell of cells) {
+        pipe(cell.to)
+        if (cell.pad) marks.push(Decoration.widget({ widget: new PadWidget(cell.pad), side: -1 }).range(line.from + cell.to))
+      }
+    })
+  }
+  return { tables, decorations: Decoration.set(marks, true) }
+}
+
+const tableField = StateField.define({
+  create: readTables,
+  update: (value, transaction) => (transaction.docChanged ? readTables(transaction.state) : value),
+  provide: (field) => EditorView.decorations.from(field, (value) => value.decorations),
+})
+
+/** The table the cursor is in: `{ table, row, cells, line }`, or null. */
+function tableAt(state) {
+  const line = state.doc.lineAt(state.selection.main.head)
+  for (const table of state.field(tableField).tables) {
+    const row = line.number - 1 - table.line
+    if (row >= 0 && row < table.rows.length) return { table, row, cells: table.rows[row], line }
+  }
+  return null
+}
+
+/** Tab goes to the next cell, and past the last one starts a new row; Shift-Tab goes back. */
+function moveCell(step) {
+  return (view) => {
+    const here = tableAt(view.state)
+    if (!here || !view.state.selection.main.empty) return false
+    const { table, line } = here
+    const offset = view.state.selection.main.head - line.from
+    let row = here.row
+    let cell = here.cells.findIndex((each) => offset <= each.to)
+    if (cell < 0) cell = here.cells.length - 1
+    cell += step
+    // Off the end of a row: on to the next one, over the line of dashes.
+    while (cell < 0 || cell >= table.rows[row].length) {
+      row += step
+      if (row === 1) row += step
+      if (row < 0) return true
+      if (row >= table.rows.length) {
+        const last = view.state.doc.line(table.line + table.rows.length)
+        view.dispatch({ changes: { from: last.to, insert: `\n${table_row(table.rows[0].length)}` }, selection: { anchor: last.to + 3 }, scrollIntoView: true })
+        return true
+      }
+      cell = step > 0 ? 0 : table.rows[row].length - 1
+    }
+    const target = view.state.doc.line(table.line + row + 1)
+    view.dispatch({ selection: { anchor: target.from + table.rows[row][cell].text_to }, scrollIntoView: true })
+    return true
+  }
+}
+
+/**
+ * Enter in a table starts a new row below rather than breaking the row in
+ * two. In a last row that is still empty it ends the table instead.
+ */
+function newTableRow(view) {
+  const here = tableAt(view.state)
+  const { main } = view.state.selection
+  if (!here || !main.empty || main.head === here.line.from) return false
+  const { table, row, cells, line } = here
+  const blank = cells.every((cell) => cell.text_from === cell.text_to)
+  if (blank && row > 1 && row === table.rows.length - 1) {
+    view.dispatch({ changes: { from: line.from, to: line.to }, selection: { anchor: line.from } })
+    return true
+  }
+  // Under the heading, the new row goes below the line of dashes.
+  const after = view.state.doc.line(table.line + Math.max(row, 1) + 1)
+  view.dispatch({ changes: { from: after.to, insert: `\n${table_row(table.rows[0].length)}` }, selection: { anchor: after.to + 3 }, scrollIntoView: true })
+  return true
+}
+
+const tableKeymap = [
+  { key: 'Tab', run: moveCell(1), shift: moveCell(-1) },
+  { key: 'Enter', run: newTableRow },
+]
 
 /** After a "/" at the start of a line or after a space, offer the formatting commands. */
 function completeSlash(context) {
@@ -181,6 +298,7 @@ export function createEditor(parent, { onChange, links }) {
     highlightSelectionMatches(),
     placeholder('Write something, or type / for formatting…'),
     noteLinks,
+    tableField,
     autocompletion({ override: [completeLink, completeSlash], icons: false }),
     EditorView.domEventHandlers({
       click(event) {
@@ -191,7 +309,7 @@ export function createEditor(parent, { onChange, links }) {
         return true
       },
     }),
-    keymap.of([...completionKeymap, ...defaultKeymap, ...historyKeymap, ...searchKeymap, indentWithTab]),
+    keymap.of([...completionKeymap, ...tableKeymap, ...defaultKeymap, ...historyKeymap, ...searchKeymap, indentWithTab]),
     typing.of(typingAttributes()),
     EditorView.updateListener.of((update) => {
       if (update.docChanged && !update.transactions.some((t) => t.annotation(fromOutside))) onChange()

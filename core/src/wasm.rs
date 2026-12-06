@@ -6,6 +6,7 @@ use crate::client;
 use crate::crypto;
 use crate::merge::Fields;
 use crate::notes::{self, Query};
+use crate::tables;
 use serde::Serialize;
 use serde_json::json;
 use wasm_bindgen::prelude::*;
@@ -145,6 +146,23 @@ impl Session {
     pub fn two_step_disable_request(&self, code: &str) -> JsResult<String> {
         sent(self.0.two_step_disable_request(code))
     }
+}
+
+/// The tables in a note's text, for the editor to line up (see tables.rs).
+#[wasm_bindgen]
+pub fn table_layout(text: &str) -> JsResult<String> {
+    to_json(&tables::layout(text))
+}
+
+/// The text of a new table, and of a new row.
+#[wasm_bindgen]
+pub fn table_skeleton(columns: u32) -> String {
+    tables::skeleton(columns as usize)
+}
+
+#[wasm_bindgen]
+pub fn table_row(columns: u32) -> String {
+    tables::empty_row(columns as usize)
 }
 
 /// Tidies a tag as typed.
