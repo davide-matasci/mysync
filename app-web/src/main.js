@@ -431,6 +431,11 @@ async function openNotes(session) {
       say(error?.message || String(error))
       return
     }
+    // The address comes from the server; only one for an authenticator app is shown or linked.
+    if (!/^otpauth:\/\/totp\/[^\s<>"']+$/.test(setup.uri) || !/^[A-Z2-7]{16,64}$/.test(setup.secret)) {
+      say('The server sent a setup key that is not valid.')
+      return
+    }
     const qr = qrcode(0, 'M')
     qr.addData(setup.uri)
     qr.make()

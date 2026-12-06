@@ -43,6 +43,10 @@ pub struct KdfParams {
 impl KdfParams {
     pub const ALGORITHM: &'static str = "argon2id";
 
+    /// What every account is made with. A client refuses anything weaker.
+    pub const MEMORY_KIB: u32 = 64 * 1024;
+    pub const ITERATIONS: u32 = 3;
+
     /// Parameters for a new account: 64 MiB, 3 passes, a random salt.
     pub fn generate() -> Result<Self> {
         Ok(Self::with_salt(&random_bytes::<16>()?))
@@ -51,8 +55,8 @@ impl KdfParams {
     pub fn with_salt(salt: &[u8]) -> Self {
         Self {
             algorithm: Self::ALGORITHM.into(),
-            memory_kib: 64 * 1024,
-            iterations: 3,
+            memory_kib: Self::MEMORY_KIB,
+            iterations: Self::ITERATIONS,
             parallelism: 1,
             salt: encode(salt),
         }
@@ -77,9 +81,12 @@ pub fn derive_password_keys(password: &str, kdf: &KdfParams) -> Result<PasswordK
     if kdf.algorithm != KdfParams::ALGORITHM {
         return Err(Error::Invalid(format!("unknown key derivation {}", kdf.algorithm)));
     }
-    // Refuse parameters weak enough to make guessing the password cheap; a
-    // malicious server could otherwise ask for them.
-    if kdf.memory_kib < 19 * 1024 || kdf.iterations < 2 || kdf.memory_kib > 1024 * 1024 || kdf.iterations > 16 {
+    // The server says how a password is stretched, and a server in the wrong
+    // hands would ask for less, to make guessing the password cheaper. So
+    // nothing below what accounts are made with is accepted. (The upper
+    // bounds only keep a device from being asked for the impossible.)
+    let too_weak = kdf.memory_kib < KdfParams::MEMORY_KIB || kdf.iterations < KdfParams::ITERATIONS;
+    if too_weak || kdf.memory_kib > 1024 * 1024 || kdf.iterations > 16 || kdf.parallelism > 16 {
         return Err(Error::Invalid("key derivation parameters out of range".into()));
     }
     let salt = decode(&kdf.salt)?;
@@ -176,15 +183,15 @@ pub fn unwrap_master_key(wrap_key: &Key, wrapped: &str) -> Result<Key> {
 mod tests {
     use super::*;
 
-    fn fast_kdf() -> KdfParams {
-        KdfParams { memory_kib: 19 * 1024, iterations: 2, ..KdfParams::with_salt(b"0123456789abcdef") }
+    fn kdf() -> KdfParams {
+        KdfParams::with_salt(b"0123456789abcdef")
     }
 
     #[test]
     fn password_keys_are_stable_and_independent() {
-        let a = derive_password_keys("correct horse", &fast_kdf()).unwrap();
-        let b = derive_password_keys("correct horse", &fast_kdf()).unwrap();
-        let c = derive_password_keys("correct horsf", &fast_kdf()).unwrap();
+        let a = derive_password_keys("correct horse", &kdf()).unwrap();
+        let b = derive_password_keys("correct horse", &kdf()).unwrap();
+        let c = derive_password_keys("correct horsf", &kdf()).unwrap();
         assert_eq!(a.auth_key, b.auth_key);
         assert_eq!(a.wrap_key, b.wrap_key);
         assert_ne!(a.auth_key, a.wrap_key);
@@ -193,8 +200,15 @@ mod tests {
 
     #[test]
     fn weak_parameters_are_refused() {
-        let weak = KdfParams { memory_kib: 8, iterations: 1, ..fast_kdf() };
-        assert!(derive_password_keys("x", &weak).is_err());
+        // Anything below what accounts are made with, even a little.
+        for weak in [
+            KdfParams { memory_kib: 8, iterations: 1, ..kdf() },
+            KdfParams { memory_kib: 19 * 1024, iterations: 2, ..kdf() },
+            KdfParams { memory_kib: KdfParams::MEMORY_KIB - 1, ..kdf() },
+            KdfParams { iterations: KdfParams::ITERATIONS - 1, ..kdf() },
+        ] {
+            assert!(derive_password_keys("x", &weak).is_err(), "{weak:?}");
+        }
     }
 
     #[test]
@@ -212,11 +226,11 @@ mod tests {
 
     #[test]
     fn master_key_wraps_and_unwraps() {
-        let keys = derive_password_keys("pw", &fast_kdf()).unwrap();
+        let keys = derive_password_keys("pw", &kdf()).unwrap();
         let master = generate_key().unwrap();
         let wrapped = wrap_master_key(&keys.wrap_key, &master).unwrap();
         assert_eq!(unwrap_master_key(&keys.wrap_key, &wrapped).unwrap(), master);
-        let other = derive_password_keys("other", &fast_kdf()).unwrap();
+        let other = derive_password_keys("other", &kdf()).unwrap();
         assert!(unwrap_master_key(&other.wrap_key, &wrapped).is_err());
     }
 
