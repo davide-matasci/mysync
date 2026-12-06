@@ -2,7 +2,7 @@ import init from './core/mysync_core.js'
 import { createAccount, registrationOpen, signIn } from './account.js'
 import { api, serverUrl } from './api.js'
 import { createEditor } from './editor.js'
-import { Notes } from './notes.js'
+import { Notes, cleanTag } from './notes.js'
 import { clearSession, deleteRecords, loadSession, openRecords, saveSession } from './storage.js'
 
 const root = document.getElementById('app')
@@ -126,14 +126,36 @@ async function openNotes(session) {
 
   let openId = null
   let filter = ''
+  let tagFilter = null
   let saveTimer = null
 
   const status = h('button.status', { type: 'button', title: 'Sync now', onclick: () => notes.syncNow() })
   const list = h('ul.notes')
+  const tagBar = h('div.tagbar')
   const search = h('input.search', { type: 'search', placeholder: 'Search', 'aria-label': 'Search notes', oninput: () => { filter = search.value.toLowerCase(); renderList() } })
   const banner = h('div.banner.hidden')
   const toast = h('div.toast.hidden', { role: 'status' })
   const editorHost = h('div.editor')
+  const scheduleSave = () => {
+    clearTimeout(saveTimer)
+    saveTimer = setTimeout(save, 400)
+  }
+  const titleInput = h('input.title-input', {
+    type: 'text', placeholder: 'Title', 'aria-label': 'Title', autocomplete: 'off', maxlength: '200',
+    oninput: scheduleSave,
+    onkeydown: (event) => { if (event.key === 'Enter') { event.preventDefault(); editor.focus() } },
+  })
+  const tagList = h('datalist', { id: 'known-tags' })
+  const tagInput = h('input.tag-input', {
+    type: 'text', placeholder: 'Add a tag', 'aria-label': 'Add a tag', list: 'known-tags', autocapitalize: 'none', autocomplete: 'off',
+    onkeydown: (event) => {
+      if (event.key === 'Enter' || event.key === ',') { event.preventDefault(); addTag() }
+      else if (event.key === 'Backspace' && !tagInput.value) removeTag(notes.get(openId)?.tags.at(-1))
+    },
+    onchange: () => addTag(),
+  })
+  const tagChips = h('span.chips')
+  const tagRow = h('div.tags', {}, tagChips, tagInput, tagList)
   const empty = h('div.empty', {}, h('p', {}, 'No note selected.'), h('button.primary', { type: 'button', onclick: () => newNote() }, 'New note'))
   const pane = h('main.pane', {},
     h('header.bar', {},
@@ -143,11 +165,13 @@ async function openNotes(session) {
       h('button.danger', { type: 'button', onclick: () => deleteOpen() }, 'Delete'),
     ),
     banner,
+    h('div.heading', {}, titleInput, tagRow),
     editorHost,
   )
   const shell = h('div.shell', {},
     h('aside.sidebar', {},
       h('header.bar', {}, search, h('button.primary', { type: 'button', 'aria-label': 'New note', onclick: () => newNote() }, 'New')),
+      tagBar,
       list,
       h('footer.bar', {}, status, h('span.spacer'), h('span.user', { title: session.server }, session.username), h('button.link', { type: 'button', onclick: () => signOut() }, 'Sign out')),
     ),
@@ -156,20 +180,54 @@ async function openNotes(session) {
     toast,
   )
 
-  const editor = createEditor(editorHost, () => {
-    clearTimeout(saveTimer)
-    saveTimer = setTimeout(save, 400)
-  })
+  const editor = createEditor(editorHost, scheduleSave)
 
   function save() {
     clearTimeout(saveTimer)
-    if (openId && notes.get(openId)) notes.setText(openId, editor.text())
+    if (openId && notes.get(openId)) notes.patch(openId, { title: titleInput.value, text: editor.text() })
   }
   notes.flush = save
 
+  function addTag() {
+    const tag = cleanTag(tagInput.value)
+    tagInput.value = ''
+    const note = openId && notes.get(openId)
+    if (!tag || !note || note.tags.includes(tag)) return
+    notes.patch(openId, { tags: [...note.tags, tag] })
+    renderTags()
+  }
+
+  function removeTag(tag) {
+    const note = openId && notes.get(openId)
+    if (!tag || !note) return
+    notes.patch(openId, { tags: note.tags.filter((t) => t !== tag) })
+    renderTags()
+  }
+
+  /** The open note's tags, and the suggestions for the tag field. */
+  function renderTags() {
+    const note = openId && notes.get(openId)
+    tagChips.replaceChildren(
+      ...(note?.tags ?? []).map((tag) =>
+        h('span.chip', {}, tag, h('button', { type: 'button', 'aria-label': `Remove tag ${tag}`, onclick: () => removeTag(tag) }, '×')),
+      ),
+    )
+    tagList.replaceChildren(...notes.tags().filter(({ tag }) => !note?.tags.includes(tag)).map(({ tag }) => h('option', { value: tag })))
+  }
+
   function renderList() {
     const all = notes.list()
-    const shown = filter ? all.filter((note) => note.text.toLowerCase().includes(filter)) : all
+    const tags = notes.tags()
+    if (tagFilter && !tags.some(({ tag }) => tag === tagFilter)) tagFilter = null
+    tagBar.classList.toggle('hidden', !tags.length)
+    tagBar.replaceChildren(
+      h('button', { type: 'button', class: tagFilter ? '' : 'selected', onclick: () => { tagFilter = null; renderList() } }, 'All'),
+      ...tags.map(({ tag, count }) =>
+        h('button', { type: 'button', class: tag === tagFilter ? 'selected' : '', onclick: () => { tagFilter = tag === tagFilter ? null : tag; renderList() } }, tag, h('span.count', {}, ` ${count}`)),
+      ),
+    )
+    const matches = (note) => `${note.ownTitle}\n${note.text}\n${note.tags.join(' ')}`.toLowerCase().includes(filter)
+    const shown = all.filter((note) => (!tagFilter || note.tags.includes(tagFilter)) && (!filter || matches(note)))
     list.replaceChildren(
       ...shown.map((note) =>
         h('li', { class: note.id === openId ? 'selected' : '' },
@@ -178,6 +236,7 @@ async function openNotes(session) {
             h('span.meta', {},
               note.conflictOf && h('span.badge', {}, 'Conflict copy'),
               when(note.updatedAt),
+              note.tags.map((tag) => h('span.tag', {}, ` #${tag}`)),
               note.unsent && h('span.unsent', { title: 'Not yet on the server' }, ' ●'),
             ),
           ),
@@ -218,22 +277,30 @@ async function openNotes(session) {
     save()
     openId = id && notes.get(id) ? id : null
     shell.dataset.open = openId ? 'note' : 'list'
-    if (openId) editor.open(notes.get(openId).text)
+    if (openId) {
+      const note = notes.get(openId)
+      editor.open(note.text)
+      titleInput.value = note.ownTitle
+      tagInput.value = ''
+    }
     renderList()
     renderBanner()
+    renderTags()
   }
 
   function newNote() {
     save()
     search.value = filter = ''
-    select(notes.create(''))
-    editor.focus()
+    const id = notes.create('')
+    if (tagFilter) notes.patch(id, { tags: [tagFilter] })
+    select(id)
+    titleInput.focus()
   }
 
   function deleteOpen() {
     if (!openId) return
     const note = notes.get(openId)
-    if (note.text.trim() && !confirm(`Delete “${note.title}”?\n\nIts earlier versions stay in the history on the server.`)) return
+    if ((note.text.trim() || note.ownTitle.trim()) && !confirm(`Delete “${note.title}”?\n\nIts earlier versions stay in the history on the server.`)) return
     clearTimeout(saveTimer)
     const id = openId
     openId = null
@@ -303,7 +370,7 @@ async function openNotes(session) {
     await showSignIn(session)
   }
 
-  notes.addEventListener('change', () => { renderList(); renderStatus() })
+  notes.addEventListener('change', () => { renderList(); renderStatus(); renderBanner() })
   notes.addEventListener('status', renderStatus)
   notes.addEventListener('synced', ({ detail: outcome }) => {
     if (openId && !notes.get(openId)) {
@@ -311,10 +378,13 @@ async function openNotes(session) {
       openId = null
       select(null)
     } else if (openId && outcome.changed.includes(openId)) {
-      editor.merge(notes.get(openId).text)
+      const note = notes.get(openId)
+      editor.merge(note.text)
+      if (titleInput.value !== note.ownTitle) titleInput.value = note.ownTitle
     }
     renderList()
     renderBanner()
+    renderTags()
     if (outcome.conflicts.length) say('A note was changed on two devices at once. Both versions were kept; look for “Conflict copy”.')
     else if (outcome.unreadable.length) say('Some notes on the server could not be read with this account’s key.')
     else if (outcome.server_rolled_back) say('The server had lost recent changes; this device is sending them again.')

@@ -190,6 +190,37 @@ try {
   await saved(a.page)
   assert.ok((await noteTexts(a.page)).includes('# Shopping\nmilk\nbread\neggs\napples\n'))
 
+  // A title and tags travel too; tags added on two devices at once are combined.
+  await a.page.getByLabel('Title').fill('Groceries')
+  await a.page.getByLabel('Add a tag').fill('#Home')
+  await a.page.getByLabel('Add a tag').press('Enter')
+  await saved(a.page)
+  await sync(b.page)
+  await eventually(async () => assert.ok(await b.page.locator('.notes .title', { hasText: 'Groceries' }).count()), 'B sees the title')
+  await b.page.locator('.notes li', { hasText: 'Groceries' }).locator('button').click()
+  assert.equal(await b.page.getByLabel('Title').inputValue(), 'Groceries')
+  await a.context.setOffline(true)
+  await b.context.setOffline(true)
+  for (const [page, tag] of [[a.page, 'weekly'], [b.page, 'food']]) {
+    await page.getByLabel('Add a tag').fill(tag)
+    await page.getByLabel('Add a tag').press('Enter')
+  }
+  await a.context.setOffline(false)
+  await b.context.setOffline(false)
+  await saved(a.page)
+  await saved(b.page)
+  await sync(a.page)
+  const tagsOf = (page) => page.evaluate(() => window.mysync.notes.list().find((n) => n.title === 'Groceries').tags.slice().sort())
+  await eventually(async () => assert.deepEqual(await tagsOf(a.page), ['food', 'home', 'weekly']), 'A has all three tags')
+  assert.deepEqual(await tagsOf(b.page), ['food', 'home', 'weekly'])
+  await eventually(async () => assert.equal(await a.page.locator('.pane .chip').count(), 3), 'A shows the merged tags')
+  // Choosing a tag in the sidebar narrows the list.
+  assert.equal(await a.page.locator('.notes li button').count(), 2)
+  await a.page.locator('.tagbar button', { hasText: 'food' }).click()
+  assert.equal(await a.page.locator('.notes li button').count(), 1)
+  if (shots) await a.page.screenshot({ path: join(shots, '5-title-tags.png') })
+  await a.page.locator('.tagbar button', { hasText: 'All' }).click()
+
   // Deleting on A removes it on B.
   a.page.on('dialog', (dialog) => dialog.accept())
   await a.page.getByRole('button', { name: 'Delete' }).click()

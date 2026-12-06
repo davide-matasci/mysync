@@ -101,6 +101,22 @@ input {
 .badge { background: var(--warn-bg); color: var(--warn-text); border-radius: 4px; padding: 0 0.3rem; margin-right: 0.4rem; }
 .unsent { color: #c98a00; }
 
+.tagbar { display: flex; flex-wrap: wrap; gap: 0.3rem; padding: 0 0.75rem 0.5rem; }
+.tagbar button { font-size: 0.8rem; padding: 0.1rem 0.55rem; border-radius: 999px; }
+.tagbar button.selected { background: var(--accent); border-color: var(--accent); color: var(--accent-text); }
+.tagbar .count { opacity: 0.7; }
+.notes .tag { color: var(--accent); }
+
+.heading { width: 100%; max-width: 46rem; margin: 0 auto; padding: 1rem 1rem 0; }
+.title-input { width: 100%; border: 0; padding: 0; background: transparent; font-size: 1.6rem; font-weight: 700; letter-spacing: -0.01em; border-radius: 0; }
+.title-input:focus-visible, .tag-input:focus-visible { outline: none; }
+.title-input::placeholder { color: var(--muted); opacity: 0.6; }
+.tags { display: flex; flex-wrap: wrap; align-items: center; gap: 0.35rem; margin-top: 0.4rem; padding-bottom: 0.6rem; border-bottom: 1px solid var(--line); }
+.chips { display: contents; }
+.chip { display: inline-flex; align-items: center; gap: 0.15rem; font-size: 0.85rem; background: color-mix(in srgb, var(--accent) 16%, transparent); border-radius: 999px; padding: 0.05rem 0.2rem 0.05rem 0.6rem; }
+.chip button { border: 0; padding: 0 0.35rem; line-height: 1.2; border-radius: 999px; color: var(--muted); }
+.tag-input { flex: 1; min-width: 7rem; border: 0; padding: 0.1rem 0; background: transparent; font-size: 0.9rem; border-radius: 0; }
+
 .pane { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
 .pane .bar { border-bottom: 1px solid var(--line); }
 .back { display: none; border: 0; padding-left: 0; color: var(--accent); }
@@ -109,7 +125,7 @@ input {
 .editor .cm-editor { height: 100%; background: var(--bg); }
 .editor .cm-editor.cm-focused { outline: none; }
 .editor .cm-scroller { font: inherit; line-height: 1.6; overflow: auto; }
-.editor .cm-content { max-width: 46rem; margin: 0 auto; padding: 1.25rem 1rem 40vh; caret-color: var(--text); }
+.editor .cm-content { max-width: 46rem; margin: 0 auto; padding: 0.9rem 1rem 40vh; caret-color: var(--text); }
 .editor .cm-cursor { border-left-color: var(--text); }
 .editor .cm-placeholder { color: var(--muted); }
 .editor .cm-selectionBackground, .editor .cm-focused .cm-selectionBackground { background: color-mix(in srgb, var(--accent) 30%, transparent) !important; }

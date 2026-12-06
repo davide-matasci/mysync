@@ -48,11 +48,19 @@ export class Notes extends EventTarget {
     return id
   }
 
-  setText(id, text) {
+  /** Changes some of a note's fields: `{ title, text, tags }`. */
+  patch(id, changes) {
     const item = this.replica.get(id)
     if (!item) return
-    const fields = { ...JSON.parse(item).content.fields, text }
+    const fields = { ...JSON.parse(item).content.fields, ...changes }
     if (this.replica.update(id, JSON.stringify(fields), Date.now())) this.changed()
+  }
+
+  /** Every tag in use, with the number of notes that carry it. */
+  tags() {
+    const counts = new Map()
+    for (const note of this.list()) for (const tag of note.tags) counts.set(tag, (counts.get(tag) || 0) + 1)
+    return [...counts].sort(([a], [b]) => a.localeCompare(b)).map(([tag, count]) => ({ tag, count }))
   }
 
   remove(id) {
@@ -169,15 +177,24 @@ export class Notes extends EventTarget {
 }
 
 function toNote(item) {
-  const text = item.content.fields.text ?? ''
+  const { text = '', title = '', tags } = item.content.fields
   return {
     id: item.id,
     text,
-    title: titleOf(text),
+    /** What the user typed as the title; may be empty. */
+    ownTitle: title,
+    /** What to show: the title, or else the first line of the text. */
+    title: title.trim() || titleOf(text),
+    tags: Array.isArray(tags) ? tags.filter((tag) => typeof tag === 'string') : [],
     updatedAt: item.content.updated_at,
     conflictOf: item.content.conflict_of ?? null,
     unsent: item.dirty,
   }
+}
+
+/** Tidies a tag as typed: lower case, no leading #, no commas. */
+export function cleanTag(text) {
+  return text.trim().replace(/^#+/, '').replace(/[,\s]+/g, '-').toLowerCase().slice(0, 40)
 }
 
 /** The first line with something on it, without Markdown markers. */

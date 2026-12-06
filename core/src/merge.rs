@@ -2,7 +2,8 @@
 //!
 //! Given the version both sides started from (`base`) and the two edited
 //! versions, a field changed on one side only takes that side's value. A text
-//! field changed on both sides is merged line by line. Anything that cannot be
+//! field changed on both sides is merged line by line, and a list (such as a
+//! note's tags) entry by entry. Anything that cannot be
 //! merged without choosing between the two edits is reported as a conflict,
 //! and the caller keeps both versions.
 
@@ -27,6 +28,15 @@ pub fn merge_fields(base: &Fields, ours: &Fields, theirs: &Fields) -> Option<Fie
                 (Some(Value::String(b)), Some(Value::String(o)), Some(Value::String(t))) => {
                     Some(Value::String(merge_text(b, o, t)?))
                 }
+                (b, Some(Value::Array(o)), Some(Value::Array(t))) => {
+                    let empty = Vec::new();
+                    let b = match b {
+                        Some(Value::Array(b)) => b,
+                        None => &empty,
+                        Some(_) => return None,
+                    };
+                    Some(Value::Array(merge_list(b, o, t)))
+                }
                 _ => return None,
             }
         };
@@ -35,6 +45,18 @@ pub fn merge_fields(base: &Fields, ours: &Fields, theirs: &Fields) -> Option<Fie
         }
     }
     Some(out)
+}
+
+/// Merges two edited lists as sets: an entry either side added is kept, an
+/// entry either side removed is gone. Always possible. Our order comes first.
+pub fn merge_list(base: &[Value], ours: &[Value], theirs: &[Value]) -> Vec<Value> {
+    let mut out: Vec<Value> = ours.iter().filter(|v| theirs.contains(v) || !base.contains(v)).cloned().collect();
+    for value in theirs {
+        if !base.contains(value) && !out.contains(value) {
+            out.push(value.clone());
+        }
+    }
+    out
 }
 
 /// Line-based three-way merge; `None` when both sides changed the same lines.
@@ -86,6 +108,18 @@ mod tests {
         let ours = fields(json!({"text": "a"}));
         let theirs = fields(json!({"text": "b", "tag": "x"}));
         assert_eq!(merge_fields(&base, &ours, &theirs).unwrap(), fields(json!({"text": "b"})));
+    }
+
+    #[test]
+    fn lists_changed_on_both_sides_merge_entry_by_entry() {
+        let base = fields(json!({"tags": ["home", "todo"]}));
+        let ours = fields(json!({"tags": ["home", "todo", "urgent"]}));
+        let theirs = fields(json!({"tags": ["todo", "garden"]}));
+        assert_eq!(merge_fields(&base, &ours, &theirs).unwrap(), fields(json!({"tags": ["todo", "urgent", "garden"]})));
+        // A list that appeared on both sides at once.
+        let merged =
+            merge_fields(&Fields::new(), &fields(json!({"tags": ["a"]})), &fields(json!({"tags": ["b", "a"]})));
+        assert_eq!(merged.unwrap(), fields(json!({"tags": ["a", "b"]})));
     }
 
     #[test]
