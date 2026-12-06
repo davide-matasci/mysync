@@ -289,3 +289,29 @@ async fn too_many_wrong_passwords_close_the_door_for_a_while() {
     let sync = json!({ "since": 0, "changes": [] });
     assert_eq!(call(&app, "POST", "/v1/sync", Some(&token), sync).await.0, StatusCode::OK);
 }
+
+#[tokio::test]
+async fn a_deletion_keeps_the_proof_that_a_device_made_it() {
+    let app = app(Registration::Open);
+    let token = signed_in(&app, "ada", 1).await;
+    let (mut here, mut there) = (Replica::new([5; 32]), Replica::new([5; 32]));
+    let round = |device: &mut Replica| serde_json::to_value(device.begin_sync().unwrap()).unwrap();
+
+    let id = here.create("note", json!({ "text": "short-lived" }).as_object().unwrap().clone(), 1).unwrap();
+    let (_, response) = call(&app, "POST", "/v1/sync", Some(&token), round(&mut here)).await;
+    here.finish_sync(&serde_json::from_value(response).unwrap()).unwrap();
+    let (_, response) = call(&app, "POST", "/v1/sync", Some(&token), round(&mut there)).await;
+    there.finish_sync(&serde_json::from_value(response).unwrap()).unwrap();
+    assert!(there.get(&id).is_some());
+
+    here.delete(&id, 2).unwrap();
+    let (_, response) = call(&app, "POST", "/v1/sync", Some(&token), round(&mut here)).await;
+    here.finish_sync(&serde_json::from_value(response).unwrap()).unwrap();
+
+    // The other device is given the sealed deletion, and so believes it.
+    let (_, response) = call(&app, "POST", "/v1/sync", Some(&token), round(&mut there)).await;
+    assert_eq!(response["items"][0]["deleted"], true);
+    assert!(response["items"][0]["blob"].as_str().unwrap().len() > 40);
+    let outcome = there.finish_sync(&serde_json::from_value(response).unwrap()).unwrap();
+    assert!(there.get(&id).is_none() && outcome.refused.is_empty() && there.unsent() == 0);
+}
