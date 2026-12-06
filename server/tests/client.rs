@@ -1,0 +1,100 @@
+//! The core's client against the real server: every app signs in, syncs and
+//! manages its account through these same steps.
+
+use axum::body::Body;
+use http_body_util::BodyExt;
+use mysync_core::client::{self, Request, Response, Session, SignIn};
+use mysync_core::Replica;
+use mysync_server::store::{Registration, Store};
+use std::sync::Arc;
+use tower::ServiceExt;
+
+const SERVER: &str = "http://server.test";
+
+/// What an app does with a request: carry it over, bring the answer back.
+async fn send(app: &axum::Router, request: Request) -> Response {
+    let mut http = axum::http::Request::builder().method(request.method).uri(request.url.strip_prefix(SERVER).unwrap());
+    if let Some(token) = &request.token {
+        http = http.header("authorization", format!("Bearer {token}"));
+    }
+    if request.body.is_some() {
+        http = http.header("content-type", "application/json");
+    }
+    let answer = app.clone().oneshot(http.body(Body::from(request.body.unwrap_or_default())).unwrap()).await.unwrap();
+    let status = answer.status().as_u16();
+    let body = answer.into_body().collect().await.unwrap().to_bytes();
+    Response { status, body: String::from_utf8(body.to_vec()).unwrap() }
+}
+
+async fn sign_in(app: &axum::Router, username: &str, password: &str) -> client::Result<Session> {
+    let mut steps = SignIn::new(SERVER, username);
+    let params = send(app, steps.params_request()).await;
+    let login = send(app, steps.login_request(password, "", &params)?).await;
+    steps.session(&login)
+}
+
+fn replica(session: &Session) -> Replica {
+    Replica::new(mysync_core::crypto::decode_key(&session.master_key).unwrap())
+}
+
+async fn sync(app: &axum::Router, session: &Session, replica: &mut Replica) {
+    loop {
+        let answer = send(app, session.sync_request(replica).unwrap()).await;
+        if !session.finish_sync(replica, &answer).unwrap().more_to_push {
+            break;
+        }
+    }
+}
+
+#[tokio::test]
+async fn an_account_from_creation_to_a_new_password() {
+    let app = mysync_server::router(Arc::new(Store::in_memory(Registration::First).unwrap()), &[]);
+    assert!(client::registration_open(&send(&app, client::registration_request(SERVER)).await));
+
+    let register = client::register_request(SERVER, " Davide ", "first password").unwrap();
+    send(&app, register).await.ok().unwrap();
+    assert!(!client::registration_open(&send(&app, client::registration_request(SERVER)).await));
+
+    let wrong = sign_in(&app, "davide", "not the password").await.unwrap_err();
+    assert_eq!(wrong.status, 401);
+    assert!(!wrong.unreachable && !wrong.code_required);
+
+    // Two devices; a note written on one is read, with its history, on the other.
+    let laptop = sign_in(&app, "DAVIDE", "first password").await.unwrap();
+    let phone = sign_in(&app, "davide", "first password").await.unwrap();
+    assert_eq!((laptop.username.as_str(), &laptop.master_key), ("davide", &phone.master_key));
+
+    let (mut on_laptop, mut on_phone) = (replica(&laptop), replica(&phone));
+    let fields = |text: &str| serde_json::json!({ "title": "Plan", "text": text }).as_object().unwrap().clone();
+    let id = on_laptop.create("note", fields("one"), 1).unwrap();
+    sync(&app, &laptop, &mut on_laptop).await;
+    on_laptop.update(&id, fields("two"), 2).unwrap();
+    sync(&app, &laptop, &mut on_laptop).await;
+    sync(&app, &phone, &mut on_phone).await;
+    assert_eq!(on_phone.note(&id).unwrap().text, "two");
+
+    let answer = send(&app, phone.history_request(&id)).await;
+    let history = phone.history(&on_phone, &id, &answer).unwrap();
+    let texts: Vec<&str> = history.iter().map(|version| version.note.as_ref().unwrap().text.as_str()).collect();
+    assert_eq!(texts, ["two", "one"]);
+
+    // A new password: the old one stops working, the notes' key stays.
+    let params = send(&app, laptop.password_params_request()).await;
+    let refused = laptop.password_request("not the password", "second password", &params).unwrap();
+    assert_eq!(send(&app, refused).await.ok().unwrap_err().status, 401);
+    let change = laptop.password_request("first password", "second password", &params).unwrap();
+    send(&app, change).await.ok().unwrap();
+    assert!(sign_in(&app, "davide", "first password").await.is_err());
+    assert_eq!(sign_in(&app, "davide", "second password").await.unwrap().master_key, laptop.master_key);
+
+    // Two-step sign-in starts off, and its setup key passes the core's check.
+    let answer = send(&app, laptop.account_request()).await;
+    assert!(!laptop.two_step_on(&answer).unwrap());
+    let answer = send(&app, laptop.two_step_setup_request().unwrap()).await;
+    laptop.two_step_setup(&answer).unwrap();
+
+    // Signed out, the device is told so.
+    send(&app, phone.logout_request()).await.ok().unwrap();
+    let answer = send(&app, phone.sync_request(&mut on_phone).unwrap()).await;
+    assert_eq!(phone.finish_sync(&mut on_phone, &answer).unwrap_err().status, 401);
+}

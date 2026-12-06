@@ -1,46 +1,45 @@
-// Talks to the server, which lives elsewhere than this app.
+// Carries requests to the server, which lives elsewhere than this app. What
+// to ask and what the answers mean is the core's business (client.rs).
+
+import { server_url } from './core/mysync_core.js'
 
 export class ApiError extends Error {
-  /** `data` is what the server said, when it said it in JSON. */
-  constructor(status, message, data = {}) {
-    super(message)
-    this.status = status
-    this.data = data
+  /** `failure` is the core's account of what went wrong. */
+  constructor(failure) {
+    super(failure.message)
+    this.status = failure.status
+    /** The server could not be reached; nothing is wrong. */
+    this.unreachable = failure.unreachable
+    this.data = { code_required: failure.code_required, wrong_code: failure.wrong_code }
   }
 }
 
 /** Tidies what was typed as the server's address: `sync.example.org` works. */
-export function serverUrl(text) {
-  let url = text.trim().replace(/\/+$/, '')
-  if (url && !/^https?:\/\//i.test(url)) url = `https://${url}`
-  return url
+export const serverUrl = (text) => server_url(text)
+
+/** Sends a request the core wrote, and gives back the answer for the core to read. */
+export async function send(requestJson) {
+  const request = JSON.parse(requestJson)
+  const headers = {}
+  if (request.body != null) headers['content-type'] = 'application/json'
+  if (request.token) headers.authorization = `Bearer ${request.token}`
+  try {
+    const response = await fetch(request.url, { method: request.method, headers, body: request.body ?? undefined, cache: 'no-store' })
+    return JSON.stringify({ status: response.status, body: await response.text() })
+  } catch {
+    return JSON.stringify({ status: 0, body: '' })
+  }
 }
 
-/** `body` may be an object or an already-serialised JSON string. */
-export async function api(server, method, path, { token, body } = {}) {
-  const headers = {}
-  if (body !== undefined) headers['content-type'] = 'application/json'
-  if (token) headers.authorization = `Bearer ${token}`
-  let response
+/** Runs a call into the core; a failure it reports becomes an ApiError. */
+export function core(call) {
   try {
-    response = await fetch(server + path, {
-      method,
-      headers,
-      body: body === undefined ? undefined : typeof body === 'string' ? body : JSON.stringify(body),
-      cache: 'no-store',
-    })
-  } catch {
-    throw new ApiError(0, 'The server cannot be reached.')
-  }
-  const text = await response.text()
-  if (!response.ok) {
-    let message = `The server answered with an error (${response.status}).`
-    let data = {}
+    return call()
+  } catch (error) {
+    let failure
     try {
-      data = JSON.parse(text)
-      message = data.error ? data.error[0].toUpperCase() + data.error.slice(1) + '.' : message
+      failure = JSON.parse(error.message).failure
     } catch {}
-    throw new ApiError(response.status, message, data)
+    throw failure ? new ApiError(failure) : error
   }
-  return text
 }

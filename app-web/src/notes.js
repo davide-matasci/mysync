@@ -1,8 +1,8 @@
 // The notes on this device: a thin wrapper around the core's replica that
 // stores what the core asks to have stored and runs the sync.
 
-import { Replica, clean_tag, describe_query } from './core/mysync_core.js'
-import { api } from './api.js'
+import { Replica, Session, clean_tag, describe_query } from './core/mysync_core.js'
+import { core, send } from './api.js'
 
 /** Tidies a tag as typed: lower case, no leading #, no commas. */
 export const cleanTag = (text) => clean_tag(text)
@@ -24,6 +24,8 @@ export class Notes extends EventTarget {
     super()
     this.session = session
     this.records = records
+    /** The session as the core holds it: writes the requests and reads the answers. */
+    this.link = new Session(JSON.stringify(session))
     this.replica = new Replica(session.masterKey, JSON.stringify(stored))
     this.syncing = false
     this.again = false
@@ -146,16 +148,8 @@ export class Notes extends EventTarget {
 
   /** Every version of a note the server has, newest first. */
   async history(id) {
-    const revisions = JSON.parse(await api(this.session.server, 'GET', `/v1/items/${id}/revisions`, { token: this.session.token }))
-    return revisions.map((revision) => {
-      let note = null
-      if (!revision.deleted) {
-        try {
-          note = JSON.parse(this.replica.decrypt_note(id, revision.blob))
-        } catch {}
-      }
-      return { rev: revision.rev, at: revision.created_at, deleted: revision.deleted, note }
-    })
+    const answer = await send(this.link.history_request(id))
+    return JSON.parse(core(() => this.link.history(this.replica, id, answer)))
   }
 
   /** The notes whose text links to this note. */
@@ -232,24 +226,22 @@ export class Notes extends EventTarget {
     this.emit('status')
     try {
       this.flush()
-      const request = this.replica.begin_sync()
-      let response
+      const response = await send(core(() => this.link.sync_request(this.replica)))
+      // Anything typed while the request was under way belongs to the merge.
+      this.flush()
+      let outcome
       try {
-        response = await api(this.session.server, 'POST', '/v1/sync', { token: this.session.token, body: request })
+        outcome = JSON.parse(core(() => this.link.finish_sync(this.replica, response)))
       } catch (error) {
         // Nothing is lost: every change stays marked as unsent.
-        this.replica.abort_sync()
         if (error.status === 401) {
           this.emit('signedout')
           return
         }
-        this.connection = error.status === 0 ? 'offline' : 'error'
+        this.connection = error.unreachable ? 'offline' : 'error'
         this.problem = error.message
         return
       }
-      // Anything typed while the request was under way belongs to the merge.
-      this.flush()
-      const outcome = JSON.parse(this.replica.finish_sync(response))
       await this.persist()
       if (this.connection !== 'error' || !this.problem.startsWith('Changes cannot be saved')) {
         this.connection = 'ok'
