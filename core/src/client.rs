@@ -362,6 +362,7 @@ impl Session {
                 let mut outcome = replica.finish_sync(&response)?;
                 outcome.note_notice = replica.note_sync_notice(&outcome);
                 outcome.login_notice = replica.login_sync_notice(&outcome);
+                outcome.task_notice = replica.task_sync_notice(&outcome);
                 Ok(outcome)
             }
             Err(failure) => {

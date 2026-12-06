@@ -13,6 +13,7 @@ pub mod notes;
 pub mod protocol;
 pub mod replica;
 pub mod tables;
+pub mod tasks;
 pub mod vault;
 #[cfg(target_arch = "wasm32")]
 mod wasm;

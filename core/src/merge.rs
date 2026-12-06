@@ -16,6 +16,13 @@ pub(crate) const TRASHED: &str = "trashed";
 
 /// `Some(merged)` if the edits combine cleanly, `None` if they collide.
 pub fn merge_fields(base: &Fields, ours: &Fields, theirs: &Fields) -> Option<Fields> {
+    merge_fields_later(base, ours, theirs, &[])
+}
+
+/// The same, for items with fields of which the later value is the right one
+/// when both sides changed it (`later`): a task's due date after it was
+/// ticked off on two devices, for one. A value beats none.
+pub fn merge_fields_later(base: &Fields, ours: &Fields, theirs: &Fields, later: &[&str]) -> Option<Fields> {
     let mut out = Fields::new();
     let mut keys: Vec<&String> = base.keys().chain(ours.keys()).chain(theirs.keys()).collect();
     keys.sort();
@@ -32,6 +39,13 @@ pub fn merge_fields(base: &Fields, ours: &Fields, theirs: &Fields) -> Option<Fie
             match (o.and_then(Value::as_i64), t.and_then(Value::as_i64)) {
                 (Some(o), Some(t)) => Some(o.max(t).into()),
                 _ => None,
+            }
+        } else if later.contains(&key.as_str()) {
+            match (o, t) {
+                (Some(Value::Number(o)), Some(Value::Number(t))) => Some(o.as_i64()?.max(t.as_i64()?).into()),
+                (Some(Value::String(o)), Some(Value::String(t))) => Some(Value::String(o.max(t).clone())),
+                (Some(_), Some(_)) => return None,
+                (one, other) => one.or(other).cloned(),
             }
         } else {
             match (b, o, t) {
@@ -137,6 +151,19 @@ mod tests {
         let merged =
             merge_fields(&Fields::new(), &fields(json!({"tags": ["a"]})), &fields(json!({"tags": ["b", "a"]})));
         assert_eq!(merged.unwrap(), fields(json!({"tags": ["a", "b"]})));
+    }
+
+    #[test]
+    fn the_later_value_wins_where_that_is_the_rule() {
+        let base = fields(json!({"due": "2026-01-05", "done": 1, "n": 1}));
+        let ours = fields(json!({"due": "2026-01-12", "done": 5, "n": 1}));
+        let theirs = fields(json!({"due": "2026-01-19", "done": 3, "n": 1}));
+        let merged = merge_fields_later(&base, &ours, &theirs, &["due", "done"]).unwrap();
+        assert_eq!(merged, fields(json!({"due": "2026-01-19", "done": 5, "n": 1})));
+        // Without the rule the two dates collide, and a value beats none.
+        assert_eq!(merge_fields(&base, &ours, &theirs), None);
+        let cleared = fields(json!({"done": 1, "n": 1}));
+        assert_eq!(merge_fields_later(&base, &cleared, &theirs, &["due", "done"]).unwrap()["due"], "2026-01-19");
     }
 
     #[test]
