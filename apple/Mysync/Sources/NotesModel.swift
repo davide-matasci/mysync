@@ -162,6 +162,11 @@ final class NotesModel: ObservableObject {
     private func change(_ make: () throws -> Void) {
         do {
             try make()
+        } catch {
+            connection = .problem(words(error))
+        }
+        // Whatever the change did before it failed is stored all the same.
+        do {
             try store.save(replica)
         } catch {
             connection = .problem("Changes cannot be saved on this device (\(words(error))).")

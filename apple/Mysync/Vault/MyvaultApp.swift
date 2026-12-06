@@ -168,7 +168,12 @@ final class VaultApp: ObservableObject {
     /// The server no longer knows the session. The logins stay on this
     /// device, unsent changes included, and sync again after signing in.
     private func sessionEnded(_ info: SessionInfo) {
-        try? Keychain.save(SessionInfo(server: info.server, username: info.username, token: "", masterKey: ""))
+        // An answer that comes late, after signing in anew here or in the
+        // other app, ends nothing: that sign-in is another one.
+        guard vault?.info.token == info.token else { return }
+        if Keychain.load()?.token == info.token {
+            try? Keychain.save(SessionInfo(server: info.server, username: info.username, token: "", masterKey: ""))
+        }
         (server, username) = (info.server, info.username)
         problem = "Please sign in again."
         vault = nil

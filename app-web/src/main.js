@@ -7,7 +7,8 @@ import { accountSetting, appMenu } from './menu.js'
 import { createEditor } from './editor.js'
 import { Notes, cleanTag, describeQuery } from './notes.js'
 import { createSearchBuilder } from './search.js'
-import { clearSession, loadSession, openRecords, saveSession, setUnsent, watchSession } from './storage.js'
+import { loadSession, openRecords, saveSession, setUnsent, watchSession } from './storage.js'
+import { updateNotice } from './update.js'
 import { claimTab, releaseTab } from './tab.js'
 
 const root = document.getElementById('app')
@@ -23,7 +24,16 @@ async function boot() {
   watchSession(() => location.reload())
   const session = loadSession()
   if (session?.token) await openNotes(session)
-  else await showSignIn(session)
+  else await showSignIn(session, takeNotice())
+}
+
+// What to say on the screen that follows a reload.
+const NOTICE = 'mysync.notice'
+
+function takeNotice() {
+  const notice = sessionStorage.getItem(NOTICE) || ''
+  sessionStorage.removeItem(NOTICE)
+  return notice
 }
 
 function showSignIn(last, notice = '') {
@@ -50,9 +60,10 @@ async function openNotes(session) {
     records = await openRecords(session)
     notes = new Notes({ session, records, stored: await records.all() })
   } catch (error) {
-    clearSession()
-    await showSignIn(session, `The notes stored in this browser could not be opened (${error?.message || error}).`)
-    return
+    // The sign-in is the whole site's and stays: the vault and the account
+    // page have nothing to do with what went wrong here.
+    records?.close()
+    throw new Error(`The notes stored in this browser could not be opened (${error?.message || error}).`)
   }
 
   let openId = null
@@ -81,7 +92,7 @@ async function openNotes(session) {
     deleteViewButton,
   )
   const banner = h('div.banner.hidden')
-  const updateBar = h('div.update.hidden', { role: 'status' }, 'A new version of mysync is ready.', h('button', { type: 'button', onclick: async () => { save(); await notes.writes; location.reload() } }, 'Reload'))
+  const updateBar = updateNotice('mysync', async () => { save(); await notes.writes })
   const toast = h('div.toast.hidden', { role: 'status' })
   const editorHost = h('div.editor')
   // What is typed and not yet saved counts as unsent too, so that signing
@@ -673,20 +684,6 @@ async function openNotes(session) {
 
   notes.addEventListener('change', () => { renderList(); renderStatus(); renderBanner(); tellUnsent() })
   notes.addEventListener('status', () => { renderStatus(); tellUnsent() })
-  // A tab left open keeps running the version it was loaded with. Look now
-  // and then whether a newer one is out, and offer to reload.
-  const runningBuild = `${document.querySelector('script[type=module]')?.getAttribute('src')} ${document.querySelector('link[rel=stylesheet]')?.getAttribute('href')}`
-  async function checkForUpdate() {
-    if (document.visibilityState !== 'visible' || !updateBar.isConnected) return
-    try {
-      const { build } = await (await fetch('version.json', { cache: 'no-store' })).json()
-      updateBar.classList.toggle('hidden', !build || build === runningBuild)
-    } catch {}
-  }
-  document.addEventListener('visibilitychange', checkForUpdate)
-  setInterval(checkForUpdate, 30 * 60 * 1000)
-  setTimeout(checkForUpdate, 60 * 1000)
-
   notes.addEventListener('synced', ({ detail: outcome }) => {
     if (outcome.refused?.length) {
       // The server offered something no device of this account made.
@@ -715,12 +712,15 @@ async function openNotes(session) {
   notes.addEventListener('signedout', async () => {
     // The session ended on the server. The notes stay in this browser,
     // unsent changes included, and sync again after signing in.
+    save()
     notes.stop()
     releaseTab()
     await notes.writes
     records.close()
     signedOutByServer(session)
-    await showSignIn(session, 'Please sign in again.')
+    // A fresh page, so that nothing of this one goes on working.
+    sessionStorage.setItem(NOTICE, 'Please sign in again.')
+    location.reload()
   })
   document.addEventListener('visibilitychange', () => document.visibilityState === 'hidden' && save())
   window.addEventListener('pagehide', save)
