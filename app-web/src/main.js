@@ -13,6 +13,8 @@ const root = document.getElementById('app')
 const show = (...content) => root.replaceChildren(...content)
 
 async function boot() {
+  // Keeps a copy of the app in the browser, so it opens with no connection (sw.js).
+  if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {})
   await init({ module_or_path: WASM_FILE })
   const session = loadSession()
   if (session?.token) await openNotes(session)
@@ -122,6 +124,8 @@ let tabClaim = 0
 const releaseTab = () => { tabClaim += 1 }
 
 async function openNotes(session) {
+  // Asks the browser not to clear the notes kept here when it runs short of space.
+  navigator.storage?.persist?.().catch(() => {})
   let records
   let notes
   try {
