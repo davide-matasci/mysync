@@ -1,19 +1,26 @@
 # Builds the server as one static Linux binary (no libraries needed on the
-# machine it runs on) and publishes it as a release.
+# machine it runs on). A pull request only builds and checks it; once merged
+# into main it is published as a release.
 name: Server
 
 on:
+  pull_request:
+    paths: ['server/**', 'core/**', 'Cargo.*', '.github/workflows/server.yml']
   push:
     branches: [main]
     paths: ['server/**', 'core/**', 'Cargo.*', '.github/workflows/server.yml']
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
+
+concurrency:
+  group: server-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  release:
-    name: Build and release
+  build:
+    name: Build
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -36,11 +43,29 @@ jobs:
           for i in $(seq 1 50); do curl -fs http://127.0.0.1:8099/v1/health && break; sleep 0.2; done
           curl -fs http://127.0.0.1:8099/v1/info
           MYSYNC_DATA="$RUNNER_TEMP/check.sqlite" ./mysync-linux-x86_64 backup "$RUNNER_TEMP/copy.sqlite"
+          sha256sum mysync-linux-x86_64 > mysync-linux-x86_64.sha256
+      - uses: actions/upload-artifact@v4
+        with:
+          name: server
+          path: mysync-linux-x86_64*
+          retention-days: 7
+
+  release:
+    name: Release
+    needs: build
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: server
       - name: Release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           tag="server-$(date -u +%Y%m%d)-${GITHUB_SHA::7}"
-          sha256sum mysync-linux-x86_64 > mysync-linux-x86_64.sha256
           gh release create "$tag" mysync-linux-x86_64 mysync-linux-x86_64.sha256 \
-            --target "$GITHUB_SHA" --title "Server $tag" --notes "Built from $GITHUB_SHA." --latest
+            --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "Server $tag" --notes "Built from $GITHUB_SHA." --latest
