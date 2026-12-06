@@ -1,5 +1,5 @@
-import init, { read_backup } from './core/mysync_core.js'
-import { createAccount, signIn, signedOutByServer } from './account.js'
+import { read_backup } from './core/mysync_core.js'
+import { createAccount, signIn } from './account.js'
 import { formDialog as dialogIn, signInForm } from './account-forms.js'
 import { core } from './api.js'
 import { h } from './dom.js'
@@ -7,34 +7,10 @@ import { accountSetting, appMenu } from './menu.js'
 import { createEditor } from './editor.js'
 import { Notes, cleanTag, describeQuery } from './notes.js'
 import { createSearchBuilder } from './search.js'
-import { loadSession, openRecords, saveSession, setUnsent, watchSession } from './storage.js'
+import { saveSession, setUnsent } from './storage.js'
+import { leaveSignedOut, openStored, show, showTakenOver, startApp, statusButton } from './shell.js'
 import { updateNotice } from './update.js'
 import { claimTab, releaseTab } from './tab.js'
-
-const root = document.getElementById('app')
-
-const show = (...content) => root.replaceChildren(...content)
-
-async function boot() {
-  // Keeps a copy of the app in the browser, so it opens with no connection (sw.js).
-  if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {})
-  await init({ module_or_path: WASM_FILE })
-  // Signed in or out on another page of the site: this one follows. What is
-  // being written is stored as the page goes.
-  watchSession(() => location.reload())
-  const session = loadSession()
-  if (session?.token) await openNotes(session)
-  else await showSignIn(session, takeNotice())
-}
-
-// What to say on the screen that follows a reload.
-const NOTICE = 'mysync.notice'
-
-function takeNotice() {
-  const notice = sessionStorage.getItem(NOTICE) || ''
-  sessionStorage.removeItem(NOTICE)
-  return notice
-}
 
 function showSignIn(last, notice = '') {
   show(signInForm({
@@ -52,19 +28,7 @@ function showSignIn(last, notice = '') {
 }
 
 async function openNotes(session) {
-  // Asks the browser not to clear the notes kept here when it runs short of space.
-  navigator.storage?.persist?.().catch(() => {})
-  let records
-  let notes
-  try {
-    records = await openRecords(session)
-    notes = new Notes({ session, records, stored: await records.all() })
-  } catch (error) {
-    // The sign-in is the whole site's and stays: the vault and the account
-    // page have nothing to do with what went wrong here.
-    records?.close()
-    throw new Error(`The notes stored in this browser could not be opened (${error?.message || error}).`)
-  }
+  const { records, model: notes } = await openStored(Notes, session, 'mysync', 'notes')
 
   let openId = null
   // The sidebar shows all notes, the notes with a tag, or those of a saved view;
@@ -75,7 +39,7 @@ async function openNotes(session) {
   let editingView = null
   let saveTimer = null
 
-  const status = h('button.status', { type: 'button', title: 'Sync now', onclick: () => notes.syncNow() })
+  const status = statusButton(notes)
   const list = h('ul.notes')
   const selectBar = h('div.selectbar')
   const tagBar = h('ul.tagbar')
@@ -176,9 +140,7 @@ async function openNotes(session) {
       title: (id) => notes.get(id)?.title ?? null,
       create(title) {
         inBin = false
-    const id = notes.create('')
-        notes.patch(id, { title })
-        return id
+        return notes.create({ title })
       },
       open(id) {
         if (notes.get(id)) select(id)
@@ -378,7 +340,7 @@ async function openNotes(session) {
   function deleteView() {
     const view = notes.views().find(({ id }) => id === editingView)
     if (!view || !confirm(`Delete the view “${view.name}”?\n\nThe notes it shows are not touched.`)) return
-    notes.remove(view.id)
+    notes.deleteView(view.id)
     if (viewId === view.id) viewId = null
     closeSearch()
   }
@@ -529,18 +491,6 @@ async function openNotes(session) {
     field.focus()
   }
 
-  function renderStatus() {
-    const unsent = notes.unsent
-    let text = 'All changes saved'
-    let kind = 'ok'
-    if (notes.connection === 'error') [text, kind] = [notes.problem || 'Sync problem', 'error']
-    else if (notes.connection === 'offline') [text, kind] = [`Offline — ${count(unsent)} waiting`, 'waiting']
-    else if (notes.syncing && unsent) [text, kind] = ['Saving…', 'waiting']
-    else if (unsent) [text, kind] = [`${count(unsent)} to send`, 'waiting']
-    status.textContent = text
-    status.dataset.kind = kind
-  }
-
   function renderBanner() {
     const note = openId && notes.get(openId)
     deleteButton.classList.toggle('hidden', !!note?.trashedAt)
@@ -580,8 +530,7 @@ async function openNotes(session) {
 
   function newNote() {
     save()
-    const id = notes.create('')
-    if (tagFilter && !searching) notes.patch(id, { tags: [tagFilter] })
+    const id = notes.create({ tags: tagFilter && !searching ? [tagFilter] : [] })
     select(id)
     titleInput.focus()
   }
@@ -682,14 +631,9 @@ async function openNotes(session) {
     toastTimer = setTimeout(() => toast.classList.add('hidden'), 8000)
   }
 
-  notes.addEventListener('change', () => { renderList(); renderStatus(); renderBanner(); tellUnsent() })
-  notes.addEventListener('status', () => { renderStatus(); tellUnsent() })
+  notes.addEventListener('change', () => { renderList(); renderBanner(); tellUnsent() })
+  notes.addEventListener('status', () => tellUnsent())
   notes.addEventListener('synced', ({ detail: outcome }) => {
-    if (outcome.refused?.length) {
-      // The server offered something no device of this account made.
-      const n = outcome.refused.length
-      say(`The server offered a deletion or an older version of ${n === 1 ? 'a note' : `${n} notes`} that did not come from your devices. Your ${n === 1 ? 'version was' : 'versions were'} kept.`)
-    }
     if (openId && !notes.get(openId)) {
       // Deleted on another device.
       openId = null
@@ -705,9 +649,7 @@ async function openNotes(session) {
     renderBacklinks()
     editor.refreshLinks()
     applySettings()
-    if (outcome.conflicts.length) say('A note was changed on two devices at once. Both versions were kept; look for “Conflict copy”.')
-    else if (outcome.unreadable.length) say('Some notes on the server could not be read with this account’s key.')
-    else if (outcome.server_rolled_back) say('The server had lost recent changes; this device is sending them again.')
+    if (outcome.note_notice) say(outcome.note_notice)
   })
   notes.addEventListener('signedout', async () => {
     // The session ended on the server. The notes stay in this browser,
@@ -717,10 +659,7 @@ async function openNotes(session) {
     releaseTab()
     await notes.writes
     records.close()
-    signedOutByServer(session)
-    // A fresh page, so that nothing of this one goes on working.
-    sessionStorage.setItem(NOTICE, 'Please sign in again.')
-    location.reload()
+    leaveSignedOut('mysync', session)
   })
   document.addEventListener('visibilitychange', () => document.visibilityState === 'hidden' && save())
   window.addEventListener('pagehide', save)
@@ -728,21 +667,19 @@ async function openNotes(session) {
   claimTab(session, () => {
     save()
     notes.stop()
-    show(h('div.signin', {}, h('h1', {}, 'mysync'), h('p', {}, 'mysync was opened in another tab, which has taken over.'), h('button.primary', { type: 'button', onclick: () => location.reload() }, 'Use it here')))
+    showTakenOver('mysync')
   })
 
   notes.convertTitleLinks()
   show(shell)
   select(null)
   applySettings()
-  renderStatus()
   notes.start()
   // For tests and for debugging in the console.
   window.mysync = { notes, editor }
 }
 
 const howMany = (n) => `${n} note${n === 1 ? '' : 's'}`
-const count = (n) => `${n} change${n === 1 ? '' : 's'}`
 
 function when(ms) {
   const date = new Date(ms)
@@ -750,6 +687,4 @@ function when(ms) {
   return today ? date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : date.toLocaleDateString()
 }
 
-boot().catch((error) => {
-  show(h('div.signin', {}, h('h1', {}, 'mysync'), h('p.message', {}, `The app could not start: ${error?.message || error}`)))
-})
+startApp({ app: 'mysync', open: openNotes, signIn: showSignIn })

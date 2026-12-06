@@ -1,46 +1,27 @@
-import init, { locked_logout_request } from '../core/mysync_core.js'
-import { signIn, signedOutByServer } from '../account.js'
+import { locked_logout_request } from '../core/mysync_core.js'
+import { signIn } from '../account.js'
 import { signInForm } from '../account-forms.js'
 import { send } from '../api.js'
 import { h } from '../dom.js'
 import { accountSetting, appMenu } from '../menu.js'
-import { loadSession, openRecords, saveSession, setUnsent, watchSession } from '../storage.js'
+import { leaveSignedOut, openStored, show, showTakenOver, startApp, statusButton } from '../shell.js'
+import { saveSession, setUnsent } from '../storage.js'
 import { claimTab, releaseTab } from '../tab.js'
 import { updateNotice } from '../update.js'
 import { Vault, generatePassword, readLogins, totpCode } from './vault.js'
 
-const root = document.getElementById('app')
-const show = (...content) => root.replaceChildren(...content)
-
 // What an earlier version kept, when the vault had a sign-in of its own.
 const LOCKED = 'myvault.locked'
-// What to say on the screen that follows a reload.
-const NOTICE = 'myvault.notice'
 const CLEAR_CLIPBOARD_AFTER = 30 * 1000
 
-function takeNotice() {
-  const notice = sessionStorage.getItem(NOTICE) || ''
-  sessionStorage.removeItem(NOTICE)
-  return notice
-}
-
-async function boot() {
-  // Keeps a copy of the app in the browser, so it opens with no connection (sw.js).
-  if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {})
-  await init({ module_or_path: WASM_FILE })
-  // An earlier version's own sign-in is ended; the site's is used from now on.
+// An earlier version's own sign-in is ended; the site's is used from now on.
+function endOldSignIn() {
   const old = localStorage.getItem(LOCKED)
-  if (old) {
-    localStorage.removeItem(LOCKED)
-    try {
-      if (JSON.parse(old).token) send(locked_logout_request(old))
-    } catch {}
-  }
-  // Signed in or out on another page of the site: this one follows.
-  watchSession(() => location.reload())
-  const session = loadSession()
-  if (session?.token) await openVault(session)
-  else showSignIn(session, takeNotice())
+  if (!old) return
+  localStorage.removeItem(LOCKED)
+  try {
+    if (JSON.parse(old).token) send(locked_logout_request(old))
+  } catch {}
 }
 
 /** A password field that the browser's own password manager leaves alone. */
@@ -62,17 +43,7 @@ function showSignIn(last, notice = '') {
 }
 
 async function openVault(session) {
-  // Asks the browser not to clear what is kept here when it runs short of space.
-  navigator.storage?.persist?.().catch(() => {})
-  let records
-  let vault
-  try {
-    records = await openRecords(session, 'myvault')
-    vault = new Vault({ session, records, stored: await records.all() })
-  } catch (error) {
-    records?.close()
-    throw new Error(`The logins stored in this browser could not be opened (${error?.message || error}).`)
-  }
+  const { records, model: vault } = await openStored(Vault, session, 'myvault', 'logins')
 
   let openId = null
   let inBin = false
@@ -84,7 +55,7 @@ async function openVault(session) {
   let revealed = false
   let codeTimer = null
 
-  const status = h('button.status', { type: 'button', title: 'Sync now', onclick: () => vault.syncNow() })
+  const status = statusButton(vault)
   const search = h('input', { type: 'search', placeholder: 'Search', 'aria-label': 'Search logins', autocomplete: 'off', autocapitalize: 'none', spellcheck: 'false', oninput: () => renderList() })
   const list = h('ul.notes')
   const banner = h('div.banner.hidden')
@@ -137,18 +108,6 @@ async function openVault(session) {
     if (!logins.length) items.push(h('li.none', {}, inBin ? 'The bin is empty.' : search.value.trim() ? 'No login matches.' : 'No logins yet.'))
     if (!inBin && binned) items.push(h('li.more', {}, h('button', { type: 'button', onclick: () => { inBin = true; search.value = ''; select(null) } }, `Bin (${binned})`)))
     list.replaceChildren(...items)
-  }
-
-  function renderStatus() {
-    const unsent = vault.unsent
-    let text = 'All changes saved'
-    let kind = 'ok'
-    if (vault.connection === 'error') [text, kind] = [vault.problem || 'Sync problem', 'error']
-    else if (vault.connection === 'offline') [text, kind] = [`Offline — ${count(unsent)} waiting`, 'waiting']
-    else if (vault.syncing && unsent) [text, kind] = ['Saving…', 'waiting']
-    else if (unsent) [text, kind] = [`${count(unsent)} to send`, 'waiting']
-    status.textContent = text
-    status.dataset.kind = kind
   }
 
   function renderBanner() {
@@ -505,10 +464,9 @@ async function openVault(session) {
     records.close()
   }
 
-  vault.addEventListener('change', () => { renderList(); renderStatus(); tellUnsent() })
-  vault.addEventListener('status', () => { renderStatus(); tellUnsent() })
+  vault.addEventListener('change', () => { renderList(); tellUnsent() })
+  vault.addEventListener('status', () => tellUnsent())
   vault.addEventListener('synced', ({ detail: outcome }) => {
-    if (outcome.refused?.length) say('The server offered a deletion or an older version that did not come from your devices. Your version was kept.')
     if (openId && !vault.login(openId)) {
       // Deleted on another device.
       editing = null
@@ -517,36 +475,29 @@ async function openVault(session) {
       renderList()
       if (!editing && outcome.changed.includes(openId)) renderBody()
     }
-    if (outcome.conflicts.length) say('Something was changed on two devices at once. Both versions were kept; look for “Conflict copy”.')
-    else if (outcome.server_rolled_back) say('The server had lost recent changes; this device is sending them again.')
+    if (outcome.login_notice) say(outcome.login_notice)
   })
   vault.addEventListener('signedout', async () => {
     // The session ended on the server, as it does when the password is
     // changed. The logins stay in this browser, unsent changes included,
     // and sync again after signing in.
     await shut()
-    signedOutByServer(session)
-    sessionStorage.setItem(NOTICE, 'Please sign in again.')
-    location.reload()
+    leaveSignedOut('myvault', session)
   })
   window.addEventListener('pagehide', () => editing && stopEditing())
 
   claimTab(session, async () => {
     await shut()
-    show(h('div.signin', {}, h('h1', {}, 'myvault'), h('p', {}, 'myvault was opened in another tab, which has taken over.'), h('button.primary', { type: 'button', onclick: () => location.reload() }, 'Use it here')))
+    showTakenOver('myvault')
   }, 'myvault')
 
   show(shell)
   select(null)
-  renderStatus()
   vault.start()
   // For tests and for debugging in the console.
   window.myvault = { vault }
 }
 
 const howMany = (n) => `${n} login${n === 1 ? '' : 's'}`
-const count = (n) => `${n} change${n === 1 ? '' : 's'}`
 
-boot().catch((error) => {
-  show(h('div.signin', {}, h('h1', {}, 'myvault'), h('p.message', {}, `The app could not start: ${error?.message || error}`)))
-})
+startApp({ app: 'myvault', open: openVault, signIn: showSignIn, before: endOldSignIn })

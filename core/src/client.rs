@@ -312,6 +312,33 @@ fn what_changed(deleted: bool, note: Option<&Note>, older: Option<Option<&Note>>
     }
 }
 
+/// The sync in a few words, for the line every app shows.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct SyncStatus {
+    pub text: String,
+    /// "ok" when everything is saved, "waiting" while something is not on
+    /// the server yet, "error" when something is wrong.
+    pub kind: &'static str,
+}
+
+/// `problem` is what went wrong, if anything did; `offline` that the server
+/// could not be reached.
+pub fn sync_status(unsent: usize, syncing: bool, offline: bool, problem: &str) -> SyncStatus {
+    let changes = format!("{unsent} change{}", if unsent == 1 { "" } else { "s" });
+    let (text, kind) = if !problem.is_empty() {
+        (problem.to_string(), "error")
+    } else if offline {
+        (format!("Offline — {changes} waiting"), "waiting")
+    } else if unsent == 0 {
+        ("All changes saved".to_string(), "ok")
+    } else if syncing {
+        ("Saving…".to_string(), "waiting")
+    } else {
+        (format!("{changes} to send"), "waiting")
+    };
+    SyncStatus { text, kind }
+}
+
 impl Session {
     fn get(&self, path: &str) -> Request {
         Request::get(&self.server, path).with(self)
@@ -331,7 +358,12 @@ impl Session {
     /// change stays marked as unsent, and the next sync sends it again.
     pub fn finish_sync(&self, replica: &mut Replica, response: &Response) -> Result<SyncOutcome> {
         match response.read::<SyncResponse>() {
-            Ok(response) => Ok(replica.finish_sync(&response)?),
+            Ok(response) => {
+                let mut outcome = replica.finish_sync(&response)?;
+                outcome.note_notice = replica.note_sync_notice(&outcome);
+                outcome.login_notice = replica.login_sync_notice(&outcome);
+                Ok(outcome)
+            }
             Err(failure) => {
                 replica.abort_sync();
                 Err(failure)
@@ -499,6 +531,19 @@ mod tests {
         );
         assert!(!code.unreachable);
         assert_eq!(answer(502, "<html>").ok().unwrap_err().message, "The server answered with an error (502).");
+    }
+
+    #[test]
+    fn the_status_line_says_what_is_not_saved_yet() {
+        let said = |unsent, syncing, offline, problem| {
+            let status = sync_status(unsent, syncing, offline, problem);
+            (status.text, status.kind)
+        };
+        assert_eq!(said(0, true, false, ""), ("All changes saved".into(), "ok"));
+        assert_eq!(said(1, true, false, ""), ("Saving…".into(), "waiting"));
+        assert_eq!(said(2, false, false, ""), ("2 changes to send".into(), "waiting"));
+        assert_eq!(said(1, false, true, ""), ("Offline — 1 change waiting".into(), "waiting"));
+        assert_eq!(said(0, false, true, "No space left"), ("No space left".into(), "error"));
     }
 
     #[test]

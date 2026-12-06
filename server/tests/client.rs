@@ -4,8 +4,9 @@
 use axum::body::Body;
 use http_body_util::BodyExt;
 use mysync_core::client::{self, Request, Response, Session, SignIn};
+use mysync_core::replica::PushLimit;
 use mysync_core::Replica;
-use mysync_server::store::{Registration, Store};
+use mysync_server::store::{Page, Registration, Store};
 use std::sync::Arc;
 use tower::ServiceExt;
 
@@ -37,11 +38,14 @@ fn replica(session: &Session) -> Replica {
     Replica::new(mysync_core::crypto::decode_key(&session.master_key).unwrap())
 }
 
-async fn sync(app: &axum::Router, session: &Session, replica: &mut Replica) {
+/// Syncs as the apps do: again at once while there is more. Says how many requests it took.
+async fn sync(app: &axum::Router, session: &Session, replica: &mut Replica) -> usize {
+    let mut requests = 0;
     loop {
+        requests += 1;
         let answer = send(app, session.sync_request(replica).unwrap()).await;
-        if !session.finish_sync(replica, &answer).unwrap().more_to_push {
-            break;
+        if !session.finish_sync(replica, &answer).unwrap().more {
+            return requests;
         }
     }
 }
@@ -99,4 +103,29 @@ async fn an_account_from_creation_to_a_new_password() {
     send(&app, phone.logout_request()).await.ok().unwrap();
     let answer = send(&app, phone.sync_request(&mut on_phone).unwrap()).await;
     assert_eq!(phone.finish_sync(&mut on_phone, &answer).unwrap_err().status, 401);
+}
+
+#[tokio::test]
+async fn a_large_account_moves_a_few_items_at_a_time() {
+    let store = Store::in_memory(Registration::First).unwrap().with_page(Page { items: 2, bytes: usize::MAX });
+    let app = mysync_server::router(Arc::new(store), &[]);
+    send(&app, client::register_request(SERVER, "davide", "first password").unwrap()).await.ok().unwrap();
+    let laptop = sign_in(&app, "davide", "first password").await.unwrap();
+    let phone = sign_in(&app, "davide", "first password").await.unwrap();
+
+    // As after a large import: seven notes, three to a request.
+    let mut on_laptop = replica(&laptop);
+    on_laptop.set_push_limit(PushLimit { changes: 3, bytes: usize::MAX });
+    for n in 0..7 {
+        on_laptop.create_note(&format!("Note {n}"), "text", &[], n).unwrap();
+    }
+    assert_eq!(sync(&app, &laptop, &mut on_laptop).await, 3);
+    assert_eq!(on_laptop.unsent(), 0);
+
+    // As on a new device: the same seven, two to an answer.
+    let mut on_phone = replica(&phone);
+    assert_eq!(sync(&app, &phone, &mut on_phone).await, 4);
+    assert_eq!(on_phone.notes().len(), 7);
+    // And nothing is fetched twice.
+    assert_eq!(sync(&app, &phone, &mut on_phone).await, 1);
 }

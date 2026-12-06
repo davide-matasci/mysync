@@ -24,7 +24,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - run: |
           sudo apt-get update -qq && sudo apt-get install -y -qq musl-tools
           rustup toolchain install stable --profile minimal --target x86_64-unknown-linux-musl && rustup default stable
@@ -44,7 +44,7 @@ jobs:
           curl -fs http://127.0.0.1:8099/v1/info
           MYSYNC_DATA="$RUNNER_TEMP/check.sqlite" ./mysync-linux-x86_64 backup "$RUNNER_TEMP/copy.sqlite"
           sha256sum mysync-linux-x86_64 > mysync-linux-x86_64.sha256
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: server
           path: mysync-linux-x86_64*
@@ -59,7 +59,7 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: server
       - name: Release

@@ -168,7 +168,7 @@ try {
   await eventually(async () => assert.equal(await notes.page.evaluate(() => window.mysync.notes.replica.logins()).then((json) => JSON.parse(json).length), 1), 'the login reaches the notes app’s replica')
   assert.equal(await notes.page.evaluate(() => window.mysync.notes.list().length), 1)
   assert.equal(await notes.page.locator('.notes .title').count(), 1)
-  assert.equal(await a.page.evaluate(() => window.myvault.vault.list().length), 1, 'the note is in the vault’s replica too, unseen')
+  assert.equal(await a.page.evaluate(() => JSON.parse(window.myvault.vault.replica.notes()).length), 1, 'the note is in the vault’s replica too, unseen')
 
   // Opened again, the vault is there with no password asked.
   await a.page.reload()

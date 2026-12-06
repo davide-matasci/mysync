@@ -3,8 +3,9 @@
 //! at the end, and all devices must end up with the same notes.
 
 use mysync_core::protocol::RegisterRequest;
+use mysync_core::replica::PushLimit;
 use mysync_core::Replica;
-use mysync_server::store::{Registration, Store};
+use mysync_server::store::{Page, Registration, Store};
 use serde_json::{json, Map, Value};
 use std::collections::BTreeMap;
 
@@ -46,22 +47,38 @@ fn snapshot(replica: &Replica) -> BTreeMap<String, String> {
     replica.list().into_iter().map(|i| (i.id, i.content.fields["text"].as_str().unwrap().to_string())).collect()
 }
 
-/// One sync; with `lose_response` the server applies it but the device never hears back.
+/// One sync, as the apps do it: again at once while there is more to send
+/// or to fetch. With `lose_response` the server applies the first request
+/// but the device never hears back.
 fn sync(replica: &mut Replica, store: &Store, user: i64, lose_response: bool) {
-    let request = replica.begin_sync().unwrap();
-    let response = store.sync(user, &request).unwrap();
-    if lose_response {
-        replica.abort_sync();
-    } else {
-        replica.finish_sync(&response).unwrap();
+    loop {
+        let request = replica.begin_sync().unwrap();
+        let response = store.sync(user, &request).unwrap();
+        if lose_response {
+            return replica.abort_sync();
+        }
+        if !replica.finish_sync(&response).unwrap().more {
+            return;
+        }
     }
 }
 
-fn run(seed: u64, with_deletes: bool) {
-    let store = Store::in_memory(Registration::First).unwrap();
+/// With `paged`, a request and an answer carry two items at most, so that
+/// nearly every sync takes several.
+fn device(paged: bool) -> Replica {
+    let mut replica = Replica::new(KEY);
+    if paged {
+        replica.set_push_limit(PushLimit { changes: 2, bytes: usize::MAX });
+    }
+    replica
+}
+
+fn run(seed: u64, with_deletes: bool, paged: bool) {
+    let page = if paged { Page { items: 2, bytes: usize::MAX } } else { Page::default() };
+    let store = Store::in_memory(Registration::First).unwrap().with_page(page);
     let user = account(&store);
     let mut random = Random(seed);
-    let mut devices: Vec<Replica> = (0..3).map(|_| Replica::new(KEY)).collect();
+    let mut devices: Vec<Replica> = (0..3).map(|_| device(paged)).collect();
     let mut typed: Vec<String> = Vec::new();
     let mut clock = 0;
 
@@ -109,7 +126,7 @@ fn run(seed: u64, with_deletes: bool) {
         assert_eq!(snapshot(device), first, "seed {seed}: devices agree");
     }
     // A device signing in fresh sees the same.
-    let mut fresh = Replica::new(KEY);
+    let mut fresh = device(paged);
     sync(&mut fresh, &store, user, false);
     assert_eq!(snapshot(&fresh), first, "seed {seed}: a new device agrees");
 
@@ -124,14 +141,14 @@ fn run(seed: u64, with_deletes: bool) {
 #[test]
 fn no_typed_line_is_ever_lost() {
     for seed in 1..=60 {
-        run(seed, false);
+        run(seed, false, false);
     }
 }
 
 #[test]
 fn devices_agree_even_with_deletions() {
     for seed in 100..=160 {
-        run(seed, true);
+        run(seed, true, false);
     }
 }
 
@@ -155,4 +172,12 @@ fn every_accepted_version_stays_in_the_history() {
         .map(|r| device.decrypt(&id, &r.blob).unwrap().fields["text"].as_str().unwrap().to_string())
         .collect();
     assert_eq!(texts, ["v2", "v1"]);
+}
+
+#[test]
+fn nothing_is_lost_when_every_sync_comes_in_pages() {
+    for seed in 200..=240 {
+        run(seed, false, true);
+        run(seed, true, true);
+    }
 }

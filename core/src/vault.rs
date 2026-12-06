@@ -211,6 +211,27 @@ impl Replica {
 
     /// Deleting a login puts it in the bin, on every device; it stays there
     /// until it is restored or the bin is emptied. One with nothing in it goes at once.
+    /// Makes a login what it was in an earlier version, given as what was
+    /// filled in then. That is one more change: the versions in between
+    /// stay in the history.
+    pub fn revert_login(&mut self, id: &str, version: &Typed, now: i64) -> Result<()> {
+        self.login(id).ok_or_else(|| Error::NotFound(id.into()))?;
+        self.save_login(Some(id), version, now).map(|_| ())
+    }
+
+    /// What to tell the user of the vault about a sync; empty when nothing.
+    /// Only what touched a login is the vault's to say.
+    pub fn login_sync_notice(&self, outcome: &crate::SyncOutcome) -> String {
+        let login = |id: &String| self.login(id).is_some();
+        if outcome.conflicts.iter().any(|c| login(&c.id) || login(&c.copy_id)) {
+            "A login was changed on two devices at once. Both versions were kept; look for “Conflict copy”.".into()
+        } else if outcome.refused.iter().any(login) {
+            "The server offered a deletion or an older version of a login that did not come from your devices. Your version was kept.".into()
+        } else {
+            crate::notes::rolled_back_notice(outcome)
+        }
+    }
+
     pub fn trash_login(&mut self, id: &str, now: i64) -> Result<()> {
         let item = self.get(id).filter(|item| item.content.kind == KIND).ok_or(Error::NotFound(id.into()))?;
         if Login::of(&item).is_blank() {
@@ -708,6 +729,35 @@ mod tests {
             url: url.into(),
             ..Typed::default()
         }
+    }
+
+    #[test]
+    fn each_app_says_only_what_is_its_own_about_a_sync() {
+        use crate::replica::Conflict;
+        use crate::SyncOutcome;
+        let mut replica = replica();
+        let note = replica.create_note("A note", "x", &[], 1).unwrap();
+        let login = replica.save_login(None, &typed("Bank", "me", "pw", ""), 1).unwrap();
+        let said = |outcome: SyncOutcome| (replica.note_sync_notice(&outcome), replica.login_sync_notice(&outcome));
+        let conflict = |id: &String| SyncOutcome {
+            conflicts: vec![Conflict { id: id.clone(), copy_id: id.clone() }],
+            ..SyncOutcome::default()
+        };
+
+        assert_eq!(said(SyncOutcome::default()), (String::new(), String::new()));
+        let (notes, logins) = said(conflict(&note));
+        assert!(notes.starts_with("A note was changed on two devices") && logins.is_empty());
+        let (notes, logins) = said(conflict(&login));
+        assert!(notes.is_empty() && logins.starts_with("A login was changed on two devices"));
+        let (notes, logins) = said(SyncOutcome { refused: vec![note.clone(), login.clone()], ..Default::default() });
+        assert!(notes.contains("of a note that") && logins.contains("of a login that"));
+        let (notes, logins) = said(SyncOutcome { server_rolled_back: true, ..Default::default() });
+        assert!(notes == logins && notes.starts_with("The server had lost recent changes"));
+
+        // A login goes back to an earlier version; nothing else can be "reverted".
+        replica.revert_login(&login, &typed("Bank", "me", "older", ""), 2).unwrap();
+        assert_eq!(replica.login(&login).unwrap().password, "older");
+        assert!(replica.revert_login(&note, &typed("Bank", "me", "older", ""), 3).is_err());
     }
 
     #[test]

@@ -86,6 +86,10 @@ pub struct SyncResponse {
     /// devices see another name and send again everything they have.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub epoch: String,
+    /// `items` is only the first part of what is new, and `cursor` is where
+    /// it stops: ask again, with that cursor, for the rest.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub more: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

@@ -30,7 +30,9 @@ not even know what kind of thing it is storing.
 
 **Sync.** Each account has a counter; every accepted change gets the next
 number. A device sends its changes together with the number each one was based
-on, and asks for everything newer than what it has seen.
+on, and asks for everything newer than what it has seen. Both directions go
+a page at a time (500 items or 4 MiB, whichever is less), so a first sync or
+a large import is many small requests, each saved before the next.
 
 **Conflicts.** The server applies a change only if the item is still at the
 version the edit started from. Otherwise the change comes back with the version
@@ -84,7 +86,9 @@ MYSYNC_SERVER=https://sync.example.org sh scripts/build-web.sh   # -> app-web/di
 start with. `app-web/dist` is one site: the notes at `notes/`, the password
 vault at `vault/`, the account page at `account/`; the address alone leads to
 the account page. It must be served over HTTPS, or from localhost. The three show
-one menu (Notes, Passwords, Account; `app-web/src/menu.js`).
+one menu (Notes, Passwords, Account; `app-web/src/menu.js`). The notes and
+the vault share what is under their screens: the sync (`sync.js`) and the
+starting up, status line and leaving (`shell.js`).
 
 **Password vault.** `vault/` is a second web app. It keeps logins (username,
 password, website, the key for one-time codes, notes) in the same account as
@@ -130,6 +134,5 @@ still there and that all devices agree.
 - Sign-ins that expire. A sign-in lasts until it is signed out, here or
   from another device's account page; changing the password ends all the
   others too.
-- Paging: a sync sends everything new in one response.
 - Attachments, sharing between accounts.
 - Calendar and contacts.

@@ -42,7 +42,8 @@ project file is written by hand (no generator): it names three folders, so a
 new Swift file needs no change to it.
 
 - `Sources/` is the notes app, `Vault/` the vault.
-- `Shared/` is in both: the sign-in screen, the account screen (password,
+- `Shared/` is in both: the replica on this device and its sync
+  (`SyncedModel`, under each app's own model), the sign-in screen, the account screen (password,
   two-step sign-in, signing out), the Keychain, the record store and the
   colours.
 

@@ -1,0 +1,186 @@
+import Foundation
+import MysyncCore
+
+/// What an account keeps on this device, for either app: the core's replica,
+/// stored as the core asks to have it stored, and the sync. The notes
+/// (NotesModel) and the logins (VaultModel) are each a layer of their own on
+/// top of this. The web apps' counterpart is app-web/src/sync.js.
+@MainActor
+class SyncedModel: ObservableObject {
+    enum Connection: Equatable {
+        case ok, offline
+        case problem(String)
+    }
+
+    private static let editSyncDelay = 1.5
+    private static let idleSyncInterval = 20.0
+
+    let info: SessionInfo
+    let replica: Replica
+    let session: Session
+    private let store: RecordStore
+
+    /// Number of changes not yet confirmed by the server.
+    @Published private(set) var unsent: UInt32 = 0
+    @Published private(set) var syncing = false
+    @Published private(set) var connection = Connection.ok
+    /// Something a sync did that the user should hear about.
+    @Published var notice: String?
+    /// What was just done, shown briefly.
+    @Published private(set) var said: String?
+    private var saying: Task<Void, Never>?
+
+    /// The server no longer knows this session: sign in again.
+    var sessionEnded: () -> Void = {}
+
+    private var again = false
+    private var pending: Task<Void, Never>?
+    private var ticker: Task<Void, Never>?
+
+    init(info: SessionInfo) throws {
+        self.info = info
+        store = try RecordStore(server: info.server, username: info.username)
+        replica = try Replica(masterKey: info.masterKey, records: try store.all())
+        session = Session(info: info)
+        refresh()
+    }
+
+    /// The account's own requests, for the account screen.
+    var account: Account { Account(session: session) }
+
+    /// Reads from the replica what the screens show. A layer adds its own.
+    func refresh() {
+        unsent = replica.unsent()
+    }
+
+    /// A sync is done; a layer says here what its user should hear of it.
+    func synced(_ outcome: SyncOutcome) {}
+
+    /// Says what just happened, for a few seconds.
+    func say(_ text: String) {
+        said = text
+        saying?.cancel()
+        saying = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: 3_000_000_000)
+            if !Task.isCancelled { self?.said = nil }
+        }
+    }
+
+    /// Makes a change to the replica and stores it.
+    func change(_ make: () throws -> Void) {
+        do {
+            try make()
+        } catch {
+            connection = .problem(words(error))
+        }
+        // Whatever the change did before it failed is stored all the same.
+        stored()
+    }
+
+    /// Every change goes to disk before anything else happens with it.
+    func stored() {
+        do {
+            try store.save(replica)
+        } catch {
+            connection = .problem("Changes cannot be saved on this device (\(words(error))).")
+        }
+        refresh()
+        syncSoon(after: Self.editSyncDelay)
+    }
+
+    // ------------------------------------------------------------------ sync
+
+    /// Syncs now and every 20 seconds, for as long as the app is in front.
+    func start() {
+        ticker?.cancel()
+        ticker = Task { [weak self] in
+            while !Task.isCancelled {
+                self?.syncSoon(after: 0)
+                try? await Task.sleep(nanoseconds: UInt64(Self.idleSyncInterval * 1e9))
+            }
+        }
+    }
+
+    func stop() {
+        ticker?.cancel()
+        pending?.cancel()
+    }
+
+    /// The app is leaving the screen. What is not on the server yet is sent
+    /// once more first; it is on this device either way.
+    func leave() {
+        stop()
+        guard unsent > 0 else { return }
+        whileLeaving { [weak self] in await self?.sync() }
+    }
+
+    func syncSoon(after seconds: Double) {
+        pending?.cancel()
+        pending = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: UInt64(seconds * 1e9))
+            if Task.isCancelled { return }
+            // On its own, so that a later syncSoon cannot cut a sync short.
+            Task { await self?.sync() }
+        }
+    }
+
+    private func sync() async {
+        if syncing {
+            again = true
+            return
+        }
+        syncing = true
+        let (replica, session, store) = (replica, session, store)
+        do {
+            // Sealing and opening records is work: not for the main thread.
+            let outcome = try await Task.detached {
+                let request = try session.syncRequest(replica: replica)
+                let answer = await send(request)
+                // After a failure nothing is lost: every change stays unsent.
+                // What was sent is remembered, should the server have taken it.
+                let outcome = Result { try session.finishSync(replica: replica, response: answer) }
+                try store.save(replica)
+                return try outcome.get()
+            }.value
+            connection = .ok
+            // More to send or to fetch, as after a large import or on a new device.
+            if outcome.more { again = true }
+            refresh()
+            synced(outcome)
+        } catch let MysyncError.Failed(status, message, unreachable, _, _) {
+            if status == 401 {
+                // Everything stays on this device, unsent changes included.
+                syncing = false
+                stop()
+                sessionEnded()
+                return
+            }
+            connection = unreachable ? .offline : .problem(message)
+        } catch {
+            connection = .problem(error.localizedDescription)
+        }
+        syncing = false
+        if again {
+            again = false
+            syncSoon(after: 0)
+        }
+    }
+
+    /// Signing out: ends the session on the server, if it can be reached, and
+    /// removes this account's records from this app.
+    func signOut() {
+        stop()
+        sessionEnded = {}
+        let request = session.logoutRequest()
+        Task.detached { _ = await send(request) }
+        store.erase()
+    }
+
+    /// The sync in a few words, as the core puts it; nothing when all is saved.
+    var status: String? {
+        var problem = ""
+        if case let .problem(text) = connection { problem = text }
+        let status = syncStatus(unsent: unsent, syncing: syncing, offline: connection == .offline, problem: problem)
+        return status.kind == "ok" ? nil : status.text
+    }
+}

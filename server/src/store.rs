@@ -58,6 +58,23 @@ pub struct Store {
     registration: Registration,
     /// Names this database; see `SyncResponse::epoch`.
     epoch: String,
+    /// The most one answer to a sync carries; see `Page`.
+    page: Page,
+}
+
+/// How much of what is new one answer to a sync carries: so many items, or
+/// so many bytes of them, whichever comes first, and always at least one.
+/// The device asks again for the rest.
+#[derive(Debug, Clone, Copy)]
+pub struct Page {
+    pub items: usize,
+    pub bytes: usize,
+}
+
+impl Default for Page {
+    fn default() -> Self {
+        Page { items: 500, bytes: 4 * 1024 * 1024 }
+    }
 }
 
 /// The newest layout of the tables this program knows; see `migrate`.
@@ -120,7 +137,13 @@ impl Store {
         conn.execute("INSERT OR IGNORE INTO settings (name, value) VALUES ('secret', ?1)", params![secret.to_vec()])?;
         conn.execute("INSERT OR IGNORE INTO settings (name, value) VALUES ('epoch', ?1)", params![new_epoch()?])?;
         let epoch: Vec<u8> = conn.query_row("SELECT value FROM settings WHERE name = 'epoch'", [], |r| r.get(0))?;
-        Ok(Self { conn: Mutex::new(conn), registration, epoch: crypto::encode(&epoch) })
+        Ok(Self { conn: Mutex::new(conn), registration, epoch: crypto::encode(&epoch), page: Page::default() })
+    }
+
+    /// Another page size than the usual one; the tests use small ones.
+    pub fn with_page(mut self, page: Page) -> Self {
+        self.page = page;
+        self
     }
 
     fn conn(&self) -> std::sync::MutexGuard<'_, Connection> {
@@ -347,6 +370,9 @@ impl Store {
     /// A change is applied only if the item is still at the revision the
     /// client based it on. Otherwise it is refused and the current version is
     /// returned, for the client to merge or to keep both.
+    ///
+    /// What is new comes a page at a time, oldest change first. An answer
+    /// that is not the last says `more`, and its cursor is where it stopped.
     pub fn sync(&self, user_id: i64, request: &SyncRequest) -> Result<SyncResponse> {
         let mut conn = self.conn();
         let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
@@ -354,13 +380,25 @@ impl Store {
         let mut response = SyncResponse::default();
 
         {
-            let mut newer =
-                tx.prepare("SELECT id, rev, deleted, blob FROM items WHERE user_id = ?1 AND rev > ?2 ORDER BY rev")?;
-            let rows = newer.query_map(params![user_id, request.since], row_to_item)?;
+            let mut newer = tx.prepare(
+                "SELECT id, rev, deleted, blob FROM items WHERE user_id = ?1 AND rev > ?2 ORDER BY rev LIMIT ?3",
+            )?;
+            let limit = i64::try_from(self.page.items.max(1)).unwrap_or(i64::MAX).saturating_add(1);
+            let rows = newer.query_map(params![user_id, request.since, limit], row_to_item)?;
+            let mut bytes = 0usize;
             for item in rows {
-                response.items.push(item?);
+                let item = item?;
+                bytes = bytes.saturating_add(item.blob.len());
+                let full = response.items.len() >= self.page.items.max(1) || bytes > self.page.bytes;
+                if full && !response.items.is_empty() {
+                    response.more = true;
+                    break;
+                }
+                response.items.push(item);
             }
         }
+        // Where this page stops; what was accepted below is numbered after it.
+        let page_end = response.items.last().map(|item| item.rev).filter(|_| response.more);
 
         for change in &request.changes {
             if change.id.is_empty() || change.id.len() > 64 || !change.id.is_ascii() {
@@ -419,7 +457,7 @@ impl Store {
         response.items.retain(|item| !response.accepted.iter().any(|a| a.id == item.id));
         tx.execute("UPDATE users SET seq = ?1 WHERE id = ?2", params![seq, user_id])?;
         tx.commit()?;
-        response.cursor = seq;
+        response.cursor = page_end.unwrap_or(seq);
         response.epoch = self.epoch.clone();
         Ok(response)
     }
