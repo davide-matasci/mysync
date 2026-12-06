@@ -10,6 +10,7 @@ pub mod merge;
 pub mod notes;
 pub mod protocol;
 pub mod replica;
+pub mod tables;
 #[cfg(target_arch = "wasm32")]
 mod wasm;
 
