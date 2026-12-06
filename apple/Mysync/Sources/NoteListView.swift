@@ -4,11 +4,15 @@ import SwiftUI
 struct NoteListView: View {
     @ObservedObject var notes: NotesModel
     @State private var open: [String] = []
+    @State private var showBin = false
 
     var body: some View {
         NavigationStack(path: $open) {
             List(notes.notes, id: \.id) { note in
                 NavigationLink(value: note.id) { NoteRow(note: note) }
+                    .swipeActions {
+                        Button("Delete", role: .destructive) { notes.trash(note.id) }
+                    }
             }
             .listStyle(.plain)
             .overlay {
@@ -23,6 +27,11 @@ struct NoteListView: View {
                 NoteEditorView(notes: notes, id: id)
             }
             .toolbar {
+                ToolbarItem(placement: .navigationBarLeading) {
+                    if !notes.bin.isEmpty {
+                        Button("Bin (\(notes.bin.count))") { showBin = true }
+                    }
+                }
                 ToolbarItem(placement: .primaryAction) {
                     Button {
                         if let id = notes.create() { open = [id] }
@@ -32,6 +41,7 @@ struct NoteListView: View {
                 }
             }
         }
+        .sheet(isPresented: $showBin) { BinView(notes: notes) }
         .alert("Sync", isPresented: Binding(get: { notes.notice != nil }, set: { if !$0 { notes.notice = nil } })) {
             Button("OK") {}
         } message: {
@@ -56,7 +66,7 @@ struct SyncStatus: View {
     }
 }
 
-private struct NoteRow: View {
+struct NoteRow: View {
     let note: Note
 
     var body: some View {

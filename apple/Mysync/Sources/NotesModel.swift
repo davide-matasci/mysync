@@ -22,6 +22,8 @@ final class NotesModel: ObservableObject {
 
     /// Every note that is not in the bin, the most recently changed first.
     @Published private(set) var notes: [Note] = []
+    /// The notes in the bin, the most recently binned first.
+    @Published private(set) var bin: [Note] = []
     /// Number of changes not yet confirmed by the server.
     @Published private(set) var unsent: UInt32 = 0
     @Published private(set) var syncing = false
@@ -62,6 +64,20 @@ final class NotesModel: ObservableObject {
         change { _ = try replica.editNote(id: id, title: title, text: text, tags: nil, now: now()) }
     }
 
+    /// Deleting: the note goes to the bin and stays there.
+    func trash(_ id: String) {
+        change { try replica.trash(id: id, now: now()) }
+    }
+
+    func restore(_ id: String) {
+        change { try replica.restore(id: id, now: now()) }
+    }
+
+    /// The only thing that deletes for good.
+    func emptyBin() {
+        change { _ = try replica.emptyBin(now: now()) }
+    }
+
     /// Every change goes to disk before anything else happens with it.
     private func change(_ make: () throws -> Void) {
         do {
@@ -76,6 +92,7 @@ final class NotesModel: ObservableObject {
 
     private func refresh() {
         notes = replica.notes()
+        bin = replica.bin()
         unsent = replica.unsent()
     }
 

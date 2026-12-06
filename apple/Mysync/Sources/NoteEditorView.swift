@@ -30,13 +30,23 @@ struct NoteEditorView: View {
         }
         .navigationBarTitleDisplayMode(.inline)
         .safeAreaInset(edge: .bottom) { SyncStatus(notes: notes) }
+        .toolbar {
+            ToolbarItem(placement: .primaryAction) {
+                Button(role: .destructive) {
+                    notes.trash(id)
+                    dismiss()
+                } label: {
+                    Label("Delete", systemImage: "trash")
+                }
+            }
+        }
         .onAppear(perform: load)
         .onReceive(notes.changedBySync) { ids in
             if ids.contains(id) { load() }
         }
         .onReceive(notes.$notes) { _ in
-            // Deleted on another device.
-            if notes.note(id) == nil { dismiss() }
+            // Deleted, here or on another device.
+            if notes.note(id)?.trashedAt != nil || notes.note(id) == nil { dismiss() }
         }
     }
 
