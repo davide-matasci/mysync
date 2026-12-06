@@ -14,14 +14,11 @@ const show = (...content) => root.replaceChildren(...content)
 
 async function boot() {
   await init({ module_or_path: WASM_FILE })
-  // An app that sends someone here says which account: #server=…&username=…
-  const from = new URLSearchParams(location.hash.slice(1))
-  history.replaceState(null, '', location.pathname)
   // Signed in or out on another page of the site: this one follows.
   watchSession(() => location.reload())
   const session = loadSession()
   if (session?.token) await showAccount(session)
-  else showSignIn({ server: from.get('server') || session?.server || '', username: from.get('username') || session?.username || '' })
+  else showSignIn(session)
 }
 
 function showSignIn(last, notice = '') {

@@ -256,7 +256,7 @@ private struct TwoStepView: View {
                         }
                     }
                     Button {
-                        UIPasteboard.general.string = setup.secret
+                        copy(setup.secret)
                         message = "The key is copied."
                     } label: {
                         Label("Copy the key", systemImage: "doc.on.doc")
