@@ -94,3 +94,17 @@ linux --root /data/alpine sh -c 'MYSYNC_DATA=/var/lib/mysync/mysync.sqlite /opt/
 
 Copy that file off the machine regularly. It holds only encrypted data, but
 without it and without a device that still has the notes, they are gone.
+
+## Sign-in protection
+
+Too many wrong passwords or codes are refused for a while: 10 from one
+address in 15 minutes, 50 on one account in an hour. The server takes the
+visitor's address from the `X-Forwarded-For` header, and only when the
+connection comes from the machine itself, which is how Caddy's `reverse_proxy`
+reaches it. Nothing has to be set up.
+
+If the authenticator app for two-step sign-in is lost, turn it off here:
+
+```sh
+linux --root /data/alpine sh -c 'MYSYNC_DATA=/var/lib/mysync/mysync.sqlite /opt/mysync/mysync two-step-off USERNAME'
+```

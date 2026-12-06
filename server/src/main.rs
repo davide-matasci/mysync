@@ -7,6 +7,9 @@ const HELP: &str = "mysync server
   mysync                 run the server
   mysync backup FILE     write a consistent copy of the database to FILE
                          (works while the server is running)
+  mysync two-step-off USERNAME
+                         turn two-step sign-in off for an account whose
+                         authenticator app is lost
   mysync --version
 
 Settings (environment variables):
@@ -37,6 +40,17 @@ async fn main() {
             let store = Store::open(&data, Registration::Closed).unwrap_or_else(|e| exit(&format!("{e:?}")));
             store.backup(std::path::Path::new(file)).unwrap_or_else(|e| exit(&format!("backup failed: {e:?}")));
             return println!("backup written to {file}");
+        }
+        ["two-step-off", username] => {
+            if !data.exists() {
+                exit(&format!("no database at {}", data.display()));
+            }
+            let store = Store::open(&data, Registration::Closed).unwrap_or_else(|e| exit(&format!("{e:?}")));
+            return match store.totp_reset(username) {
+                Ok(true) => println!("two-step sign-in is now off for {username}"),
+                Ok(false) => println!("two-step sign-in was not on for {username}, or there is no such account"),
+                Err(e) => exit(&format!("{e:?}")),
+            };
         }
         _ => return println!("{HELP}"),
     }
@@ -70,7 +84,13 @@ async fn main() {
             _ = terminate.recv() => {}
         }
     };
-    if let Err(e) = axum::serve(listener, router(Arc::new(store), &origins)).with_graceful_shutdown(shutdown).await {
+    if let Err(e) = axum::serve(
+        listener,
+        router(Arc::new(store), &origins).into_make_service_with_connect_info::<std::net::SocketAddr>(),
+    )
+    .with_graceful_shutdown(shutdown)
+    .await
+    {
         exit(&format!("server stopped: {e}"));
     }
 }

@@ -144,3 +144,148 @@ async fn browsers_on_other_origins_are_let_in_only_if_allowed() {
     assert_eq!(allowed.as_deref(), Some("https://notes.example.org"));
     assert_eq!(preflight(limited, "https://evil.example").await, None);
 }
+
+/// Registers `name` with the auth key `[key; 32]` and signs in.
+async fn signed_in(app: &axum::Router, name: &str, key: u8) -> String {
+    call(app, "POST", "/v1/register", None, registration(name, &[key; 32])).await;
+    let (_, login) = call(app, "POST", "/v1/login", None, credentials(name, key)).await;
+    login["token"].as_str().unwrap().to_string()
+}
+
+fn credentials(name: &str, key: u8) -> Value {
+    json!({ "username": name, "auth_key": crypto::encode(&[key; 32]) })
+}
+
+#[tokio::test]
+async fn a_new_password_replaces_the_old_and_ends_other_sessions() {
+    let app = app(Registration::Open);
+    let here = signed_in(&app, "ada", 1).await;
+    let (_, elsewhere) = call(&app, "POST", "/v1/login", None, credentials("ada", 1)).await;
+    let elsewhere = elsewhere["token"].as_str().unwrap();
+
+    let change = |current: u8| {
+        json!({
+            "auth_key": crypto::encode(&[current; 32]),
+            "kdf": KdfParams::with_salt(b"fedcba9876543210"),
+            "new_auth_key": crypto::encode(&[2; 32]),
+            "wrapped_master_key": "wrapped again",
+        })
+    };
+    assert_eq!(call(&app, "POST", "/v1/password", None, change(1)).await.0, StatusCode::UNAUTHORIZED);
+    assert_eq!(call(&app, "POST", "/v1/password", Some(&here), change(9)).await.0, StatusCode::UNAUTHORIZED);
+    assert_eq!(call(&app, "POST", "/v1/password", Some(&here), change(1)).await.0, StatusCode::OK);
+
+    // This session goes on, the other one is over.
+    let sync = json!({ "since": 0, "changes": [] });
+    assert_eq!(call(&app, "POST", "/v1/sync", Some(&here), sync.clone()).await.0, StatusCode::OK);
+    assert_eq!(call(&app, "POST", "/v1/sync", Some(elsewhere), sync).await.0, StatusCode::UNAUTHORIZED);
+
+    assert_eq!(call(&app, "POST", "/v1/login", None, credentials("ada", 1)).await.0, StatusCode::UNAUTHORIZED);
+    let (status, login) = call(&app, "POST", "/v1/login", None, credentials("ada", 2)).await;
+    assert_eq!((status, &login["wrapped_master_key"]), (StatusCode::OK, &json!("wrapped again")));
+    let (_, kdf) = call(&app, "GET", "/v1/auth/params?username=ada", None, Value::Null).await;
+    assert_eq!(kdf, json!(KdfParams::with_salt(b"fedcba9876543210")));
+}
+
+/// The secret behind the text an authenticator app is given.
+fn secret_of(setup: &Value) -> Vec<u8> {
+    let text = setup["secret"].as_str().unwrap();
+    let mut bits = text.bytes().flat_map(|c| {
+        let value = b"ABCDEFGHIJKLMNOPQRSTUVWXYZ234567".iter().position(|a| *a == c).unwrap() as u8;
+        (0..5).rev().map(move |bit| (value >> bit) & 1)
+    });
+    let mut bytes = Vec::new();
+    while let Some(first) = bits.next() {
+        let rest: Vec<u8> = bits.by_ref().take(7).collect();
+        if rest.len() == 7 {
+            bytes.push(rest.iter().fold(first, |byte, bit| (byte << 1) | bit));
+        }
+    }
+    bytes
+}
+
+fn step_now() -> u64 {
+    let seconds = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs();
+    mysync_server::totp::step_at(seconds)
+}
+
+#[tokio::test]
+async fn two_step_sign_in_asks_for_a_code_that_works_once() {
+    use mysync_server::totp::code;
+    let app = app(Registration::Open);
+    let token = signed_in(&app, "ada", 1).await;
+    let (_, account) = call(&app, "GET", "/v1/account", Some(&token), Value::Null).await;
+    assert_eq!(account, json!({ "username": "ada", "two_step": false }));
+
+    let (status, setup) = call(&app, "POST", "/v1/totp/setup", Some(&token), json!({})).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(setup["uri"].as_str().unwrap().starts_with("otpauth://totp/mysync:ada?secret="));
+    let secret = secret_of(&setup);
+    assert_eq!(secret.len(), 20);
+
+    // Not on until a code proves the app has the secret.
+    assert_eq!(call(&app, "POST", "/v1/login", None, credentials("ada", 1)).await.0, StatusCode::OK);
+    let wrong = json!({ "code": "000000" });
+    let (status, body) = call(&app, "POST", "/v1/totp/enable", Some(&token), wrong).await;
+    assert_eq!((status, &body["wrong_code"]), (StatusCode::UNAUTHORIZED, &json!(true)));
+    let step = step_now();
+    let enable = json!({ "code": code(&secret, step) });
+    assert_eq!(call(&app, "POST", "/v1/totp/enable", Some(&token), enable).await.0, StatusCode::OK);
+    let (_, account) = call(&app, "GET", "/v1/account", Some(&token), Value::Null).await;
+    assert_eq!(account["two_step"], true);
+
+    // The password alone no longer signs in; a wrong password still says nothing about codes.
+    let (status, body) = call(&app, "POST", "/v1/login", None, credentials("ada", 1)).await;
+    assert_eq!((status, &body["code_required"]), (StatusCode::UNAUTHORIZED, &json!(true)));
+    let (status, body) = call(&app, "POST", "/v1/login", None, credentials("ada", 9)).await;
+    assert_eq!((status, &body["code_required"]), (StatusCode::UNAUTHORIZED, &Value::Null));
+
+    let with = |code: String| json!({ "username": "ada", "auth_key": crypto::encode(&[1; 32]), "totp": code });
+    // The code that turned it on was used; the next one works, once.
+    assert_eq!(call(&app, "POST", "/v1/login", None, with(code(&secret, step))).await.0, StatusCode::UNAUTHORIZED);
+    assert_eq!(call(&app, "POST", "/v1/login", None, with(code(&secret, step + 1))).await.0, StatusCode::OK);
+    assert_eq!(call(&app, "POST", "/v1/login", None, with(code(&secret, step + 1))).await.0, StatusCode::UNAUTHORIZED);
+
+    // The person who runs the server can turn it off without a code.
+    let store = Store::in_memory(Registration::Open).unwrap();
+    assert!(!store.totp_reset("ada").unwrap());
+}
+
+#[tokio::test]
+async fn two_step_sign_in_can_be_turned_off_with_a_code() {
+    use mysync_server::totp::code;
+    let app = app(Registration::Open);
+    let token = signed_in(&app, "ada", 1).await;
+    let (_, setup) = call(&app, "POST", "/v1/totp/setup", Some(&token), json!({})).await;
+    let secret = secret_of(&setup);
+    let step = step_now();
+    call(&app, "POST", "/v1/totp/enable", Some(&token), json!({ "code": code(&secret, step) })).await;
+    assert_eq!(call(&app, "POST", "/v1/totp/setup", Some(&token), json!({})).await.0, StatusCode::BAD_REQUEST);
+    let off = |code: String| json!({ "code": code });
+    assert_eq!(
+        call(&app, "POST", "/v1/totp/disable", Some(&token), off(code(&secret, step))).await.0,
+        StatusCode::UNAUTHORIZED
+    );
+    assert_eq!(
+        call(&app, "POST", "/v1/totp/disable", Some(&token), off(code(&secret, step + 1))).await.0,
+        StatusCode::OK
+    );
+    assert_eq!(call(&app, "POST", "/v1/login", None, credentials("ada", 1)).await.0, StatusCode::OK);
+}
+
+#[tokio::test]
+async fn too_many_wrong_passwords_close_the_door_for_a_while() {
+    let app = app(Registration::Open);
+    let token = signed_in(&app, "ada", 1).await;
+    for _ in 0..10 {
+        assert_eq!(call(&app, "POST", "/v1/login", None, credentials("ada", 9)).await.0, StatusCode::UNAUTHORIZED);
+    }
+    // Now even the right password has to wait, and so does a name that does not exist.
+    let (status, body) = call(&app, "POST", "/v1/login", None, credentials("ada", 1)).await;
+    assert_eq!(status, StatusCode::TOO_MANY_REQUESTS);
+    assert_eq!(body["error"], "too many failed attempts; try again in 15 minutes");
+    assert_eq!(call(&app, "POST", "/v1/login", None, credentials("nobody", 1)).await.0, StatusCode::TOO_MANY_REQUESTS);
+    // Whoever is signed in already is not affected.
+    let sync = json!({ "since": 0, "changes": [] });
+    assert_eq!(call(&app, "POST", "/v1/sync", Some(&token), sync).await.0, StatusCode::OK);
+}

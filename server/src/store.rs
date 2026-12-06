@@ -4,9 +4,11 @@
 //! of each item, and every version ever accepted is also kept in `revisions`,
 //! so a bad edit or an unwanted deletion can always be looked up again.
 
+use crate::totp;
 use mysync_core::crypto::{self, KdfParams};
 use mysync_core::protocol::{
-    Accepted, LoginRequest, LoginResponse, RegisterRequest, Revision, ServerItem, SyncRequest, SyncResponse,
+    Accepted, LoginRequest, LoginResponse, PasswordRequest, RegisterRequest, Revision, ServerItem, SyncRequest,
+    SyncResponse,
 };
 use rusqlite::{params, Connection, OptionalExtension, TransactionBehavior};
 use sha2::{Digest, Sha256};
@@ -21,6 +23,10 @@ pub enum StoreError {
     Invalid(&'static str),
     /// Wrong username, password or session (401).
     Unauthorized,
+    /// The password was right; the code from the authenticator app is missing (401).
+    CodeRequired,
+    /// The code from the authenticator app is wrong, or was used before (401).
+    WrongCode,
     /// Registration is closed (403).
     RegistrationClosed,
     /// The username is taken (409).
@@ -104,6 +110,7 @@ impl Store {
         conn.pragma_update(None, "synchronous", "FULL")?;
         conn.pragma_update(None, "foreign_keys", "ON")?;
         conn.execute_batch(SCHEMA)?;
+        migrate(&conn)?;
         let secret = crypto::generate_key().map_err(|e| StoreError::Internal(e.to_string()))?;
         conn.execute("INSERT OR IGNORE INTO settings (name, value) VALUES ('secret', ?1)", params![secret.to_vec()])?;
         Ok(Self { conn: Mutex::new(conn), registration })
@@ -123,14 +130,7 @@ impl Store {
 
     pub fn register(&self, request: &RegisterRequest) -> Result<()> {
         let username = normalize_username(&request.username)?;
-        let auth_key = crypto::decode_key(&request.auth_key).map_err(|_| StoreError::Invalid("bad auth key"))?;
-        if request.kdf.algorithm != KdfParams::ALGORITHM || crypto::decode(&request.kdf.salt).is_err() {
-            return Err(StoreError::Invalid("bad key derivation parameters"));
-        }
-        if request.wrapped_master_key.is_empty() || request.wrapped_master_key.len() > 1024 {
-            return Err(StoreError::Invalid("bad wrapped key"));
-        }
-        let kdf = serde_json::to_string(&request.kdf).map_err(|e| StoreError::Internal(e.to_string()))?;
+        let (auth_key, kdf) = check_keys(&request.auth_key, &request.kdf, &request.wrapped_master_key)?;
 
         let mut conn = self.conn();
         let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
@@ -187,18 +187,25 @@ impl Store {
         let username = normalize_username(&request.username).map_err(|_| StoreError::Unauthorized)?;
         let auth_key = crypto::decode_key(&request.auth_key).map_err(|_| StoreError::Unauthorized)?;
         let conn = self.conn();
-        let user: Option<(i64, Vec<u8>, String)> = conn
+        type Row = (i64, Vec<u8>, String, Option<Vec<u8>>, u64);
+        let user: Option<Row> = conn
             .query_row(
-                "SELECT id, auth_hash, wrapped_master_key FROM users WHERE username = ?1",
+                "SELECT id, auth_hash, wrapped_master_key, totp_secret, totp_last_step FROM users WHERE username = ?1",
                 params![username],
-                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
             )
             .optional()?;
-        let Some((user_id, auth_hash, wrapped_master_key)) = user else {
+        let Some((user_id, auth_hash, wrapped_master_key, totp_secret, last_step)) = user else {
             return Err(StoreError::Unauthorized);
         };
         if !bool::from(hash(&auth_key).ct_eq(auth_hash.as_slice())) {
             return Err(StoreError::Unauthorized);
+        }
+        if let Some(secret) = totp_secret {
+            let code =
+                request.totp.as_deref().filter(|code| !code.trim().is_empty()).ok_or(StoreError::CodeRequired)?;
+            let step = totp::verify(&secret, code, now_step(), last_step).ok_or(StoreError::WrongCode)?;
+            conn.execute("UPDATE users SET totp_last_step = ?1 WHERE id = ?2", params![step, user_id])?;
         }
         let token = crypto::generate_key().map_err(|e| StoreError::Internal(e.to_string()))?;
         conn.execute(
@@ -217,6 +224,91 @@ impl Store {
             })
             .optional()?
             .ok_or(StoreError::Unauthorized)
+    }
+
+    /// The account's name, and whether two-step sign-in is on.
+    pub fn account(&self, user_id: i64) -> Result<(String, bool)> {
+        Ok(self.conn().query_row(
+            "SELECT username, totp_secret IS NOT NULL FROM users WHERE id = ?1",
+            params![user_id],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )?)
+    }
+
+    /// Sets a new password. Every other session of the account ends; the one
+    /// that asked, `token`, stays.
+    pub fn change_password(&self, user_id: i64, token: &str, request: &PasswordRequest) -> Result<()> {
+        let current = crypto::decode_key(&request.auth_key).map_err(|_| StoreError::Unauthorized)?;
+        let (new_auth_key, kdf) = check_keys(&request.new_auth_key, &request.kdf, &request.wrapped_master_key)?;
+        let token = crypto::decode_key(token).map_err(|_| StoreError::Unauthorized)?;
+        let mut conn = self.conn();
+        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let auth_hash: Vec<u8> =
+            tx.query_row("SELECT auth_hash FROM users WHERE id = ?1", params![user_id], |r| r.get(0))?;
+        if !bool::from(hash(&current).ct_eq(auth_hash.as_slice())) {
+            return Err(StoreError::Unauthorized);
+        }
+        tx.execute(
+            "UPDATE users SET kdf = ?1, auth_hash = ?2, wrapped_master_key = ?3 WHERE id = ?4",
+            params![kdf, hash(&new_auth_key).to_vec(), request.wrapped_master_key, user_id],
+        )?;
+        tx.execute(
+            "DELETE FROM sessions WHERE user_id = ?1 AND token_hash != ?2",
+            params![user_id, hash(&token).to_vec()],
+        )?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// Starts turning two-step sign-in on: makes a secret for the
+    /// authenticator app. It counts only once `totp_enable` saw a code made
+    /// with it. Returns the secret as text, and as the address a QR code holds.
+    pub fn totp_setup(&self, user_id: i64) -> Result<(String, String)> {
+        let (username, enabled) = self.account(user_id)?;
+        if enabled {
+            return Err(StoreError::Invalid("two-step sign-in is already on"));
+        }
+        let secret = crypto::random_bytes::<{ totp::SECRET_LEN }>().map_err(|e| StoreError::Internal(e.to_string()))?;
+        self.conn().execute("UPDATE users SET totp_pending = ?1 WHERE id = ?2", params![secret.to_vec(), user_id])?;
+        Ok((totp::base32(&secret), totp::uri(&username, &secret)))
+    }
+
+    pub fn totp_enable(&self, user_id: i64, code: &str) -> Result<()> {
+        let conn = self.conn();
+        let pending: Option<Vec<u8>> =
+            conn.query_row("SELECT totp_pending FROM users WHERE id = ?1", params![user_id], |r| r.get(0))?;
+        let secret = pending.ok_or(StoreError::Invalid("two-step sign-in was not being set up"))?;
+        let step = totp::verify(&secret, code, now_step(), 0).ok_or(StoreError::WrongCode)?;
+        conn.execute(
+            "UPDATE users SET totp_secret = ?1, totp_pending = NULL, totp_last_step = ?2 WHERE id = ?3",
+            params![secret, step, user_id],
+        )?;
+        Ok(())
+    }
+
+    /// Turns two-step sign-in off, given a current code.
+    pub fn totp_disable(&self, user_id: i64, code: &str) -> Result<()> {
+        let conn = self.conn();
+        let (secret, last_step): (Option<Vec<u8>>, u64) =
+            conn.query_row("SELECT totp_secret, totp_last_step FROM users WHERE id = ?1", params![user_id], |r| {
+                Ok((r.get(0)?, r.get(1)?))
+            })?;
+        let secret = secret.ok_or(StoreError::Invalid("two-step sign-in is not on"))?;
+        totp::verify(&secret, code, now_step(), last_step).ok_or(StoreError::WrongCode)?;
+        conn.execute("UPDATE users SET totp_secret = NULL, totp_last_step = 0 WHERE id = ?1", params![user_id])?;
+        Ok(())
+    }
+
+    /// Turns two-step sign-in off without a code: for the person who runs the
+    /// server, when the authenticator app is gone. Returns whether it was on.
+    pub fn totp_reset(&self, username: &str) -> Result<bool> {
+        let username = normalize_username(username)?;
+        let changed = self.conn().execute(
+            "UPDATE users SET totp_secret = NULL, totp_pending = NULL, totp_last_step = 0
+             WHERE username = ?1 AND totp_secret IS NOT NULL",
+            params![username],
+        )?;
+        Ok(changed > 0)
     }
 
     pub fn logout(&self, token: &str) -> Result<()> {
@@ -330,6 +422,40 @@ fn row_to_item(row: &rusqlite::Row<'_>) -> rusqlite::Result<ServerItem> {
         deleted: row.get(2)?,
         blob: crypto::encode(&row.get::<_, Vec<u8>>(3)?),
     })
+}
+
+/// Later additions to the tables, applied once to a database made before them.
+fn migrate(conn: &Connection) -> Result<()> {
+    let version: i64 = conn.query_row("PRAGMA user_version", [], |r| r.get(0))?;
+    if version < 1 {
+        conn.execute_batch(
+            "BEGIN;
+             ALTER TABLE users ADD COLUMN totp_secret BLOB;
+             ALTER TABLE users ADD COLUMN totp_pending BLOB;
+             ALTER TABLE users ADD COLUMN totp_last_step INTEGER NOT NULL DEFAULT 0;
+             PRAGMA user_version = 1;
+             COMMIT;",
+        )?;
+    }
+    Ok(())
+}
+
+/// Checks what a client sends for a password: returns the auth key and the
+/// parameters as stored.
+fn check_keys(auth_key: &str, kdf: &KdfParams, wrapped_master_key: &str) -> Result<(crypto::Key, String)> {
+    let auth_key = crypto::decode_key(auth_key).map_err(|_| StoreError::Invalid("bad auth key"))?;
+    if kdf.algorithm != KdfParams::ALGORITHM || crypto::decode(&kdf.salt).is_err() {
+        return Err(StoreError::Invalid("bad key derivation parameters"));
+    }
+    if wrapped_master_key.is_empty() || wrapped_master_key.len() > 1024 {
+        return Err(StoreError::Invalid("bad wrapped key"));
+    }
+    let kdf = serde_json::to_string(kdf).map_err(|e| StoreError::Internal(e.to_string()))?;
+    Ok((auth_key, kdf))
+}
+
+fn now_step() -> u64 {
+    totp::step_at((now() / 1000) as u64)
 }
 
 fn normalize_username(username: &str) -> Result<String> {
