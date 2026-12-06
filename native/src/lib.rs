@@ -798,6 +798,11 @@ impl Session {
         self.0.logout_request().into()
     }
 
+    /// Ends every other sign-in of the account; this one stays.
+    pub fn logout_others_request(&self) -> Request {
+        self.0.logout_others_request().into()
+    }
+
     pub fn history_request(&self, id: String) -> Request {
         self.0.history_request(&id).into()
     }

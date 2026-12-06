@@ -59,6 +59,7 @@ pub fn router(store: Arc<Store>, origins: &[String]) -> Router {
         .route("/v1/auth/params", get(auth_params))
         .route("/v1/login", post(login))
         .route("/v1/logout", post(logout))
+        .route("/v1/logout/others", post(logout_others))
         .route("/v1/account", get(account))
         .route("/v1/password", post(password))
         .route("/v1/totp/setup", post(totp_setup))
@@ -198,6 +199,14 @@ async fn login(
 
 async fn logout(State(app): State<App>, headers: HeaderMap) -> ApiResult {
     app.store.logout(token(&headers)?)?;
+    Ok(Json(json!({})).into_response())
+}
+
+/// "Sign out everywhere else": for a device that is lost, or a browser that
+/// was left signed in.
+async fn logout_others(State(app): State<App>, headers: HeaderMap) -> ApiResult {
+    let (user, _) = app.session(&headers)?;
+    app.store.logout_others(user, token(&headers)?)?;
     Ok(Json(json!({})).into_response())
 }
 
