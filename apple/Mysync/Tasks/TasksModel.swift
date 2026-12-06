@@ -44,9 +44,16 @@ enum Day {
     }
 }
 
-/// A tick that can still be taken back: the task as it was, and what to say.
-struct Ticked: Equatable {
-    let before: TaskItem
+/// What was just done and can still be taken back, and what to say.
+struct Undoable: Equatable {
+    enum What: Equatable {
+        /// A tick: the task as it was before.
+        case tick(TaskItem)
+        /// A task put in the bin.
+        case trash(String)
+    }
+
+    let what: What
     let text: String
 }
 
@@ -67,8 +74,8 @@ final class TasksModel: SyncedModel {
     @Published private(set) var bin: [TaskItem] = []
     /// The day the lists above were read for.
     @Published private(set) var today = Day.today
-    /// The tick that was just made, while it can be taken back.
-    @Published private(set) var ticked: Ticked?
+    /// The tick or the deletion that was just made, while it can be taken back.
+    @Published private(set) var undoable: Undoable?
     private var forgetting: Task<Void, Never>?
 
     func task(_ id: String) -> TaskItem? {
@@ -109,20 +116,28 @@ final class TasksModel: SyncedModel {
         } else {
             text = "Done."
         }
-        ticked = Ticked(before: task, text: text)
+        offerUndo(Undoable(what: .tick(task), text: text))
+    }
+
+    /// Shows what was done for a few seconds, with the way back.
+    private func offerUndo(_ done: Undoable) {
+        undoable = done
         forgetting?.cancel()
         forgetting = Task { [weak self] in
             try? await Task.sleep(nanoseconds: 6_000_000_000)
-            if !Task.isCancelled { self?.ticked = nil }
+            if !Task.isCancelled { self?.undoable = nil }
         }
     }
 
-    /// Takes the last tick back.
-    func untick() {
-        guard let ticked else { return }
+    /// Takes the last tick or deletion back.
+    func undo() {
+        guard let undoable else { return }
         forgetting?.cancel()
-        self.ticked = nil
-        change { try replica.untickTask(before: ticked.before, now: now()) }
+        self.undoable = nil
+        switch undoable.what {
+        case let .tick(before): change { try replica.untickTask(before: before, now: now()) }
+        case let .trash(id): change { try replica.restoreTask(id: id, now: now()) }
+        }
     }
 
     /// Makes a task that was ticked off one to do again.
@@ -130,9 +145,11 @@ final class TasksModel: SyncedModel {
         change { try replica.reopenTask(id: id, now: now()) }
     }
 
-    /// Deleting: the task goes to the bin and stays there.
+    /// Deleting: the task goes to the bin and stays there, unless it is
+    /// taken back in the next few seconds.
     func trash(_ id: String) {
         change { try replica.trashTask(id: id, now: now()) }
+        if bin.contains(where: { $0.id == id }) { offerUndo(Undoable(what: .trash(id), text: "In the bin.")) }
     }
 
     func restore(_ id: String) {
