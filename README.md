@@ -89,6 +89,8 @@ the same account as the notes: same server, same password, same encryption.
 The notes apps do not show logins and the vault does not show notes. Unlike
 the notes app, the vault keeps no key in the browser: it asks for the
 password whenever it is opened and locks after five minutes without use.
+The `Web app` workflow publishes it to the GitHub Pages site of a second
+repository, once that is set up (see the top of `.github/workflows/web.yml`).
 
 ## Changes
 

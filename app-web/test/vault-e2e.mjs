@@ -245,7 +245,7 @@ try {
   await field(a.page, 'name').fill('Made offline')
   await field(a.page, 'password').fill('x')
   await a.page.getByRole('button', { name: 'Save', exact: true }).click()
-  await a.page.locator('.status', { hasText: 'Offline' }).waitFor()
+  await a.page.locator('.status', { hasText: 'Offline — 1 change waiting' }).waitFor()
 
   // Left alone, the vault locks itself; what was being typed is kept.
   await a.page.getByRole('button', { name: 'New login' }).first().click()

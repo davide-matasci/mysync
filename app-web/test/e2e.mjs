@@ -642,8 +642,10 @@ try {
   assert.equal(await a.page.evaluate(() => window.mysync.notes.list().length), before, 'the notes are there offline')
   await a.page.getByRole('button', { name: 'New note' }).first().click()
   await type(a.page, 'written with no connection')
-  await a.page.evaluate(() => window.mysync.notes.flush())
-  await a.page.locator('.status', { hasText: 'Offline' }).waitFor()
+  // Stored in the browser before the page goes: "Offline" was showing
+  // already, so waiting for it would not wait for the write.
+  await a.page.evaluate(() => { window.mysync.notes.flush(); return window.mysync.notes.writes })
+  await a.page.locator('.status', { hasText: 'Offline — 1 change waiting' }).waitFor()
   if (shots) await a.page.screenshot({ path: join(shots, '17-offline.png') })
   await a.page.reload()
   await eventually(async () => assert.ok((await noteTexts(a.page)).includes('written with no connection')), 'the offline note survives a reload')

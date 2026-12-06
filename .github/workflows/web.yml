@@ -1,9 +1,21 @@
-# Publishes the web app to GitHub Pages.
+# Publishes the web app to GitHub Pages, and the password vault to the Pages
+# site of a second repository (a repository has one site and one address).
 #
 # One-time setup in the repository: Settings > Pages > Source: "GitHub Actions".
 # Optional repository variable (Settings > Secrets and variables > Actions > Variables):
 #   MYSYNC_SERVER   the server address the sign-in screen starts with,
 #                   such as https://sync.example.org
+#
+# One-time setup for the vault; until it is done the vault is not published:
+#   1. Create a second repository, with one commit in it (a README will do).
+#   2. Make a key pair (ssh-keygen -t ed25519 -N "" -f vault-key). Add
+#      vault-key.pub to the second repository (Settings > Deploy keys, with
+#      write access) and vault-key to this one as the secret VAULT_DEPLOY_KEY.
+#   3. Repository variables here:
+#        VAULT_REPOSITORY   the second repository, such as you/myvault
+#        VAULT_DOMAIN       optional, the vault's own address, such as vault.example.org
+#   4. After the first publish, in the second repository: Settings > Pages >
+#      Source: "Deploy from a branch", branch main; and the DNS record for VAULT_DOMAIN.
 name: Web app
 
 on:
@@ -52,6 +64,11 @@ jobs:
       - uses: actions/upload-pages-artifact@v3
         with:
           path: app-web/dist
+      - uses: actions/upload-artifact@v4
+        with:
+          name: vault
+          path: app-web/dist-vault
+          retention-days: 1
 
   # A job of its own, so that when Pages has a bad moment it can be re-run
   # without building (and uploading) a second time.
@@ -66,3 +83,44 @@ jobs:
     steps:
       - id: deployment
         uses: actions/deploy-pages@v4
+
+  # The vault's files become the whole content of the second repository.
+  vault:
+    name: Publish the vault
+    needs: build
+    if: vars.VAULT_REPOSITORY != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions: {}
+    concurrency:
+      group: vault
+      cancel-in-progress: false
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: vault
+          path: vault
+      - name: Push to the vault's repository
+        env:
+          DEPLOY_KEY: ${{ secrets.VAULT_DEPLOY_KEY }}
+          REPOSITORY: ${{ vars.VAULT_REPOSITORY }}
+          DOMAIN: ${{ vars.VAULT_DOMAIN }}
+        run: |
+          install -m 700 -d ~/.ssh
+          printf '%s\n' "$DEPLOY_KEY" > ~/.ssh/vault && chmod 600 ~/.ssh/vault
+          # GitHub's published host key, so the push cannot be led to another machine.
+          echo 'github.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl' > ~/.ssh/known_hosts
+          export GIT_SSH_COMMAND="ssh -i ~/.ssh/vault -o IdentitiesOnly=yes"
+          git clone --depth 1 "git@github.com:$REPOSITORY.git" site
+          # Everything that was there goes, so no file of an older version stays behind.
+          find site -mindepth 1 -maxdepth 1 ! -name .git -exec rm -rf {} +
+          cp -R vault/. site/
+          # Pages must serve the files as they are, and at the vault's own address.
+          touch site/.nojekyll
+          if [ -n "$DOMAIN" ]; then printf '%s\n' "$DOMAIN" > site/CNAME; fi
+          cd site
+          git add -A
+          if git diff --cached --quiet; then echo "Nothing changed."; exit 0; fi
+          git -c user.name="mysync" -c user.email="mysync@users.noreply.github.com" \
+            commit -q -m "Vault built from $GITHUB_REPOSITORY@$GITHUB_SHA"
+          git push -q origin HEAD
