@@ -342,7 +342,9 @@ impl Store {
             if change.id.is_empty() || change.id.len() > 64 || !change.id.is_ascii() {
                 return Err(StoreError::Invalid("bad item id"));
             }
-            let blob = if change.deleted {
+            // A deletion comes with a blob too: the proof, sealed by the
+            // device, that it was a device that deleted the item.
+            let blob = if change.deleted && change.blob.is_empty() {
                 Vec::new()
             } else {
                 crypto::decode(&change.blob).map_err(|_| StoreError::Invalid("bad item blob"))?

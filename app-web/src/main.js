@@ -741,6 +741,11 @@ async function openNotes(session) {
   notes.addEventListener('change', () => { renderList(); renderStatus(); renderBanner() })
   notes.addEventListener('status', renderStatus)
   notes.addEventListener('synced', ({ detail: outcome }) => {
+    if (outcome.refused?.length) {
+      // The server offered something no device of this account made.
+      const n = outcome.refused.length
+      say(`The server offered a deletion or an older version of ${n === 1 ? 'a note' : `${n} notes`} that did not come from your devices. Your ${n === 1 ? 'version was' : 'versions were'} kept.`)
+    }
     if (openId && !notes.get(openId)) {
       // Deleted on another device.
       openId = null

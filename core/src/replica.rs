@@ -9,6 +9,10 @@
 //!   edits that touch different fields or different lines are merged; edits
 //!   that collide are both kept, the losing one as a separate "conflict copy".
 //! * An edit beats a deletion made elsewhere.
+//! * The server is not taken at its word. A deletion counts only if it comes
+//!   sealed by a device, and every version carries a sealed number that only
+//!   goes up, so a deletion the server made up, or an older version it hands
+//!   out again, is refused and this device's copy is sent back.
 //! * Local changes stay marked as unsent until the server confirms them, so a
 //!   lost connection or a crash at any point only means sending them again.
 //!
@@ -35,7 +39,30 @@ pub struct Content {
     /// Set on a conflict copy: the id of the item it collided with.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub conflict_of: Option<String>,
+    /// Goes up with every change, on whichever device. A device that has seen
+    /// version 7 of an item knows that version 5 is not news. 0 in items
+    /// written before versions existed.
+    #[serde(default)]
+    pub version: u64,
     pub fields: Fields,
+}
+
+/// What is sealed and sent in place of the content when an item is deleted:
+/// proof that a device, and not the server, deleted it.
+#[derive(Serialize, Deserialize)]
+struct Tombstone {
+    deleted: bool,
+    version: u64,
+}
+
+/// What the server holds for an item, as far as this device can tell.
+enum Remote {
+    Live(Content),
+    /// Deleted by a device, at this version.
+    Gone(u64),
+    /// Said to be deleted, with nothing to show for it.
+    Unproven,
+    Unreadable,
 }
 
 impl Content {
@@ -95,6 +122,10 @@ pub struct SyncOutcome {
     pub conflicts: Vec<Conflict>,
     /// Items from the server that this device could not decrypt (left alone).
     pub unreadable: Vec<String>,
+    /// Items for which the server offered a deletion no device made, or a
+    /// version older than one this device has seen. This device's version was
+    /// kept and sent back.
+    pub refused: Vec<String>,
     /// The server knows less than it did last time, as after restoring an
     /// old backup. Nothing was removed here; everything is being sent again.
     pub server_rolled_back: bool,
@@ -185,7 +216,8 @@ impl Replica {
 
     pub fn create(&mut self, kind: &str, fields: Fields, now: i64) -> Result<String> {
         let id = crypto::new_id()?;
-        let content = Content { kind: kind.into(), created_at: now, updated_at: now, conflict_of: None, fields };
+        let content =
+            Content { kind: kind.into(), created_at: now, updated_at: now, conflict_of: None, version: 1, fields };
         self.entries.insert(id.clone(), Entry { server_rev: 0, content, deleted: false, dirty: true, base: None });
         self.touched.insert(id.clone());
         Ok(id)
@@ -204,6 +236,7 @@ impl Replica {
         entry.deleted = false;
         entry.content.fields = fields;
         entry.content.updated_at = now;
+        entry.content.version += 1;
         self.touched.insert(id.into());
         Ok(true)
     }
@@ -221,6 +254,7 @@ impl Replica {
             }
             entry.deleted = true;
             entry.content.updated_at = now;
+            entry.content.version += 1;
         }
         self.touched.insert(id.into());
         Ok(())
@@ -235,7 +269,12 @@ impl Replica {
         let mut changes = Vec::new();
         let mut pending = BTreeMap::new();
         for (id, entry) in self.entries.iter().filter(|(_, e)| e.dirty) {
-            let blob = if entry.deleted { String::new() } else { self.encrypt(id, &entry.content)? };
+            let blob = if entry.deleted {
+                let tombstone = Tombstone { deleted: true, version: entry.content.version };
+                crypto::seal_text(&self.key, id.as_bytes(), &serde_json::to_vec(&tombstone).map_err(invalid)?)?
+            } else {
+                self.encrypt(id, &entry.content)?
+            };
             changes.push(Change { id: id.clone(), base_rev: entry.server_rev, deleted: entry.deleted, blob });
             pending.insert(id.clone(), Pushed { content: entry.content.clone(), deleted: entry.deleted });
         }
@@ -315,22 +354,18 @@ impl Replica {
         if self.entries.get(id).is_some_and(|e| e.server_rev >= item.rev) {
             return Ok(());
         }
-        let theirs = if item.deleted {
-            None
-        } else {
-            match self.decrypt(id, &item.blob) {
-                Ok(content) => Some(content),
-                Err(_) => {
-                    outcome.unreadable.push(id.clone());
-                    return Ok(());
-                }
+        let theirs = match self.read_remote(item) {
+            Remote::Unreadable => {
+                outcome.unreadable.push(id.clone());
+                return Ok(());
             }
+            theirs => theirs,
         };
         let clean =
             |content: Content| Entry { server_rev: item.rev, content, deleted: false, dirty: false, base: None };
 
         let Some(ours) = self.entries.get(id).cloned() else {
-            if let Some(content) = theirs {
+            if let Remote::Live(content) = theirs {
                 self.entries.insert(id.clone(), clean(content));
                 self.touched.insert(id.clone());
                 outcome.changed.push(id.clone());
@@ -338,35 +373,73 @@ impl Replica {
             return Ok(());
         };
         self.touched.insert(id.clone());
+        // This device's version stays, with a number above both, and goes back up.
+        let stand = |ours: &Entry, their_version: u64, base: Option<Content>| {
+            let content = Content { version: ours.content.version.max(their_version) + 1, ..ours.content.clone() };
+            Entry { server_rev: item.rev, content, deleted: false, dirty: true, base }
+        };
 
         if !ours.dirty {
+            let known = ours.content.version;
             match theirs {
-                Some(content) => self.entries.insert(id.clone(), clean(content)),
-                None => self.entries.remove(id),
-            };
-            outcome.changed.push(id.clone());
+                // News, or the same thing again. (Before versions existed, anything was news.)
+                Remote::Live(content)
+                    if content.version > known
+                        || content.same_as(&ours.content)
+                        || (content.version, known) == (0, 0) =>
+                {
+                    self.entries.insert(id.clone(), clean(content));
+                    outcome.changed.push(id.clone());
+                }
+                // Not newer than what this device has, yet different.
+                Remote::Live(content) => {
+                    self.entries.insert(id.clone(), stand(&ours, content.version, Some(content.clone())));
+                    self.keep_aside(id, content)?;
+                    outcome.refused.push(id.clone());
+                }
+                Remote::Gone(version) if version > known => {
+                    self.entries.remove(id);
+                    outcome.changed.push(id.clone());
+                }
+                // A deletion from before this version, or one nobody sealed.
+                Remote::Gone(_) | Remote::Unproven => {
+                    let version = if let Remote::Gone(version) = theirs { version } else { 0 };
+                    self.entries.insert(id.clone(), stand(&ours, version, None));
+                    outcome.refused.push(id.clone());
+                }
+                Remote::Unreadable => unreachable!("handled above"),
+            }
             return Ok(());
         }
 
         // Changed here and on another device.
         match (ours.deleted, theirs) {
             // Deleted on both sides.
-            (true, None) => {
+            (true, Remote::Gone(_) | Remote::Unproven) => {
                 self.entries.remove(id);
             }
             // Deleted here, edited there: the edit wins.
-            (true, Some(theirs)) => {
+            (true, Remote::Live(theirs)) => {
                 self.entries.insert(id.clone(), clean(theirs));
                 outcome.changed.push(id.clone());
             }
             // Edited here, deleted there: the edit wins, and goes back up.
-            (false, None) => {
-                self.entries.insert(id.clone(), Entry { server_rev: item.rev, base: None, ..ours });
+            (false, Remote::Gone(version)) => {
+                self.entries.insert(id.clone(), stand(&ours, version, None));
             }
-            (false, Some(theirs)) if ours.content.same_as(&theirs) => {
+            (false, Remote::Unproven) => {
+                self.entries.insert(id.clone(), stand(&ours, 0, None));
+            }
+            (false, Remote::Live(theirs)) if ours.content.same_as(&theirs) => {
                 self.entries.insert(id.clone(), clean(theirs));
             }
-            (false, Some(theirs)) => match merged(&ours, &theirs) {
+            // The server is behind what this edit started from.
+            (false, Remote::Live(theirs)) if ours.base.as_ref().is_some_and(|base| theirs.version < base.version) => {
+                self.entries.insert(id.clone(), stand(&ours, theirs.version, Some(theirs.clone())));
+                self.keep_aside(id, theirs)?;
+                outcome.refused.push(id.clone());
+            }
+            (false, Remote::Live(theirs)) => match merged(&ours, &theirs) {
                 Some(content) if content.same_as(&theirs) => {
                     self.entries.insert(id.clone(), clean(theirs));
                     outcome.changed.push(id.clone());
@@ -380,7 +453,7 @@ impl Replica {
                 }
                 None => {
                     let copy_id = crypto::new_id()?;
-                    let content = Content { conflict_of: Some(id.clone()), ..ours.content };
+                    let content = Content { conflict_of: Some(id.clone()), version: 1, ..ours.content };
                     let copy = Entry { server_rev: 0, content, deleted: false, dirty: true, base: None };
                     self.entries.insert(copy_id.clone(), copy);
                     self.touched.insert(copy_id.clone());
@@ -389,6 +462,37 @@ impl Replica {
                     outcome.conflicts.push(Conflict { id: id.clone(), copy_id });
                 }
             },
+            (_, Remote::Unreadable) => unreachable!("handled above"),
+        }
+        Ok(())
+    }
+
+    /// Opens what the server sent for an item. Its word that the item is
+    /// deleted counts for nothing; only what a device sealed does.
+    fn read_remote(&self, item: &ServerItem) -> Remote {
+        let Ok(plain) = crypto::open_text(&self.key, item.id.as_bytes(), &item.blob) else {
+            return if item.deleted { Remote::Unproven } else { Remote::Unreadable };
+        };
+        if let Ok(Tombstone { deleted: true, version }) = serde_json::from_slice(&plain) {
+            return Remote::Gone(version);
+        }
+        serde_json::from_slice(&plain).map_or(Remote::Unreadable, Remote::Live)
+    }
+
+    /// The server offered a version that is not newer than this device's, and
+    /// this device cannot tell where it comes from: an old version handed out
+    /// again, or an edit by an app from before versions existed. It is not
+    /// taken, but not thrown away either: it becomes a copy next to the item.
+    /// The copy's id follows from its content, so that every device that
+    /// meets the same version makes the same copy, once.
+    fn keep_aside(&mut self, id: &str, theirs: Content) -> Result<()> {
+        let plain = serde_json::to_vec(&Content { version: 0, ..theirs.clone() }).map_err(invalid)?;
+        let copy_id = crypto::derived_id(&[b"mysync copy", id.as_bytes(), &plain]);
+        if !self.entries.contains_key(&copy_id) {
+            let content = Content { conflict_of: Some(id.into()), version: 1, ..theirs };
+            self.entries
+                .insert(copy_id.clone(), Entry { server_rev: 0, content, deleted: false, dirty: true, base: None });
+            self.touched.insert(copy_id);
         }
         Ok(())
     }
@@ -416,6 +520,7 @@ fn merged(ours: &Entry, theirs: &Content) -> Option<Content> {
         created_at: ours.content.created_at.min(theirs.created_at),
         updated_at: ours.content.updated_at.max(theirs.updated_at),
         conflict_of: theirs.conflict_of.clone(),
+        version: ours.content.version.max(theirs.version) + 1,
         fields: merge_fields(&base.fields, &ours.content.fields, &theirs.fields)?,
     })
 }
@@ -740,5 +845,130 @@ mod tests {
         assert!(outcome.conflicts.is_empty());
         assert_eq!(server.items.len(), 2, "the server has everything again");
         assert_eq!((a.list().len(), a.unsent()), (2, 0));
+    }
+
+    /// What a server in the wrong hands can do: put anything it likes, or
+    /// anything it has ever held, in an item's place.
+    fn plant(server: &mut MemoryServer, id: &str, deleted: bool, blob: &str) {
+        server.seq += 1;
+        let item = ServerItem { id: id.into(), rev: server.seq, deleted, blob: blob.into() };
+        server.items.insert(id.into(), item);
+    }
+
+    #[test]
+    fn a_deletion_the_server_made_up_is_refused() {
+        let (mut server, mut a, mut b) = (MemoryServer::default(), Replica::new(KEY), Replica::new(KEY));
+        let id = a.create("note", text("keep me"), 1).unwrap();
+        sync(&mut a, &mut server);
+        sync(&mut b, &mut server);
+
+        plant(&mut server, &id, true, "");
+        // The first device to notice says so, and puts the note back.
+        assert_eq!(settle(&mut a, &mut server).refused, vec![id.clone()]);
+        settle(&mut b, &mut server);
+        for replica in [&a, &b] {
+            assert_eq!(text_of(replica, &id), "keep me");
+            assert_eq!(replica.unsent(), 0);
+        }
+        assert!(!server.items[&id].deleted);
+        let mut c = Replica::new(KEY);
+        sync(&mut c, &mut server);
+        assert_eq!(text_of(&c, &id), "keep me");
+    }
+
+    #[test]
+    fn a_deletion_by_a_device_goes_through_but_cannot_be_played_again() {
+        let (mut server, mut a, mut b) = (MemoryServer::default(), Replica::new(KEY), Replica::new(KEY));
+        let id = a.create("note", text("one"), 1).unwrap();
+        let other = a.create("note", text("other"), 1).unwrap();
+        sync(&mut a, &mut server);
+        sync(&mut b, &mut server);
+
+        // A real deletion reaches the other device.
+        a.delete(&other, 2).unwrap();
+        sync(&mut a, &mut server);
+        assert!(server.items[&other].deleted && !server.items[&other].blob.is_empty());
+        assert_eq!(sync(&mut b, &mut server).changed, vec![other.clone()]);
+        assert!(b.get(&other).is_none());
+
+        // A deletes, B edits meanwhile: the edit wins and the note is back.
+        a.delete(&id, 3).unwrap();
+        sync(&mut a, &mut server);
+        let tombstone = server.items[&id].blob.clone();
+        b.update(&id, text("one, edited"), 4).unwrap();
+        settle(&mut b, &mut server);
+        sync(&mut a, &mut server);
+        assert_eq!(text_of(&a, &id), "one, edited");
+
+        // The old deletion, handed out once more, deletes nothing.
+        plant(&mut server, &id, true, &tombstone);
+        assert_eq!(settle(&mut a, &mut server).refused, vec![id.clone()]);
+        settle(&mut b, &mut server);
+        for replica in [&a, &b] {
+            assert_eq!(text_of(replica, &id), "one, edited");
+        }
+        assert!(!server.items[&id].deleted);
+    }
+
+    #[test]
+    fn an_older_version_handed_out_again_is_refused_and_kept_aside_once() {
+        let (mut server, mut a, mut b) = (MemoryServer::default(), Replica::new(KEY), Replica::new(KEY));
+        let id = a.create("note", text("first"), 1).unwrap();
+        sync(&mut a, &mut server);
+        let first = server.items[&id].blob.clone();
+        a.update(&id, text("second"), 2).unwrap();
+        sync(&mut a, &mut server);
+        sync(&mut b, &mut server);
+
+        plant(&mut server, &id, false, &first);
+        let seen_by_a = sync(&mut a, &mut server);
+        let seen_by_b = sync(&mut b, &mut server);
+        assert_eq!((seen_by_a.refused, seen_by_b.refused), (vec![id.clone()], vec![id.clone()]));
+        for _ in 0..2 {
+            settle(&mut a, &mut server);
+            settle(&mut b, &mut server);
+        }
+        for replica in [&a, &b] {
+            assert_eq!(text_of(replica, &id), "second");
+            // Both devices met the old version; it is kept as one copy, not two.
+            assert_eq!(all_texts(replica), ["first", "second"]);
+            assert_eq!(replica.unsent(), 0);
+        }
+        let copy = a.list().into_iter().find(|item| item.id != id).unwrap();
+        assert_eq!(copy.content.conflict_of, Some(id.clone()));
+
+        // The same goes for an edit under way when the server goes back.
+        a.update(&id, text("third"), 3).unwrap();
+        sync(&mut a, &mut server);
+        a.update(&id, text("fourth"), 4).unwrap();
+        plant(&mut server, &id, false, &first);
+        assert_eq!(settle(&mut a, &mut server).refused, vec![id.clone()]);
+        assert_eq!(all_texts(&a), ["first", "fourth"]);
+        sync(&mut b, &mut server);
+        assert_eq!(all_texts(&b), ["first", "fourth"]);
+    }
+
+    #[test]
+    fn items_from_before_versions_still_arrive() {
+        let (mut server, mut a) = (MemoryServer::default(), Replica::new(KEY));
+        let old = |words: &str| {
+            let content = json!({ "type": "note", "created_at": 1, "updated_at": 1, "fields": { "text": words } });
+            crypto::seal_text(&KEY, b"legacy", content.to_string().as_bytes()).unwrap()
+        };
+        plant(&mut server, "legacy", false, &old("then"));
+        // A deletion from then has no proof; of an item this device never had, it changes nothing.
+        plant(&mut server, "long-gone", true, "");
+        assert_eq!(sync(&mut a, &mut server).changed, vec!["legacy".to_string()]);
+        assert_eq!(a.list().len(), 1);
+        plant(&mut server, "legacy", false, &old("then, edited by an old app"));
+        sync(&mut a, &mut server);
+        assert_eq!(text_of(&a, "legacy"), "then, edited by an old app");
+
+        // Once edited here it has a version, and the old ones are no longer news.
+        a.update("legacy", text("now"), 2).unwrap();
+        sync(&mut a, &mut server);
+        plant(&mut server, "legacy", false, &old("then"));
+        assert_eq!(settle(&mut a, &mut server).refused, vec!["legacy".to_string()]);
+        assert_eq!(all_texts(&a), ["now", "then"]);
     }
 }

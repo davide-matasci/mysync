@@ -172,6 +172,21 @@ pub fn unwrap_master_key(wrap_key: &Key, wrapped: &str) -> Result<Key> {
     open_text(wrap_key, WRAP_CONTEXT, wrapped)?.try_into().map_err(|_| Error::Decrypt)
 }
 
+/// An id that follows from the given parts: the same parts, the same id.
+pub fn derived_id(parts: &[&[u8]]) -> String {
+    use sha2::Digest;
+    let mut hasher = Sha256::new();
+    for part in parts {
+        hasher.update((part.len() as u64).to_be_bytes());
+        hasher.update(part);
+    }
+    let mut b: [u8; 16] = hasher.finalize()[..16].try_into().expect("16 bytes");
+    b[6] = (b[6] & 0x0f) | 0x40;
+    b[8] = (b[8] & 0x3f) | 0x80;
+    let h: String = b.iter().map(|x| format!("{x:02x}")).collect();
+    format!("{}-{}-{}-{}-{}", &h[0..8], &h[8..12], &h[12..16], &h[16..20], &h[20..32])
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
