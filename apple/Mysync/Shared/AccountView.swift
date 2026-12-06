@@ -17,6 +17,12 @@ struct Account {
         }.value
     }
 
+    /// Signs the account out everywhere but here. The devices it signs out
+    /// keep what they hold and send it after signing in again.
+    func signOutOthers() async throws {
+        try check(response: await send(session.logoutOthersRequest()))
+    }
+
     /// Whether two-step sign-in is on for the account.
     func twoStepOn() async throws -> Bool {
         try session.twoStepOn(response: await send(session.accountRequest()))
@@ -56,6 +62,8 @@ struct AccountView: View {
     /// What was just done on one of the screens below.
     @State private var done = ""
     @State private var confirmingSignOut = false
+    @State private var confirmingOthers = false
+    @State private var othersProblem = ""
 
     var body: some View {
         Form {
@@ -96,6 +104,17 @@ struct AccountView: View {
                     : twoStepProblem)
             }
             Section {
+                Button {
+                    confirmingOthers = true
+                } label: {
+                    Label("Sign out other devices", systemImage: "iphone.slash")
+                }
+            } footer: {
+                Text(othersProblem.isEmpty
+                    ? "For a phone that is lost or a browser left signed in: ends every sign-in but this one. If someone may know your password, change it instead."
+                    : othersProblem)
+            }
+            Section {
                 Button(role: .destructive) {
                     confirmingSignOut = true
                 } label: {
@@ -114,7 +133,23 @@ struct AccountView: View {
         } message: {
             Text(warning)
         }
+        .alert("Sign out other devices?", isPresented: $confirmingOthers) {
+            Button("Sign them out", role: .destructive) { Task { await signOutOthers() } }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("They keep their notes and logins, and ask for your password again. This device stays signed in.")
+        }
         .task { await checkTwoStep() }
+    }
+
+    private func signOutOthers() async {
+        do {
+            try await account.signOutOthers()
+            othersProblem = ""
+            finished("Your other devices are signed out.")
+        } catch {
+            othersProblem = "That did not work (\(words(error)))."
+        }
     }
 
     private func finished(_ text: String) {

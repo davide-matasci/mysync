@@ -343,6 +343,12 @@ impl Session {
         Request { method: "POST", ..self.get("/v1/logout") }
     }
 
+    /// Ends every other session of the account; this one stays. The devices
+    /// it signs out keep what they hold and send it after signing in again.
+    pub fn logout_others_request(&self) -> Request {
+        Request { method: "POST", ..self.get("/v1/logout/others") }
+    }
+
     /// Every version of a note the server has; read with [`Session::history`].
     pub fn history_request(&self, id: &str) -> Request {
         self.get(&format!("/v1/items/{}/revisions", percent_encode(id)))

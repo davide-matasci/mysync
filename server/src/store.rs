@@ -273,12 +273,15 @@ impl Store {
             "UPDATE users SET kdf = ?1, auth_hash = ?2, wrapped_master_key = ?3 WHERE id = ?4",
             params![kdf, hash(&new_auth_key).to_vec(), request.wrapped_master_key, user_id],
         )?;
-        tx.execute(
-            "DELETE FROM sessions WHERE user_id = ?1 AND token_hash != ?2",
-            params![user_id, hash(&token).to_vec()],
-        )?;
+        end_others(&tx, user_id, &token)?;
         tx.commit()?;
         Ok(())
+    }
+
+    /// Ends every session of the account but the one that asked, `token`.
+    pub fn logout_others(&self, user_id: i64, token: &str) -> Result<()> {
+        let token = crypto::decode_key(token).map_err(|_| StoreError::Unauthorized)?;
+        end_others(&self.conn(), user_id, &token)
     }
 
     /// Starts turning two-step sign-in on: makes a secret for the
@@ -483,6 +486,15 @@ fn check_keys(auth_key: &str, kdf: &KdfParams, wrapped_master_key: &str) -> Resu
     }
     let kdf = serde_json::to_string(kdf).map_err(|e| StoreError::Internal(e.to_string()))?;
     Ok((auth_key, kdf))
+}
+
+/// Ends every session of the account but the one whose token is given.
+fn end_others(conn: &Connection, user_id: i64, token: &[u8]) -> Result<()> {
+    conn.execute(
+        "DELETE FROM sessions WHERE user_id = ?1 AND token_hash != ?2",
+        params![user_id, hash(token).to_vec()],
+    )?;
+    Ok(())
 }
 
 fn new_epoch() -> Result<Vec<u8>> {

@@ -66,6 +66,15 @@ export async function twoStepDisable(link, code) {
   core(() => check(answer))
 }
 
+/**
+ * Signs the account out everywhere but here. The devices it signs out keep
+ * what they hold and send it after signing in again.
+ */
+export async function signOutOthers(link) {
+  const answer = await send(link.logout_others_request())
+  core(() => check(answer))
+}
+
 /** Tells the server the session is over. */
 const endSession = (link) => send(link.logout_request())
 

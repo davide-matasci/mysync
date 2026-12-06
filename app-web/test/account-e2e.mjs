@@ -192,11 +192,25 @@ try {
   await vault.locator('.sidebar').waitFor()
   await notes.locator('.notes li', { hasText: 'not sent yet' }).waitFor()
 
-  // A new password: this browser stays signed in, another one is signed out.
+  // Signing out everywhere else: this browser stays signed in, another one
+  // is signed out and gets back in with the same password.
   const elsewhere = await open('elsewhere', vaultPage)
   await fill(elsewhere, first)
   await elsewhere.getByRole('button', { name: 'Sign in' }).click()
   await elsewhere.locator('.sidebar').waitFor()
+  // The page asks first; the answer is yes (see above).
+  await account.getByRole('button', { name: 'Sign them out' }).click()
+  await account.getByText('Your other devices and browsers are signed out. This one stays signed in.').waitFor()
+  await picture(account, 'others-signed-out')
+  await elsewhere.evaluate(() => window.myvault.vault.syncNow())
+  await elsewhere.getByText('Please sign in again.').waitFor()
+  await account.reload()
+  await account.getByText('Signed in as davide').waitFor()
+  await fill(elsewhere, first)
+  await elsewhere.getByRole('button', { name: 'Sign in' }).click()
+  await elsewhere.locator('.sidebar').waitFor()
+
+  // A new password: this browser stays signed in, another one is signed out.
   await account.getByRole('button', { name: 'Change…' }).click()
   await account.getByLabel('Current password').fill('not the password')
   await account.getByLabel('New password', { exact: true }).fill(second)

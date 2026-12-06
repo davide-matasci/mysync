@@ -92,8 +92,8 @@ the notes: same server, same password, same encryption. The notes apps do not
 show logins and the vault does not show notes.
 
 **Account page.** `account/` is the place to create an account, change its
-password, turn two-step sign-in on or off and sign out, for the notes and
-the vault alike. Too many wrong passwords or codes are refused for a while.
+password, turn two-step sign-in on or off, sign out, and sign out every
+other device, for the notes and the vault alike. Too many wrong passwords or codes are refused for a while.
 
 **One sign-in.** The three are pages of one site and share its sign-in:
 signing in to one signs in to all, in every open tab, and so does signing
@@ -127,8 +127,9 @@ still there and that all devices agree.
 
 ## Not there yet
 
-- Sign-ins that expire. A sign-in lasts until it is signed out; changing the
-  password ends all the others.
+- Sign-ins that expire. A sign-in lasts until it is signed out, here or
+  from another device's account page; changing the password ends all the
+  others too.
 - Paging: a sync sends everything new in one response.
 - Attachments, sharing between accounts.
 - Calendar and contacts.

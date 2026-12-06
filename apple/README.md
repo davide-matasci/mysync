@@ -68,7 +68,8 @@ its records on the device, unsent changes included; without the key nobody
 can read them, and signing in again brings them back.
 
 Both apps open the same account screen from their settings: changing the
-password, two-step sign-in and signing out are there and nowhere else. Each
+password, two-step sign-in, signing out and signing the other devices out
+are there and nowhere else. Each
 app syncs once more when it leaves the screen.
 
 The vault has a lock of its own: it opens with Face ID, Touch ID or the

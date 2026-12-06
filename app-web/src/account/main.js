@@ -3,7 +3,7 @@
 // sign-in is the site's: signed in here is signed in to the apps.
 
 import init, { Session } from '../core/mysync_core.js'
-import { createAccount, maySignOut, signIn, signOut, signedOutByServer, twoStepOn } from '../account.js'
+import { createAccount, maySignOut, signIn, signOut, signOutOthers, signedOutByServer, twoStepOn } from '../account.js'
 import { passwordForm, signInForm, twoStepForm } from '../account-forms.js'
 import { h } from '../dom.js'
 import { appMenu } from '../menu.js'
@@ -60,6 +60,23 @@ async function showAccount(session, notice = '') {
     twoStepButton.onclick = () => twoStepForm({ link, parent: page, say, on, changed: setTwoStep })
   }
 
+  const othersButton = h('button', { type: 'button' }, 'Sign them out')
+  othersButton.onclick = async () => {
+    if (!confirm('Sign out every other device and browser?\n\nThey keep their notes and logins, and ask for your password again.')) return
+    othersButton.disabled = true
+    try {
+      await signOutOthers(link)
+      say('Your other devices and browsers are signed out. This one stays signed in.')
+    } catch (error) {
+      if (error?.status === 401) {
+        signedOutByServer(session)
+        return leave('You were signed out. Sign in again.')
+      }
+      say(error?.message || String(error))
+    }
+    othersButton.disabled = false
+  }
+
   page.append(
     h('h1', {}, 'mysync account'),
     h('p.who', {}, 'Signed in as ', h('strong', {}, session.username), ' on ', new URL(session.server).host, '.'),
@@ -68,6 +85,10 @@ async function showAccount(session, notice = '') {
       h('button', { type: 'button', onclick: () => passwordForm({ link, parent: page, say }) }, 'Change…'),
     ),
     h('section', {}, h('span', {}, h('strong', {}, 'Two-step sign-in'), twoStepState), twoStepButton),
+    h('section', {},
+      h('span', {}, h('strong', {}, 'Other devices'), h('span.hint', {}, 'For a phone that is lost or a browser left signed in: ends every sign-in but this one. If someone may know your password, change it instead.')),
+      othersButton,
+    ),
     said,
     h('footer', {},
       h('button', { type: 'button', onclick: () => { if (!maySignOut()) return; signOut(session, link); leave() } }, 'Sign out'),

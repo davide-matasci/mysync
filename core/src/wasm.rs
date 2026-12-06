@@ -153,6 +153,10 @@ impl Session {
         to_json(&self.0.logout_request())
     }
 
+    pub fn logout_others_request(&self) -> JsResult<String> {
+        to_json(&self.0.logout_others_request())
+    }
+
     pub fn history_request(&self, id: &str) -> JsResult<String> {
         to_json(&self.0.history_request(id))
     }

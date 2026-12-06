@@ -157,6 +157,25 @@ fn credentials(name: &str, key: u8) -> Value {
 }
 
 #[tokio::test]
+async fn signing_out_everywhere_else_ends_the_other_sessions_only() {
+    let app = app(Registration::Open);
+    let here = signed_in(&app, "ada", 1).await;
+    let (_, elsewhere) = call(&app, "POST", "/v1/login", None, credentials("ada", 1)).await;
+    let elsewhere = elsewhere["token"].as_str().unwrap();
+    let somebody = signed_in(&app, "grace", 3).await;
+
+    assert_eq!(call(&app, "POST", "/v1/logout/others", None, json!({})).await.0, StatusCode::UNAUTHORIZED);
+    assert_eq!(call(&app, "POST", "/v1/logout/others", Some(&here), json!({})).await.0, StatusCode::OK);
+
+    let sync = json!({ "since": 0, "changes": [] });
+    assert_eq!(call(&app, "POST", "/v1/sync", Some(&here), sync.clone()).await.0, StatusCode::OK);
+    assert_eq!(call(&app, "POST", "/v1/sync", Some(elsewhere), sync.clone()).await.0, StatusCode::UNAUTHORIZED);
+    // Another account is not touched, and the password still signs in.
+    assert_eq!(call(&app, "POST", "/v1/sync", Some(&somebody), sync).await.0, StatusCode::OK);
+    assert_eq!(call(&app, "POST", "/v1/login", None, credentials("ada", 1)).await.0, StatusCode::OK);
+}
+
+#[tokio::test]
 async fn a_new_password_replaces_the_old_and_ends_other_sessions() {
     let app = app(Registration::Open);
     let here = signed_in(&app, "ada", 1).await;
