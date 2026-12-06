@@ -394,6 +394,33 @@ try {
   await sync(b.page)
   await eventually(async () => assert.equal((await noteTexts(b.page)).length, 1), 'B drops the deleted note')
 
+  // It went to the bin, on both; B takes it back out, and A has it again.
+  await a.page.getByText('is in the bin.').waitFor()
+  await b.page.locator('.tagbar li:has(.name:text-is("Bin")) button').click()
+  // The note deleted earlier is there too.
+  assert.equal(await b.page.locator('.tagbar li:has(.name:text-is("Bin")) .count').innerText(), '2')
+  await b.page.locator('.notes li:not(.bin-head) button').first().click()
+  await b.page.getByText('In the bin.').waitFor()
+  assert.equal(await b.page.getByRole('button', { name: 'Delete' }).isVisible(), false)
+  if (shots) await b.page.screenshot({ path: join(shots, '17-bin.png') })
+  await b.page.getByRole('button', { name: 'Restore' }).click()
+  await saved(b.page)
+  assert.equal(await b.page.locator('.tagbar li:has(.name:text-is("Bin")) .count').innerText(), '1')
+  assert.equal((await noteTexts(b.page)).length, 2)
+  await sync(a.page)
+  await eventually(async () => assert.equal((await noteTexts(a.page)).length, 2), 'A sees the note restored')
+
+  // Emptying the bin is what deletes for good.
+  await b.page.getByRole('button', { name: 'Delete' }).click()
+  await b.page.locator('.tagbar li:has(.name:text-is("Bin")) button').click()
+  b.page.once('dialog', (dialog) => dialog.accept())
+  await b.page.getByRole('button', { name: 'Empty bin' }).click()
+  await saved(b.page)
+  assert.equal(await b.page.locator('.tagbar li:has(.name:text-is("Bin"))').count(), 0)
+  await sync(a.page)
+  await eventually(async () => assert.equal((await noteTexts(a.page)).length, 1), 'A drops the note for good')
+  assert.equal(await a.page.evaluate(() => window.mysync.notes.bin().length), 0)
+
   // A Standard Notes backup is imported once, with its tags, dates and links.
   const backup = JSON.stringify({ items: [
     { uuid: 'sn-1', content_type: 'Note', created_at: '2020-05-06T07:08:09.000Z', updated_at: '2021-01-01T00:00:00.000Z', content: { title: 'Old diary', text: 'Dear diary', references: [] } },

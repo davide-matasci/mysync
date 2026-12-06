@@ -206,13 +206,14 @@ async function openNotes(session) {
   const tagChips = h('span.chips')
   const tagRow = h('div.tags', {}, tagChips, h('span.tag-field', {}, tagInput, tagMenu))
   const empty = h('div.empty', {}, h('p', {}, 'No note selected.'), h('button.primary', { type: 'button', onclick: () => newNote() }, 'New note'))
+  const deleteButton = h('button.danger', { type: 'button', onclick: () => deleteOpen() }, 'Delete')
   const pane = h('main.pane', {},
     h('header.bar', {},
       h('button.back', { type: 'button', 'aria-label': 'Back to the list', onclick: () => select(null) }, '‹ Notes'),
       h('span.spacer'),
       h('button', { type: 'button', title: 'Search in this note (Ctrl+F)', onclick: () => editor.toggleSearch() }, 'Find'),
       h('button', { type: 'button', onclick: () => showHistory() }, 'History'),
-      h('button.danger', { type: 'button', onclick: () => deleteOpen() }, 'Delete'),
+      deleteButton,
     ),
     banner,
     h('div.heading', {}, titleInput, tagRow, backlinks),
@@ -239,7 +240,8 @@ async function openNotes(session) {
         notes.list().filter((note) => note.id !== openId).map((note) => ({ id: note.id, title: note.title, detail: note.untitled ? note.preview.slice(0, 40) : undefined })),
       title: (id) => notes.get(id)?.title ?? null,
       create(title) {
-        const id = notes.create('')
+        inBin = false
+    const id = notes.create('')
         notes.patch(id, { title })
         return id
       },
@@ -563,12 +565,15 @@ async function openNotes(session) {
     closeSearch()
   }
 
+  /** Whether the list shows the bin. */
+  let inBin = false
   const LIST_PAGE = 100
   let listChoice = ''
   let listPages = 1
 
   function renderList() {
     const all = notes.list()
+    const bin = notes.bin()
     const tags = notes.tags()
     const views = notes.views().filter((view) => view.query)
     if (tagFilter && !tags.some(({ tag }) => tag === tagFilter)) tagFilter = null
@@ -576,21 +581,23 @@ async function openNotes(session) {
     const view = views.find(({ id }) => id === viewId)
     const row = (label, count, selected, choose, extra) =>
       h('li', { class: selected && !searching ? 'selected' : '' },
-        h('button', { type: 'button', title: extra?.title, onclick: () => { searching = false; editingView = null; choose(); renderSearch(); renderList() } }, h('span.name', {}, label), h('span.count', {}, String(count))),
+        h('button', { type: 'button', title: extra?.title, onclick: () => { searching = false; editingView = null; inBin = false; choose(); renderSearch(); renderList() } }, h('span.name', {}, label), h('span.count', {}, String(count))),
         extra?.edit && h('button.edit', { type: 'button', 'aria-label': `Edit the view ${label}`, onclick: extra.edit }, 'Edit'),
       )
     tagBar.replaceChildren(...[
-      row('All notes', all.length, !tagFilter && !viewId, () => { tagFilter = viewId = null }),
+      row('All notes', all.length, !tagFilter && !viewId && !inBin, () => { tagFilter = viewId = null }),
       views.length > 0 && h('li.label', {}, 'Views'),
       ...views.map((each) =>
         row(each.name, each.count, each.id === viewId, () => { tagFilter = null; viewId = each.id === viewId ? null : each.id }, { title: each.description, edit: () => openSearch(each) })),
       views.length > 0 && tags.length > 0 && h('li.label', {}, 'Tags'),
       ...tags.map(({ tag, count }) => row(`#${tag}`, count, tag === tagFilter, () => { viewId = null; tagFilter = tag === tagFilter ? null : tag })),
+      (bin.length > 0 || inBin) && h('li.label', {}, 'Deleted'),
+      (bin.length > 0 || inBin) && row('Bin', bin.length, inBin, () => { tagFilter = viewId = null; inBin = true }),
     ].filter(Boolean))
     const found = searching ? notes.matching(builder.query) : view ? notes.matching(view.query) : null
-    const shown = all.filter((note) => (found ? found.has(note.id) : !tagFilter || note.tags.includes(tagFilter)))
+    const shown = inBin && !searching ? bin : all.filter((note) => (found ? found.has(note.id) : !tagFilter || note.tags.includes(tagFilter)))
     // A long list is drawn a page at a time; the page count starts over when the choice changes.
-    const choice = JSON.stringify([searching && builder.query, viewId, tagFilter])
+    const choice = JSON.stringify([searching && builder.query, viewId, tagFilter, inBin])
     if (choice !== listChoice) { listChoice = choice; listPages = 1 }
     const drawn = shown.slice(0, listPages * LIST_PAGE)
     list.replaceChildren(
@@ -609,11 +616,16 @@ async function openNotes(session) {
         ),
       ),
     )
+    if (inBin && !searching && shown.length) {
+      list.prepend(h('li.bin-head', {},
+        h('span', {}, 'Notes stay here until you empty the bin.'),
+        h('button.danger', { type: 'button', onclick: () => emptyBin() }, 'Empty bin')))
+    }
     if (shown.length > drawn.length) {
       list.append(h('li.more', {}, h('button', { type: 'button', onclick: () => { listPages += 1; renderList() } },
         `Show more (${shown.length - drawn.length} not shown)`)))
     }
-    if (!shown.length) list.append(h('li.none', {}, all.length ? 'No note matches.' : 'No notes yet.'))
+    if (!shown.length) list.append(h('li.none', {}, inBin && !searching ? 'The bin is empty.' : all.length ? 'No note matches.' : 'No notes yet.'))
   }
 
   function renderStatus() {
@@ -630,7 +642,13 @@ async function openNotes(session) {
 
   function renderBanner() {
     const note = openId && notes.get(openId)
-    banner.classList.toggle('hidden', !note?.conflictOf)
+    deleteButton.classList.toggle('hidden', !!note?.trashedAt)
+    banner.classList.toggle('hidden', !note?.conflictOf && !note?.trashedAt)
+    if (note?.trashedAt) {
+      banner.replaceChildren(h('strong', {}, 'In the bin. '), 'This note was deleted; it is kept until the bin is emptied. ',
+        h('button.link', { type: 'button', onclick: () => restoreOpen() }, 'Restore'))
+      return
+    }
     if (!note?.conflictOf) return
     const original = notes.get(note.conflictOf)
     banner.replaceChildren(
@@ -670,12 +688,36 @@ async function openNotes(session) {
   function deleteOpen() {
     if (!openId) return
     const note = notes.get(openId)
-    if ((note.text.trim() || note.ownTitle.trim()) && !confirm(`Delete “${note.title}”?\n\nIts earlier versions stay in the history on the server.`)) return
+    save()
     clearTimeout(saveTimer)
     const id = openId
     openId = null
-    notes.remove(id)
+    notes.trash(id)
     select(null)
+    if (notes.get(id)) say(`“${note.title}” is in the bin.`)
+  }
+
+  function restoreOpen() {
+    if (!openId) return
+    save()
+    notes.restore(openId)
+    if (!notes.bin().length) inBin = false
+    say('Restored.')
+    renderList()
+    renderBanner()
+  }
+
+  function emptyBin() {
+    const bin = notes.bin()
+    const many = bin.length === 1 ? 'the note' : `the ${bin.length} notes`
+    if (!bin.length || !confirm(`Delete ${many} in the bin for good?\n\nThis cannot be undone.`)) return
+    if (bin.some((note) => note.id === openId)) {
+      clearTimeout(saveTimer)
+      openId = null
+    }
+    notes.emptyBin()
+    inBin = false
+    select(openId)
   }
 
   async function showHistory() {
