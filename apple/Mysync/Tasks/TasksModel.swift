@@ -175,6 +175,17 @@ final class TasksModel: SyncedModel {
         change { _ = try replica.deleteTaskList(id: id, now: now()) }
     }
 
+    /// Every task that is not in the bin, done or not, as JSON. Nothing in it
+    /// is encrypted.
+    func exportJson() -> Data {
+        Data(replica.exportTasksJson().utf8)
+    }
+
+    /// How many tasks that copy holds.
+    var exportCount: Int {
+        ([""] + lists.map(\.id)).reduce(0) { $0 + replica.tasksIn(list: $1).count + replica.tasksDoneIn(list: $1).count }
+    }
+
     override func refresh() {
         super.refresh()
         today = Day.today

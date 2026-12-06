@@ -459,6 +459,11 @@ impl Replica {
         self.0.save_task_list((!id.is_empty()).then_some(id), name, now as i64).map_err(|error| fail(error.into()))
     }
 
+    /// Every task that is not in the bin, as JSON. Nothing in it is encrypted.
+    pub fn export_tasks_json(&self) -> String {
+        self.0.export_tasks_json()
+    }
+
     /// Deletes a list; its tasks go to the bin. Says how many.
     pub fn delete_task_list(&mut self, id: &str, now: f64) -> JsResult<u32> {
         Ok(self.0.delete_task_list(id, now as i64)? as u32)

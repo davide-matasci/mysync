@@ -271,6 +271,48 @@ pub struct Typed {
     pub repeat: Option<Repeat>,
 }
 
+/// A task as a copy of all tasks holds it: what a person can read, and what
+/// it takes to make the same task again.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ExportedTask {
+    id: String,
+    title: String,
+    notes: String,
+    due: Option<String>,
+    repeat: Option<ExportedRepeat>,
+    /// When it was ticked off, like `2024-06-06T07:08:10.000Z`.
+    done: Option<String>,
+    last_done: Option<String>,
+    created: String,
+    updated: String,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ExportedRepeat {
+    every: u32,
+    unit: Unit,
+    after_done: bool,
+    /// The day its times are counted from.
+    start: Option<String>,
+}
+
+#[derive(Serialize)]
+struct ExportedList {
+    id: String,
+    name: String,
+    tasks: Vec<ExportedTask>,
+}
+
+#[derive(Serialize)]
+struct Exported {
+    format: &'static str,
+    version: u32,
+    inbox: Vec<ExportedTask>,
+    lists: Vec<ExportedList>,
+}
+
 /// The soonest first, those without a day last; the older first among equals.
 fn in_order(mut tasks: Vec<Task>) -> Vec<Task> {
     tasks.sort_by(|a, b| {
@@ -519,6 +561,49 @@ impl Replica {
         }
         self.delete(id, now)?;
         Ok(inside.len())
+    }
+
+    /// Every task that is not in the bin, done or not, as JSON: the inbox,
+    /// then each list with its tasks, those still to do first. Nothing in it
+    /// is encrypted.
+    pub fn export_tasks_json(&self) -> String {
+        let tasks_of = |list: &str| -> Vec<ExportedTask> {
+            let tasks = self.tasks_in(list).into_iter().chain(self.tasks_done_in(list));
+            tasks
+                .map(|task| {
+                    let stored = self.get(&task.id).and_then(|item| item.content.fields.get(REPEAT).cloned());
+                    let start = stored.as_ref().and_then(|repeat| repeat.get("start")).and_then(Value::as_str);
+                    ExportedTask {
+                        repeat: task.repeat.map(|repeat| ExportedRepeat {
+                            every: repeat.every,
+                            unit: repeat.unit,
+                            after_done: repeat.after_done,
+                            start: start.filter(|day| Day::parse(day).is_some()).map(String::from),
+                        }),
+                        id: task.id,
+                        title: task.title,
+                        notes: task.notes,
+                        due: task.due,
+                        done: task.done_at.map(crate::export::iso),
+                        last_done: task.last_done,
+                        created: crate::export::iso(task.created_at),
+                        updated: crate::export::iso(task.updated_at),
+                    }
+                })
+                .collect()
+        };
+        let exported = Exported {
+            format: "mytasks",
+            version: 1,
+            inbox: tasks_of(""),
+            lists: self
+                .task_lists()
+                .into_iter()
+                .map(|list| ExportedList { tasks: tasks_of(&list.id), id: list.id, name: list.name })
+                .collect(),
+        };
+        // Plain structs of strings and numbers: there is nothing in them JSON cannot say.
+        serde_json::to_string_pretty(&exported).unwrap_or_default() + "\n"
     }
 
     /// What to tell the user of the tasks about a sync; empty when nothing.
@@ -825,6 +910,56 @@ mod tests {
         // A list that is gone is not one a task can be put in.
         let id = a.save_task(None, &in_home("late"), 22).unwrap();
         assert_eq!(a.get(&id).unwrap().content.fields["list"], "");
+    }
+
+    #[test]
+    fn all_tasks_are_exported_as_json_but_for_the_bin() {
+        let mut replica = replica();
+        assert_eq!(
+            serde_json::from_str::<Value>(&replica.export_tasks_json()).unwrap(),
+            json!({ "format": "mytasks", "version": 1, "inbox": [], "lists": [] })
+        );
+        let home = replica.save_task_list(None, "Home", 1).unwrap();
+        replica.save_task_list(None, "Empty", 1).unwrap();
+        let rent = Typed { list: home.clone(), notes: "to the landlord".into(), ..typed("rent", "2026-01-31") };
+        let rent =
+            replica.save_task(None, &Typed { repeat: every(1, Unit::Month), ..rent }, 1_704_153_600_000).unwrap();
+        replica.complete_task(&rent, 1_717_657_690_000, "2026-01-31").unwrap();
+        let paint = replica.save_task(None, &Typed { list: home.clone(), ..typed("paint", "") }, 2).unwrap();
+        replica.complete_task(&paint, 1_717_657_690_000, "2026-02-01").unwrap();
+        let someday = replica.save_task(None, &typed("someday", ""), 3).unwrap();
+        let binned = replica.save_task(None, &typed("thrown away", ""), 4).unwrap();
+        replica.trash_task(&binned, 5).unwrap();
+
+        let text = replica.export_tasks_json();
+        assert!(
+            text.starts_with("{\n  \"format\": \"mytasks\",\n  \"version\": 1,\n  \"inbox\": [")
+                && text.ends_with("}\n")
+        );
+        let plain = |id: &str, title: &str, done: Value, created: &str, updated: &str| {
+            json!({
+                "id": id, "title": title, "notes": "", "due": null, "repeat": null, "done": done, "lastDone": null,
+                "created": created, "updated": updated,
+            })
+        };
+        let expected = json!({
+            "format": "mytasks",
+            "version": 1,
+            "inbox": [plain(&someday, "someday", Value::Null, "1970-01-01T00:00:00.003Z", "1970-01-01T00:00:00.003Z")],
+            "lists": [
+                { "id": replica.task_lists()[0].id, "name": "Empty", "tasks": [] },
+                { "id": home, "name": "Home", "tasks": [
+                    {
+                        "id": rent, "title": "rent", "notes": "to the landlord", "due": "2026-02-28",
+                        "repeat": { "every": 1, "unit": "month", "afterDone": false, "start": "2026-01-31" },
+                        "done": null, "lastDone": "2026-01-31",
+                        "created": "2024-01-02T00:00:00.000Z", "updated": "2024-06-06T07:08:10.000Z",
+                    },
+                    plain(&paint, "paint", "2024-06-06T07:08:10.000Z".into(), "1970-01-01T00:00:00.002Z", "2024-06-06T07:08:10.000Z"),
+                ] },
+            ],
+        });
+        assert_eq!(serde_json::from_str::<Value>(&text).unwrap(), expected);
     }
 
     #[test]
