@@ -63,6 +63,12 @@ const saved = async (page) => {
   await page.locator('.status', { hasText: 'All changes saved' }).waitFor()
 }
 const noteTexts = (page) => page.evaluate(() => window.mysync.notes.list().map((n) => n.text).sort())
+// Waits until the editor's list offers this choice and will take a key: for
+// its first 75 ms the list ignores Enter, which then starts a new line.
+const offered = async (page, choice) => {
+  await page.locator('.cm-tooltip-autocomplete li', { hasText: choice }).waitFor()
+  await page.waitForTimeout(150)
+}
 const type = async (page, text) => {
   await page.locator('.cm-content').click()
   await page.keyboard.press('Control+End')
@@ -257,7 +263,7 @@ try {
   // where it is linked from.
   const groceriesId = await a.page.evaluate(() => window.mysync.notes.list().find((n) => n.title === 'Groceries').id)
   await type(a.page, '\nsee [[Gro')
-  await a.page.locator('.cm-tooltip-autocomplete li', { hasText: 'Groceries' }).waitFor()
+  await offered(a.page, 'Groceries')
   await a.page.keyboard.press('Enter')
   await eventually(async () => { const t = await a.page.evaluate(() => window.mysync.editor.text()); assert.ok(t.endsWith(`see [[${groceriesId}]]`), JSON.stringify(t.slice(-80)) + ' ' + groceriesId) }, 'the link was inserted by id')
   assert.equal(await a.page.locator('.cm-notelink').innerText(), 'Groceries')
@@ -271,7 +277,7 @@ try {
   assert.equal(await a.page.locator('.cm-notelink').innerText(), 'Food list')
   // A link can also create its target; Backspace removes a link whole.
   await type(a.page, ' and [[Recipes')
-  await a.page.locator('.cm-tooltip-autocomplete li', { hasText: 'New note “Recipes”' }).waitFor()
+  await offered(a.page, 'New note “Recipes”')
   await a.page.keyboard.press('Enter')
   await eventually(async () => assert.deepEqual(await a.page.locator('.cm-notelink').allInnerTexts(), ['Food list', 'Recipes']), 'the new note is linked')
   assert.equal(await a.page.evaluate(() => window.mysync.notes.list().filter((n) => n.title === 'Recipes').length), 1)
@@ -349,23 +355,23 @@ try {
   await a.page.getByRole('button', { name: 'Find', exact: true }).click()
   await a.page.locator('.cm-search').waitFor({ state: 'detached' })
   await a.page.keyboard.type('/')
-  await a.page.locator('.cm-tooltip-autocomplete li', { hasText: 'Heading 1' }).waitFor()
+  await offered(a.page, 'Heading 1')
   if (shots) await a.page.screenshot({ path: join(shots, '10-slash.png') })
   await a.page.keyboard.type('head')
   await a.page.waitForTimeout(300) // the menu takes a moment to follow the typing
   await a.page.keyboard.press('Enter')
   await a.page.keyboard.type('Big\nsome /bol')
-  await a.page.locator('.cm-tooltip-autocomplete li', { hasText: 'Bold' }).waitFor()
+  await offered(a.page, 'Bold')
   await a.page.keyboard.press('Enter')
   await a.page.keyboard.type('strong')
   await a.page.keyboard.press('End')
   await a.page.keyboard.type(' and/or 1/2 /quo')
-  await a.page.locator('.cm-tooltip-autocomplete li', { hasText: 'Quote' }).waitFor()
+  await offered(a.page, 'Quote')
   await a.page.keyboard.press('Enter')
   await a.page.keyboard.type(' /note')
-  await a.page.locator('.cm-tooltip-autocomplete li', { hasText: 'Link to a note' }).waitFor()
+  await offered(a.page, 'Link to a note')
   await a.page.keyboard.press('Enter')
-  await a.page.locator('.cm-tooltip-autocomplete li', { hasText: 'Food list' }).waitFor()
+  await offered(a.page, 'Food list')
   await a.page.keyboard.type('Food')
   await a.page.waitForTimeout(300) // the menu takes a moment to follow the typing
   await a.page.keyboard.press('Enter')
@@ -615,7 +621,7 @@ try {
   await a.page.keyboard.type('after')
   assert.equal(await a.page.evaluate(() => window.mysync.editor.text()), `Where things live:\n\n${table}\n| email! | icloud |  |\n| x |  |  |\nafter`)
   await a.page.keyboard.type('\n\n/tab')
-  await a.page.locator('.cm-tooltip-autocomplete li', { hasText: 'Table' }).waitFor()
+  await offered(a.page, 'Table')
   await a.page.keyboard.press('Enter')
   await a.page.keyboard.type('h')
   assert.ok((await a.page.evaluate(() => window.mysync.editor.text())).endsWith('after\n\n| h |  |\n| --- | --- |\n|  |  |'))
