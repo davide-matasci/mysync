@@ -26,7 +26,7 @@ mv mysync-linux-x86_64 mysync && chmod +x mysync
 curl -fLO $R/run.sh && curl -fLO $R/update.sh
 cat > $A/var/lib/mysync/env <<'EOF'
 MYSYNC_LISTEN=127.0.0.1:3100
-MYSYNC_ORIGINS=https://davide-matasci.github.io
+MYSYNC_ORIGINS=https://mynotes.matasci.xyz
 EOF
 ```
 
@@ -67,7 +67,7 @@ linux --root /data/alpine sh /opt/mysync/run.sh > /dev/null 2>&1 &
 
 ## 5. Create your account
 
-Open the web app, enter `https://mysync.matasci.xyz` as the server, and
+Open the web app (https://mynotes.matasci.xyz), enter `https://mysync.matasci.xyz` as the server, and
 choose "Create an account". The first account closes registration.
 
 ## Updating
