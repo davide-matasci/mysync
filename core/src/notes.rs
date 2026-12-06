@@ -333,7 +333,10 @@ impl Replica {
 
     /// What to tell the user of the notes app about a sync; empty when nothing.
     pub fn note_sync_notice(&self, outcome: &crate::SyncOutcome) -> String {
-        let login = |id: &String| self.get(id).is_some_and(|item| item.content.kind == "login");
+        // What belongs to another app is that app's to say.
+        let login = |id: &String| {
+            self.get(id).is_some_and(|item| item.content.kind == "login" || crate::tasks::is_theirs(&item.content.kind))
+        };
         let refused = outcome.refused.iter().filter(|id| !login(id)).count();
         if outcome.conflicts.iter().any(|c| !login(&c.id) || !login(&c.copy_id)) {
             "A note was changed on two devices at once. Both versions were kept; look for “Conflict copy”.".into()

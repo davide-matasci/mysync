@@ -25,7 +25,7 @@ Every item is sealed with XChaCha20-Poly1305 under the master key, bound to its
 own id. If the password is forgotten, the data cannot be recovered.
 
 **Items.** Everything is an item: an id and an encrypted payload. The type
-("note", later "event", "contact") is inside the payload, so the server does
+("note", "login", "task"; later "event", "contact") is inside the payload, so the server does
 not even know what kind of thing it is storing.
 
 **Sync.** Each account has a counter; every accepted change gets the next
@@ -94,6 +94,15 @@ starting up, status line and leaving (`shell.js`).
 password, website, the key for one-time codes, notes) in the same account as
 the notes: same server, same password, same encryption. The notes apps do not
 show logins and the vault does not show notes.
+
+**Tasks.** The core knows tasks too (`core/src/tasks.rs`); the apps for
+them are still to come. A task has a title, notes, a list and a day it is
+due; one without a list is in the inbox. A task can repeat every so many
+days, weeks, months or years, on fixed days or counted from the day it was
+last done. Ticking a repeating task off moves it to its next time after
+today, however many it missed, so it is one task for ever, and ticking it
+off on two devices at once leaves one task, due at the later of the two
+days. Deleting a list puts its tasks in the bin.
 
 **Account page.** `account/` is the place to create an account, change its
 password, turn two-step sign-in on or off, sign out, and sign out every

@@ -21,7 +21,7 @@
 //! the same code run in a browser, in a native app and in tests.
 
 use crate::crypto::{self, Key};
-use crate::merge::{merge_fields, Fields};
+use crate::merge::{merge_fields_later, Fields};
 use crate::protocol::{Change, ServerItem, SyncRequest, SyncResponse};
 use crate::{Error, Result};
 use serde::{Deserialize, Serialize};
@@ -30,7 +30,7 @@ use std::collections::{BTreeMap, BTreeSet};
 /// The readable part of an item. This is what gets encrypted.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Content {
-    /// "note" today; "event", "contact" and others later.
+    /// "note", "login", "task" and so on; each app reads only its own.
     #[serde(rename = "type")]
     pub kind: String,
     /// Milliseconds since 1970, by the clock of the device that wrote it.
@@ -156,6 +156,8 @@ pub struct SyncOutcome {
     pub note_notice: String,
     /// The same for the password vault.
     pub login_notice: String,
+    /// The same for the tasks.
+    pub task_notice: String,
 }
 
 /// A record for the device's own storage. `value: None` means remove it.
@@ -695,7 +697,12 @@ fn merged(ours: &Entry, theirs: &Content) -> Option<Content> {
         updated_at: ours.content.updated_at.max(theirs.updated_at),
         conflict_of: theirs.conflict_of.clone(),
         version: ours.content.version.max(theirs.version) + 1,
-        fields: merge_fields(&base.fields, &ours.content.fields, &theirs.fields)?,
+        fields: merge_fields_later(
+            &base.fields,
+            &ours.content.fields,
+            &theirs.fields,
+            crate::tasks::later(&theirs.kind),
+        )?,
     })
 }
 
