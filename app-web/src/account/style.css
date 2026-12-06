@@ -7,6 +7,4 @@
 .account section > span { display: flex; flex-direction: column; gap: 0.2rem; flex: 1; min-width: 0; }
 .account section button { flex-shrink: 0; background: var(--bg); }
 .account .said { min-height: 1.5em; margin: 0; font-size: 0.9rem; }
-.apps { display: flex; flex-wrap: wrap; gap: 0.4rem 1.2rem; }
-.account a, .signin a { color: var(--accent); }
-.account footer { display: flex; align-items: center; gap: 1rem; }
+.account nav.apps { padding: 0; }

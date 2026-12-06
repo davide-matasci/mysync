@@ -1,8 +1,9 @@
 import init, { locked_logout_request } from '../core/mysync_core.js'
 import { signInLocked, unlockSession, endSession } from '../account.js'
-import { accountLink, signInForm } from '../account-forms.js'
+import { signInForm } from '../account-forms.js'
 import { send } from '../api.js'
 import { h } from '../dom.js'
+import { accountHref, appMenu } from '../menu.js'
 import { deleteRecords, openRecords } from '../storage.js'
 import { claimTab, releaseTab } from '../tab.js'
 import { Vault, generatePassword, readLogins, totpCode } from './vault.js'
@@ -49,6 +50,7 @@ const secretInput = (props = {}) => h('input', { type: 'password', autocomplete:
 
 function showSignIn(last, notice = '') {
   show(signInForm({
+    here: 'vault',
     title: 'myvault',
     intro: 'Your passwords, kept in your mysync account. Sign in with the same server, username and password as for your notes.',
     last,
@@ -153,6 +155,7 @@ async function openVault(session, locked) {
     h('aside.sidebar', {},
       h('header.bar', {}, search, h('button.primary', { type: 'button', onclick: () => edit(null) }, 'New login')),
       list,
+      appMenu('vault', session),
       h('footer.bar', {}, status, h('span.spacer'), h('button.link', { type: 'button', onclick: () => lock() }, 'Lock'), h('button.link', { type: 'button', onclick: () => showSettings() }, 'Settings')),
     ),
     pane,
@@ -475,7 +478,7 @@ async function openVault(session, locked) {
         h('div.option', {}, h('span', {}, h('strong', {}, 'Export all logins'), h('span.hint', {}, 'A .csv file that other password managers can read. Every password is in it, readable by anyone who opens it.'))),
         h('button', { type: 'button', onclick: () => { close(); exportLogins() } }, 'Export…'),
         h('hr'),
-        h('p.hint', {}, 'The vault locks after 5 minutes without use, and whenever the page is closed or reloaded. Your password and two-step sign-in are those of your mysync account; change them ', ACCOUNT_URL ? h('a', { href: accountLink(session), target: '_blank', rel: 'noopener' }, 'on the account page') : 'in mysync', '.'),
+        h('p.hint', {}, 'The vault locks after 5 minutes without use, and whenever the page is closed or reloaded. Your password and two-step sign-in are those of your mysync account; change them ', h('a', { href: accountHref('vault', session) }, 'on the account page'), '.'),
         h('hr'),
         h('p.hint', {}, 'Signed in as ', h('strong', {}, session.username), ' on ', new URL(session.server).host),
         h('button', { type: 'button', onclick: () => { close(); signOut() } }, 'Sign out'),

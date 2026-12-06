@@ -1,5 +1,6 @@
 // The account page: where an account is made, and where its password and
-// its two-step sign-in are changed, for the notes and the vault alike.
+// its two-step sign-in are changed, for the notes and the vault alike. Each
+// app has it, the same one, in its folder account/.
 //
 // It keeps nothing in the browser: the sign-in lasts until the page is
 // closed or reloaded, and the server is told when it is over.
@@ -8,12 +9,10 @@ import init, { Session } from '../core/mysync_core.js'
 import { createAccount, endSession, signIn, twoStepOn } from '../account.js'
 import { passwordForm, signInForm, twoStepForm } from '../account-forms.js'
 import { h } from '../dom.js'
+import { appMenu } from '../menu.js'
 
 const root = document.getElementById('app')
 const show = (...content) => root.replaceChildren(...content)
-
-/** Links to the apps this page was built to know, if any. */
-const apps = () => [NOTES_URL && h('a', { href: NOTES_URL }, 'Notes'), VAULT_URL && h('a', { href: VAULT_URL }, 'Passwords')].filter(Boolean)
 
 async function boot() {
   await init({ module_or_path: WASM_FILE })
@@ -24,7 +23,8 @@ async function boot() {
 }
 
 function showSignIn(last, notice = '') {
-  const form = signInForm({
+  show(signInForm({
+    here: 'account',
     title: 'mysync account',
     intro: 'One account for your notes and your passwords. Sign in to change its password or its two-step sign-in.',
     last,
@@ -34,10 +34,7 @@ function showSignIn(last, notice = '') {
       const session = await (creating ? createAccount(server, username, password) : signIn(server, username, password, code))
       await showAccount(session, creating ? 'Your account is made. Sign in to the apps with it.' : '')
     },
-  })
-  const links = apps()
-  if (links.length) form.append(h('p.hint.apps', {}, links))
-  show(form)
+  }))
 }
 
 async function showAccount(session, notice = '') {
@@ -89,8 +86,8 @@ async function showAccount(session, notice = '') {
     said,
     h('footer', {},
       h('button', { type: 'button', onclick: () => { endSession(link); leave() } }, 'Sign out'),
-      h('span.hint.apps', {}, apps()),
     ),
+    appMenu('account'),
   )
   show(page)
   try {

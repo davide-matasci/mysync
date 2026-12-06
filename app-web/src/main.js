@@ -3,6 +3,7 @@ import { createAccount, signIn, endSession, twoStepOn } from './account.js'
 import { formDialog as dialogIn, passwordForm, signInForm, twoStepForm } from './account-forms.js'
 import { core } from './api.js'
 import { h } from './dom.js'
+import { appMenu } from './menu.js'
 import { createEditor } from './editor.js'
 import { Notes, cleanTag, describeQuery } from './notes.js'
 import { createSearchBuilder } from './search.js'
@@ -24,6 +25,7 @@ async function boot() {
 
 function showSignIn(last, notice = '') {
   show(signInForm({
+    here: 'notes',
     title: 'mysync',
     last,
     notice,
@@ -140,6 +142,7 @@ async function openNotes(session) {
       tagBar,
       selectBar,
       list,
+      appMenu('notes', session),
       h('footer.bar', {}, status, h('span.spacer'), h('button.link', { type: 'button', onclick: () => showSettings() }, 'Settings')),
     ),
     pane,

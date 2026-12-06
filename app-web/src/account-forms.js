@@ -6,12 +6,7 @@ import qrcode from 'qrcode-generator'
 import { changePassword, registrationOpen, twoStepDisable, twoStepEnable, twoStepSetup } from './account.js'
 import { serverUrl } from './api.js'
 import { h } from './dom.js'
-
-/**
- * The account page's address, starting with this account's server and
- * username filled in. They go after the #, which no server is sent.
- */
-export const accountLink = ({ server, username }) => `${ACCOUNT_URL}/#${new URLSearchParams({ server, username })}`
+import { appMenu } from './menu.js'
 
 /** A field for the six digits an authenticator app shows. */
 export function codeInput() {
@@ -23,9 +18,9 @@ export function codeInput() {
  * signs in, or creates the account, and opens the app; what it throws is
  * told here. `last` is `{ server, username }` to start with. With `create`
  * (the warning to show with it), an account can be made where the server
- * takes new ones.
+ * takes new ones. `here` is the app, for the menu.
  */
-export function signInForm({ title, intro = '', last, notice = '', create = '', enter }) {
+export function signInForm({ here, title, intro = '', last, notice = '', create = '', enter }) {
   let creating = false
   const server = h('input', { type: 'url', name: 'server', inputmode: 'url', autocapitalize: 'none', spellcheck: 'false', required: true, placeholder: 'https://sync.example.org', value: last?.server || DEFAULT_SERVER })
   const name = h('input', { type: 'text', name: 'username', autocomplete: 'username', autocapitalize: 'none', spellcheck: 'false', required: true, value: last?.username || '' })
@@ -99,6 +94,7 @@ export function signInForm({ title, intro = '', last, notice = '', create = '', 
     submit,
     create ? toggle : null,
     message,
+    appMenu(here),
   )
   // Once the form is on the page.
   queueMicrotask(() => {

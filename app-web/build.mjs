@@ -1,11 +1,11 @@
-// Bundles the web apps, each ready for any static host: the notes into
-// dist/, the password vault into dist-vault/ and the account page into
-// dist-account/. The Rust core must have
+// Bundles the two web apps, each ready for any static host: the notes into
+// dist/ and the password vault into dist-vault/. Each gets the account page
+// (src/account) as its folder account/. The Rust core must have
 // been compiled to src/core first (scripts/build-web.sh does both).
 //
 // MYSYNC_SERVER, if set, is the server address the sign-in screens start with.
-// NOTES_URL, VAULT_URL and ACCOUNT_URL, if set, are where the apps are
-// published, such as https://notes.example.org: they link to each other.
+// NOTES_URL and VAULT_URL, if set, are where the apps are published, such
+// as https://notes.example.org: the menu of each leads to the other.
 //
 // Scripts, styles and the WebAssembly file get a fingerprint in their name,
 // so a browser never mixes files from two versions; only index.html keeps
@@ -23,12 +23,13 @@ const wasmFile = `core-${fingerprint(wasm)}.wasm`
 const address = (name) => JSON.stringify((process.env[name] || '').replace(/\/+$/, ''))
 const plain = ['icon.svg', 'icon-192.png', 'icon-512.png', 'apple-touch-icon.png', 'manifest.webmanifest']
 
-/** Builds the app whose page, script, styles and icons are in `src`, into `out`. */
-async function bundle(src, out) {
-  await rm(out, { recursive: true, force: true })
+/**
+ * Compiles the script and styles in `src` into `out`, for the app `app`, and
+ * writes the page with their names in it. `wasmPath` is where the page finds
+ * the WebAssembly file. Returns the two names.
+ */
+async function compile(src, out, app, wasmPath) {
   await mkdir(out, { recursive: true })
-  await writeFile(`${out}/${wasmFile}`, wasm)
-
   const result = await build({
     entryPoints: [`${src}/main.js`, `${src}/style.css`],
     bundle: true,
@@ -39,11 +40,11 @@ async function bundle(src, out) {
     entryNames: '[name]-[hash]',
     metafile: true,
     define: {
-      WASM_FILE: JSON.stringify(wasmFile),
+      APP: JSON.stringify(app),
+      WASM_FILE: JSON.stringify(wasmPath),
       DEFAULT_SERVER: address('MYSYNC_SERVER'),
       NOTES_URL: address('NOTES_URL'),
       VAULT_URL: address('VAULT_URL'),
-      ACCOUNT_URL: address('ACCOUNT_URL'),
     },
     logLevel: 'info',
   })
@@ -53,11 +54,23 @@ async function bundle(src, out) {
       .slice(out.length + 1)
   const script = built(`${src}/main.js`)
   const styles = built(`${src}/style.css`)
-
   const page = (await readFile(`${src}/index.html`, 'utf8'))
     .replace('href="style.css"', `href="${styles}"`)
     .replace('src="app.js"', `src="${script}"`)
   await writeFile(`${out}/index.html`, page)
+  return { script, styles }
+}
+
+/**
+ * Builds the app `app`, whose page, script, styles and icons are in `src`,
+ * into `out`, and the account page into its folder account/.
+ */
+async function bundle(app, src, out) {
+  await rm(out, { recursive: true, force: true })
+  await mkdir(out, { recursive: true })
+  await writeFile(`${out}/${wasmFile}`, wasm)
+  const { script, styles } = await compile(src, out, app, wasmFile)
+  await compile('src/account', `${out}/account`, app, `../${wasmFile}`)
   // What the running app compares itself with, to notice that a newer one is out.
   await writeFile(`${out}/version.json`, JSON.stringify({ build: `${script} ${styles}` }))
   for (const file of plain) await cp(`${src}/${file}`, `${out}/${file}`)
@@ -72,6 +85,5 @@ async function bundle(src, out) {
   await writeFile(`${out}/sw.js`, worker)
 }
 
-await bundle('src', 'dist')
-await bundle('src/vault', 'dist-vault')
-await bundle('src/account', 'dist-account')
+await bundle('notes', 'src', 'dist')
+await bundle('vault', 'src/vault', 'dist-vault')

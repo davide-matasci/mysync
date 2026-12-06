@@ -1,11 +1,10 @@
-// End-to-end test of the account page: the page and the vault on two origins
-// of their own, and a real server on a third, as in production.
+// End-to-end test of the account page, as the vault has it at account/, with
+// a real server on an origin of its own, as in production.
 //
 //   cargo build -p mysync-server && sh scripts/build-web.sh
 //   node app-web/test/account-e2e.mjs
 //
-// Built with ACCOUNT_URL set, and run with the same, it also follows the
-// vault's link to the page. Set SHOTS to a folder to keep screenshots.
+// Set SHOTS to a folder to keep screenshots.
 import { spawn } from 'node:child_process'
 import { createHmac } from 'node:crypto'
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
@@ -19,7 +18,7 @@ const root = new URL('../..', import.meta.url).pathname
 const port = 19000 + Math.floor(Math.random() * 900)
 const api = `http://127.0.0.1:${port}`
 const vaultOrigin = `http://localhost:${port + 2000}`
-const accountOrigin = process.env.ACCOUNT_URL || `http://localhost:${port + 3000}`
+const accountPage = `${vaultOrigin}/account/`
 const dir = mkdtempSync(join(tmpdir(), 'mysync-account-e2e-'))
 const shots = process.env.SHOTS
 const binary = process.env.MYSYNC_BIN || join(root, 'target/debug/mysync')
@@ -27,7 +26,7 @@ const binary = process.env.MYSYNC_BIN || join(root, 'target/debug/mysync')
 const types = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.wasm': 'application/wasm', '.svg': 'image/svg+xml', '.png': 'image/png', '.webmanifest': 'application/manifest+json' }
 const serve = (folder, origin) =>
   createServer((request, response) => {
-    const path = normalize(new URL(request.url, origin).pathname).replace(/^\/$/, '/index.html')
+    const path = normalize(new URL(request.url, origin).pathname).replace(/\/$/, '/index.html')
     try {
       const body = readFileSync(join(root, 'app-web', folder, path))
       response.writeHead(200, { 'content-type': types[extname(path)] || 'application/octet-stream' }).end(body)
@@ -35,10 +34,10 @@ const serve = (folder, origin) =>
       response.writeHead(404).end()
     }
   }).listen(Number(new URL(origin).port), '127.0.0.1')
-const webs = [serve('dist-vault', vaultOrigin), serve('dist-account', accountOrigin)]
+const webs = [serve('dist-vault', vaultOrigin)]
 
 const server = spawn(binary, [], {
-  env: { ...process.env, MYSYNC_LISTEN: `127.0.0.1:${port}`, MYSYNC_DATA: join(dir, 'db.sqlite'), MYSYNC_ORIGINS: `${vaultOrigin},${accountOrigin}` },
+  env: { ...process.env, MYSYNC_LISTEN: `127.0.0.1:${port}`, MYSYNC_DATA: join(dir, 'db.sqlite'), MYSYNC_ORIGINS: vaultOrigin },
   stdio: ['ignore', 'inherit', 'inherit'],
 })
 for (let i = 0; ; i++) {
@@ -78,7 +77,7 @@ const codeAt = (secret, step) => {
 
 try {
   // An account is made on the page; nothing about it is kept in the browser.
-  const account = await open('account', accountOrigin)
+  const account = await open('account', accountPage)
   await account.getByLabel('Server').fill(api)
   await account.getByLabel('Server').blur()
   await account.getByRole('button', { name: 'Create an account' }).click()
@@ -101,16 +100,22 @@ try {
   await fill(vault, first)
   await vault.getByRole('button', { name: 'Sign in' }).click()
   await vault.locator('.sidebar').waitFor()
-  if (process.env.ACCOUNT_URL) {
-    await vault.getByRole('button', { name: 'Settings' }).click()
-    const [linked] = await Promise.all([vault.context().waitForEvent('page'), vault.getByRole('link', { name: 'on the account page' }).click()])
-    await linked.getByRole('button', { name: 'Sign in' }).waitFor()
-    assert.equal(await linked.getByLabel('Server').inputValue(), api)
-    assert.equal(await linked.getByLabel('Username').inputValue(), 'davide')
-    assert.equal(linked.url(), `${accountOrigin}/`, 'the account is taken out of the address')
-    await linked.close()
-    console.log('account e2e: followed the link from the vault')
-  }
+  assert.equal(await vault.locator('nav.apps a[aria-current]').innerText(), 'Passwords')
+  await vault.getByRole('button', { name: 'Settings' }).click()
+  assert.equal(await vault.getByRole('link', { name: 'on the account page' }).getAttribute('href'), await vault.locator('nav.apps').getByRole('link', { name: 'Account' }).getAttribute('href'))
+  await vault.getByRole('button', { name: 'Close' }).click()
+  await picture(vault, 'vault-menu')
+  // The menu's link says which account, and the page takes that out of the address.
+  await vault.locator('nav.apps').getByRole('link', { name: 'Account' }).click()
+  await vault.getByRole('heading', { name: 'mysync account' }).waitFor()
+  assert.equal(await vault.getByLabel('Server').inputValue(), api)
+  assert.equal(await vault.getByLabel('Username').inputValue(), 'davide')
+  assert.equal(vault.url(), accountPage)
+  assert.equal(await vault.locator('nav.apps a[aria-current]').innerText(), 'Account')
+  // And the menu leads back to the vault, which locked when it was left.
+  await vault.locator('nav.apps').getByRole('link', { name: 'Passwords' }).click()
+  await vault.getByText('Locked.').waitFor()
+  assert.equal(vault.url(), `${vaultOrigin}/`)
 
   // A wrong password is told; the right one opens the account.
   await fill(account, 'not the password')
@@ -139,7 +144,6 @@ try {
   await account.getByRole('button', { name: 'Sign in' }).click()
   await account.getByText('Signed in as davide').waitFor()
   // The vault that was signed in is signed out by the server.
-  await vault.reload()
   await vault.getByText('Locked.').waitFor()
   await vault.getByLabel('Password').fill(first)
   await vault.getByRole('button', { name: 'Unlock' }).click()
