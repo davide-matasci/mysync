@@ -6,6 +6,7 @@ import { h } from './dom.js'
 import { createEditor } from './editor.js'
 import { Notes, cleanTag } from './notes.js'
 import { createSearchBuilder, describe, isBlank, matches, parseQuery } from './search.js'
+import { exportZip } from './export.js'
 import { backupText, readStandardNotes, CHECK_TAG } from './import.js'
 import { clearSession, deleteRecords, loadSession, openRecords, saveSession } from './storage.js'
 
@@ -162,6 +163,7 @@ async function openNotes(session) {
     deleteViewButton,
   )
   const banner = h('div.banner.hidden')
+  const updateBar = h('div.update.hidden', { role: 'status' }, 'A new version of mysync is ready.', h('button', { type: 'button', onclick: async () => { save(); await notes.writes; location.reload() } }, 'Reload'))
   const toast = h('div.toast.hidden', { role: 'status' })
   const editorHost = h('div.editor')
   const scheduleSave = () => {
@@ -218,6 +220,7 @@ async function openNotes(session) {
   )
   const shell = h('div.shell', {},
     h('aside.sidebar', {},
+      updateBar,
       h('header.bar', {}, h('button.grow', { type: 'button', onclick: () => openSearch(null) }, 'New search'), h('button.primary.grow', { type: 'button', onclick: () => newNote() }, 'New note')),
       searchBox,
       tagBar,
@@ -333,6 +336,8 @@ async function openNotes(session) {
         h('hr'),
         h('div.option', {}, h('span', {}, h('strong', {}, 'Import from Standard Notes'), h('span.hint', {}, 'Choose a decrypted backup: the zip, or the “Standard Notes Backup and Import File.txt” inside it.'))),
         h('button', { type: 'button', onclick: () => importPicker.click() }, 'Choose a backup…'),
+        h('div.option', {}, h('span', {}, h('strong', {}, 'Export all notes'), h('span.hint', {}, 'A zip with one Markdown file per note, readable without mysync. Keep one somewhere that is not this browser or your server.'))),
+        h('button', { type: 'button', onclick: () => { close(); exportNotes() } }, 'Export…'),
         h('hr'),
         h('div.option', {}, h('span', {}, h('strong', {}, 'Password'), h('span.hint', {}, 'Changing it signs your other devices out; they sign in again with the new one.'))),
         h('button', { type: 'button', onclick: () => { close(); showPassword() } }, 'Change password…'),
@@ -347,6 +352,15 @@ async function openNotes(session) {
     shell.append(dialog)
     dialog.addEventListener('close', close)
     dialog.showModal()
+  }
+
+  function exportNotes() {
+    save()
+    const all = notes.list()
+    const link = h('a', { href: URL.createObjectURL(exportZip(all)), download: `mysync-notes-${new Date().toISOString().slice(0, 10)}.zip` })
+    link.click()
+    setTimeout(() => URL.revokeObjectURL(link.href), 60000)
+    say(`Exported ${all.length === 1 ? '1 note' : `${all.length} notes`}. The file is not encrypted: keep it somewhere safe.`)
   }
 
   /** A small dialog with a form: `fields` go above the message and the button. */
@@ -745,6 +759,20 @@ async function openNotes(session) {
 
   notes.addEventListener('change', () => { renderList(); renderStatus(); renderBanner() })
   notes.addEventListener('status', renderStatus)
+  // A tab left open keeps running the version it was loaded with. Look now
+  // and then whether a newer one is out, and offer to reload.
+  const runningBuild = `${document.querySelector('script[type=module]')?.getAttribute('src')} ${document.querySelector('link[rel=stylesheet]')?.getAttribute('href')}`
+  async function checkForUpdate() {
+    if (document.visibilityState !== 'visible' || !updateBar.isConnected) return
+    try {
+      const { build } = await (await fetch('version.json', { cache: 'no-store' })).json()
+      updateBar.classList.toggle('hidden', !build || build === runningBuild)
+    } catch {}
+  }
+  document.addEventListener('visibilitychange', checkForUpdate)
+  setInterval(checkForUpdate, 30 * 60 * 1000)
+  setTimeout(checkForUpdate, 60 * 1000)
+
   notes.addEventListener('synced', ({ detail: outcome }) => {
     if (outcome.refused?.length) {
       // The server offered something no device of this account made.

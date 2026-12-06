@@ -6,7 +6,7 @@ import { createHmac } from 'node:crypto'
 //   node app-web/test/e2e.mjs
 //
 // Set SHOTS to a folder to keep screenshots.
-import { spawn } from 'node:child_process'
+import { execFileSync, spawn } from 'node:child_process'
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { createServer } from 'node:http'
 import { tmpdir } from 'node:os'
@@ -489,6 +489,30 @@ try {
   await a.page.getByRole('button', { name: 'Settings' }).click()
   await a.page.getByRole('button', { name: 'Turn off…' }).waitFor()
   await a.page.getByRole('button', { name: 'Close' }).click()
+
+  // Every note can be taken out as Markdown files in a zip.
+  await a.page.getByRole('button', { name: 'Settings' }).click()
+  const [download] = await Promise.all([a.page.waitForEvent('download'), a.page.getByRole('button', { name: 'Export…' }).click()])
+  assert.match(download.suggestedFilename(), /^mysync-notes-\d{4}-\d\d-\d\d\.zip$/)
+  const listing = 'import sys, zipfile, json; z = zipfile.ZipFile(sys.argv[1]); assert z.testzip() is None; print(json.dumps({n: z.read(n).decode() for n in z.namelist()}))'
+  const exported = JSON.parse(execFileSync('python3', ['-c', listing, await download.path()], { encoding: 'utf8' }))
+  assert.deepEqual(Object.keys(exported).sort(), ['Index.md', 'Old diary.md', 'Untitled.md'])
+  assert.ok(exported['Index.md'].endsWith('See [[Old diary]]\n'), exported['Index.md'])
+  assert.ok(exported['Old diary.md'].includes('tags: ["journal"]\ncreated: 2020-05-06T07:08:09.000Z'))
+
+  // An open tab notices that a newer version of the app is out.
+  const lookForUpdate = () => a.page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')))
+  await lookForUpdate()
+  await a.page.waitForTimeout(300)
+  assert.equal(await a.page.locator('.update').isVisible(), false, 'this is the current version')
+  await a.page.route('**/version.json', (route) => route.fulfill({ json: { build: 'main-NEWER.js style-NEWER.css' } }))
+  await lookForUpdate()
+  await a.page.getByText('A new version of mysync is ready.').waitFor()
+  if (shots) await a.page.screenshot({ path: join(shots, '16-update.png') })
+  await a.page.unroute('**/version.json')
+  await a.page.getByRole('button', { name: 'Reload' }).click()
+  await a.page.locator('.notes .title').first().waitFor()
+  assert.equal(await a.page.locator('.update').isVisible(), false)
 
   // A second tab takes over; the first one steps aside.
   const second = await a.context.newPage()
