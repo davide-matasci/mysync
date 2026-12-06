@@ -34,26 +34,43 @@ MYSYNC_LISTEN=127.0.0.1:3199 MYSYNC_DATA=/tmp/mysync-test.sqlite MYSYNC_REGISTRA
 MYSYNC_TEST_SERVER=http://127.0.0.1:3199 swift test
 ```
 
-## The iOS app
+## The iOS apps
 
-`Mysync/` is the app: SwiftUI, iOS 16 or later. Its project file is written by
-hand (no generator): it names the `Sources/` folder, so a new Swift file needs
-no change to it. Build the package first, then open
-`Mysync/Mysync.xcodeproj` and run it on a simulator, or:
+`Mysync/` holds two apps in one Xcode project: **Mysync**, the notes, and
+**Myvault**, the password vault. Both are SwiftUI, iOS 16 or later. The
+project file is written by hand (no generator): it names three folders, so a
+new Swift file needs no change to it.
+
+- `Sources/` is the notes app, `Vault/` the vault.
+- `Shared/` is in both: the sign-in screen, the Keychain and the record store.
+
+Build the package first, then open `Mysync/Mysync.xcodeproj`, choose the
+scheme (Mysync or Myvault) and run it on a simulator, or:
 
 ```sh
-xcodebuild build -project apple/Mysync/Mysync.xcodeproj -scheme Mysync \
+xcodebuild build -project apple/Mysync/Mysync.xcodeproj -scheme Myvault \
   -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO
 ```
 
 That unsigned build is what CI makes; it compiles everything but cannot
-use the Keychain, so signing in fails with error -34018. To run the app, let
+use the Keychain, so signing in fails with error -34018. To run an app, let
 Xcode sign it (the default when you press Run), or leave out
 `CODE_SIGNING_ALLOWED=NO`.
 
-The app keeps the session in the Keychain and the encrypted records in one
-SQLite file per account, under Application Support. Signing out removes
-both.
+Each app keeps the encrypted records in one SQLite file per account, under
+its own Application Support, and syncs on its own. The session (token and
+key) is one for both: it is in a Keychain group they share
+(`Mysync.entitlements`), so signing in to one signs the other in, and signing
+out of one signs the other out. The app that was signed out from afar keeps
+its records on the device, unsent changes included; without the key nobody
+can read them, and signing in again brings them back.
+
+The vault has a lock of its own: it opens with Face ID, Touch ID or the
+device's passcode, and locks again when the app has been out of sight for a
+minute. The lock is a door, not a second key: the key is in the Keychain
+either way, because the notes app needs it without asking. A device with no
+passcode cannot lock the vault. What is copied leaves the clipboard after a
+minute and is not handed to other devices.
 
 ### On your own iPhone, with a free Apple account
 
@@ -68,13 +85,15 @@ after 7 days; running it again from Xcode renews it and keeps the notes.
    Leave "Automatically manage signing" ticked and choose your Personal Team.
    If Xcode says the bundle identifier is not available, change
    `xyz.matasci.mysync` to something of your own, such as
-   `xyz.matasci.mysync.dev`.
+   `xyz.matasci.mysync.dev`. Do the same for the target **Myvault**, with the
+   same team: the two share a sign-in only when one team signs both.
 4. Connect the iPhone by cable, unlock it and tap **Trust**.
 5. On the iPhone: Settings → Privacy & Security → **Developer Mode** → on. It
    restarts. (The switch appears only after the phone has been connected to
    Xcode once.)
 6. In Xcode choose the iPhone in the bar at the top and press **Run** (⌘R). The
-   first build for a new phone takes a few minutes.
+   first build for a new phone takes a few minutes. To put the other app on
+   the phone, choose its scheme next to the iPhone in that bar and run again.
 7. The first time, the iPhone refuses to open the app. Settings → General →
    **VPN & Device Management** → your Apple ID → **Trust**, then open it again.
 

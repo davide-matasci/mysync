@@ -1,8 +1,19 @@
 import MysyncCore
 import SwiftUI
 
+/// Signing in, or making an account. Both apps show it; signing in to one
+/// signs the other in too, because they share the session in the Keychain.
 struct SignInView: View {
-    @ObservedObject var app: AppModel
+    /// The app's symbol, its name and what it says about itself.
+    let systemImage: String
+    let name: String
+    let tagline: String
+    /// Why the remembered session could not be used, if it could not.
+    let problem: String
+    /// The account last used here, to fill in the form.
+    let lastServer: String
+    let lastUsername: String
+    let signedIn: (SessionInfo) throws -> Void
 
     @State private var server = ""
     @State private var username = ""
@@ -22,11 +33,11 @@ struct SignInView: View {
             Form {
                 Section {
                     VStack(spacing: 8) {
-                        Image(systemName: "lock.doc.fill")
+                        Image(systemName: systemImage)
                             .font(.system(size: 52))
                             .foregroundStyle(Color.mysync)
-                        Text("mysync").font(.largeTitle.bold())
-                        Text("Your notes, encrypted on this device.")
+                        Text(name).font(.largeTitle.bold())
+                        Text(tagline)
                             .font(.subheadline)
                             .foregroundStyle(.secondary)
                     }
@@ -55,9 +66,9 @@ struct SignInView: View {
                 } footer: {
                     VStack(alignment: .leading, spacing: 8) {
                         if registering {
-                            Text("Your password encrypts your notes on this device before they are sent. Nobody can reset it for you: if you forget it, your notes cannot be recovered.")
+                            Text("Your password encrypts your notes and logins on this device before they are sent. Nobody can reset it for you: if you forget it, they cannot be recovered.")
                         }
-                        let said = message.isEmpty ? app.problem : message
+                        let said = message.isEmpty ? problem : message
                         if !said.isEmpty { Text(said).foregroundStyle(.primary) }
                     }
                 }
@@ -97,7 +108,7 @@ struct SignInView: View {
             .background(Color(.systemGroupedBackground).ignoresSafeArea())
             .navigationBarHidden(true)
             .onAppear {
-                if server.isEmpty { (server, username) = (app.server, app.username) }
+                if server.isEmpty { (server, username) = (lastServer, lastUsername) }
             }
             // Offer to create an account only where the server accepts one.
             .task(id: server) {
@@ -141,7 +152,7 @@ struct SignInView: View {
                     let login = await send(try steps.loginRequest(password: password, code: code, params: params))
                     return try steps.session(login: login)
                 }.value
-                try app.signedIn(info)
+                try signedIn(info)
             } catch let MysyncError.Failed(_, _, _, codeRequired, wrongCode) where codeRequired || wrongCode {
                 // The password was right; what is missing is the second step.
                 askForCode = true
@@ -156,4 +167,10 @@ struct SignInView: View {
             }
         }
     }
+}
+
+/// An error in words fit to show; the core's own are already that.
+func words(_ error: Error) -> String {
+    if case let MysyncError.Failed(_, message, _, _, _) = error { return message }
+    return error.localizedDescription
 }

@@ -9,7 +9,7 @@
 //! records [`Replica::drain_persist`] hands it, and it carries each
 //! [`Request`] to the server and brings the [`Response`] back.
 
-use mysync_core::{client, crypto, import, notes, tables};
+use mysync_core::{client, crypto, import, notes, tables, vault};
 use std::sync::{Arc, Mutex, MutexGuard};
 
 uniffi::setup_scaffolding!();
@@ -274,6 +274,117 @@ pub struct NoteVersion {
     pub what: String,
 }
 
+/// One login of the password vault.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct Login {
+    pub id: String,
+    /// What the user typed as the name; may be empty.
+    pub name: String,
+    /// What to show as the name.
+    pub title: String,
+    pub username: String,
+    pub password: String,
+    /// The website, as typed.
+    pub url: String,
+    /// The website's name alone, for lists.
+    pub host: String,
+    /// The address to open, when the website is one that can be opened.
+    pub link: Option<String>,
+    /// The key for one-time codes; empty when there is none.
+    pub totp: String,
+    pub notes: String,
+    /// Milliseconds since 1970.
+    pub created_at: i64,
+    pub updated_at: i64,
+    /// Set on a conflict copy: the id of the login it collided with.
+    pub conflict_of: Option<String>,
+    /// Not yet on the server.
+    pub unsent: bool,
+    /// Set while the login is in the bin: when it was put there.
+    pub trashed_at: Option<i64>,
+}
+
+impl From<vault::Login> for Login {
+    fn from(login: vault::Login) -> Login {
+        Login {
+            id: login.id,
+            name: login.name,
+            title: login.title,
+            username: login.username,
+            password: login.password,
+            url: login.url,
+            host: login.host,
+            link: login.link,
+            totp: login.totp,
+            notes: login.notes,
+            created_at: login.created_at,
+            updated_at: login.updated_at,
+            conflict_of: login.conflict_of,
+            unsent: login.unsent,
+            trashed_at: login.trashed_at,
+        }
+    }
+}
+
+fn all_logins(logins: Vec<vault::Login>) -> Vec<Login> {
+    logins.into_iter().map(Login::from).collect()
+}
+
+/// What a person fills in for a login.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct TypedLogin {
+    pub name: String,
+    pub username: String,
+    pub password: String,
+    pub url: String,
+    pub totp: String,
+    pub notes: String,
+}
+
+impl From<TypedLogin> for vault::Typed {
+    fn from(typed: TypedLogin) -> vault::Typed {
+        vault::Typed {
+            name: typed.name,
+            username: typed.username,
+            password: typed.password,
+            url: typed.url,
+            totp: typed.totp,
+            notes: typed.notes,
+        }
+    }
+}
+
+/// One version of a login the server has.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct LoginVersion {
+    pub rev: u64,
+    /// Milliseconds since 1970, by the server's clock.
+    pub at: i64,
+    pub deleted: bool,
+    /// Missing for a deletion, and for a version that cannot be read.
+    pub login: Option<Login>,
+    /// What this version changed, in words; never the password itself.
+    pub what: String,
+}
+
+/// A one-time code, and how long it is still good for.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct OneTimeCode {
+    pub code: String,
+    pub seconds_left: u32,
+    /// How many seconds each code lasts.
+    pub period: u32,
+}
+
+fn summary(summary: import::Summary) -> ImportSummary {
+    ImportSummary {
+        headline: summary.headline,
+        facts: summary.facts,
+        fresh: summary.fresh as u32,
+        action: summary.action,
+    }
+}
+
 /// One cell of a table; positions count UTF-16 units from the start of its line.
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct TableCell {
@@ -377,6 +488,35 @@ pub struct Backup(import::Backup);
 #[uniffi::export]
 pub fn read_backup(file: Vec<u8>, now: i64) -> Result<Arc<Backup>> {
     Ok(Arc::new(Backup(import::read_backup(&file, now)?)))
+}
+
+/// The logins of another password manager's file, read but not yet imported.
+#[derive(uniffi::Object)]
+pub struct LoginFile(vault::LoginFile);
+
+/// Reads the file the user chose: Bitwarden's JSON, or the CSV that
+/// Bitwarden, 1Password and the browsers write.
+#[uniffi::export]
+pub fn read_logins(file: Vec<u8>) -> Result<Arc<LoginFile>> {
+    Ok(Arc::new(LoginFile(vault::read_logins(&file)?)))
+}
+
+/// A random password of `length` characters (8 to 128). Small letters are
+/// always in it; the rest is as asked.
+#[uniffi::export]
+pub fn generate_password(length: u32, upper: bool, digits: bool, symbols: bool) -> Result<String> {
+    let options = vault::PasswordOptions { length: length as usize, upper, digits, symbols };
+    Ok(vault::generate_password(&options)?)
+}
+
+/// The one-time code a login's key gives now; nothing when the key cannot be read.
+#[uniffi::export]
+pub fn totp_code(key: String, now: i64) -> Option<OneTimeCode> {
+    vault::totp_code(&key, now).map(|code| OneTimeCode {
+        code: code.code,
+        seconds_left: code.seconds_left as u32,
+        period: code.period as u32,
+    })
 }
 
 #[uniffi::export]
@@ -493,13 +633,7 @@ impl Replica {
 
     /// What importing the backup would do, in words.
     pub fn import_summary(&self, backup: &Backup) -> ImportSummary {
-        let summary = lock(&self.0).import_summary(&backup.0);
-        ImportSummary {
-            headline: summary.headline,
-            facts: summary.facts,
-            fresh: summary.fresh as u32,
-            action: summary.action,
-        }
+        summary(lock(&self.0).import_summary(&backup.0))
     }
 
     /// Brings in the notes of the backup that are not here yet, with their
@@ -523,6 +657,64 @@ impl Replica {
     /// Number of changes not yet confirmed by the server.
     pub fn unsent(&self) -> u32 {
         lock(&self.0).unsent() as u32
+    }
+
+    // ---- The password vault ----
+
+    /// Every login that is not in the bin, by name.
+    pub fn logins(&self) -> Vec<Login> {
+        all_logins(lock(&self.0).logins())
+    }
+
+    /// The logins in the bin, the most recently binned first.
+    pub fn login_bin(&self) -> Vec<Login> {
+        all_logins(lock(&self.0).login_bin())
+    }
+
+    pub fn login(&self, id: String) -> Option<Login> {
+        lock(&self.0).login(&id).map(Login::from)
+    }
+
+    /// The logins that fit what was typed in the search field; a password is
+    /// never searched.
+    pub fn find_logins(&self, text: String) -> Vec<Login> {
+        all_logins(lock(&self.0).find_logins(&text))
+    }
+
+    /// Stores what was filled in: a new login when `id` is missing, otherwise
+    /// that login changed. Gives back the login's id.
+    pub fn save_login(&self, id: Option<String>, typed: TypedLogin, now: i64) -> Result<String> {
+        Ok(lock(&self.0).save_login(id.as_deref(), &typed.into(), now)?)
+    }
+
+    /// Deleting: the login goes to the bin and stays there.
+    pub fn trash_login(&self, id: String, now: i64) -> Result<()> {
+        Ok(lock(&self.0).trash_login(&id, now)?)
+    }
+
+    pub fn restore_login(&self, id: String, now: i64) -> Result<()> {
+        Ok(lock(&self.0).restore_login(&id, now)?)
+    }
+
+    /// Deletes the logins in the bin for good; says how many.
+    pub fn empty_login_bin(&self, now: i64) -> Result<u32> {
+        Ok(lock(&self.0).empty_login_bin(now)? as u32)
+    }
+
+    /// What importing the file would do, in words.
+    pub fn login_import_summary(&self, file: &LoginFile) -> ImportSummary {
+        summary(lock(&self.0).login_import_summary(&file.0))
+    }
+
+    /// Brings in the logins of the file that are not here yet; says how many.
+    pub fn import_logins(&self, file: &LoginFile, now: i64) -> Result<u32> {
+        Ok(lock(&self.0).import_logins(&file.0, now)? as u32)
+    }
+
+    /// Every login that is not in the bin as a CSV file other password
+    /// managers read. Nothing in it is encrypted.
+    pub fn export_logins_csv(&self) -> String {
+        lock(&self.0).export_logins_csv()
     }
 
     /// A new note; gives back its id. `now` is milliseconds since 1970.
@@ -647,6 +839,22 @@ impl Session {
             .collect())
     }
 
+    /// Every version of a login the server has, newest first; the request
+    /// is [`Session::history_request`].
+    pub fn login_history(&self, replica: &Replica, id: String, response: Response) -> Result<Vec<LoginVersion>> {
+        let versions = self.0.login_history(&lock(&replica.0), &id, &response.into())?;
+        Ok(versions
+            .into_iter()
+            .map(|v| LoginVersion {
+                rev: v.rev,
+                at: v.at,
+                deleted: v.deleted,
+                login: v.login.map(Login::from),
+                what: v.what,
+            })
+            .collect())
+    }
+
     /// First step of a new password: the account's current parameters.
     pub fn password_params_request(&self) -> Request {
         self.0.password_params_request().into()
@@ -716,5 +924,30 @@ mod tests {
         assert_eq!((again.notes().len(), again.bin().len(), again.empty_bin(7).unwrap()), (0, 1, 1));
         assert!(matches!(again.trash(id, 8), Err(MysyncError::Failed { status: 0, .. })));
         assert!(Replica::new("not a key".into(), vec![]).is_err());
+    }
+
+    #[test]
+    fn logins_go_through_the_bindings() {
+        let replica = Replica::new(crypto::encode(&[7; 32]), vec![]).unwrap();
+        let typed = |password: &str, totp: &str| TypedLogin {
+            name: "Bank".into(),
+            username: "ann".into(),
+            password: password.into(),
+            url: "bank.example".into(),
+            totp: totp.into(),
+            notes: String::new(),
+        };
+        let id = replica.save_login(None, typed("one", ""), 1).unwrap();
+        assert_eq!(replica.save_login(Some(id.clone()), typed("two", "JBSWY3DPEHPK3PXP"), 2).unwrap(), id);
+        assert!(replica.save_login(Some(id.clone()), typed("two", "not a key!"), 3).is_err());
+        let login = replica.login(id.clone()).unwrap();
+        assert_eq!((login.password.as_str(), login.host.as_str()), ("two", "bank.example"));
+        assert_eq!(totp_code(login.totp, 0).unwrap().code.len(), 6);
+        assert_eq!((replica.find_logins("bank".into()).len(), replica.notes().len()), (1, 0));
+
+        replica.trash_login(id, 4).unwrap();
+        assert_eq!((replica.logins().len(), replica.login_bin().len()), (0, 1));
+        assert_eq!(replica.empty_login_bin(5).unwrap(), 1);
+        assert_eq!(generate_password(24, true, true, false).unwrap().chars().count(), 24);
     }
 }

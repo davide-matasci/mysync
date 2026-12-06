@@ -38,7 +38,9 @@ jobs:
           cd apple/MysyncCore
           MYSYNC_TEST_SERVER=http://127.0.0.1:3199 swift test
 
-      - name: Build the iOS app for the simulator, unsigned
+      - name: Build the two iOS apps for the simulator, unsigned
         run: |
-          xcodebuild build -project apple/Mysync/Mysync.xcodeproj -scheme Mysync \
-            -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO
+          for app in Mysync Myvault; do
+            xcodebuild build -project apple/Mysync/Mysync.xcodeproj -scheme "$app" \
+              -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO
+          done
