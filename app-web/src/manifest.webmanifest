@@ -1,6 +1,6 @@
 {
-  "name": "mysync",
-  "short_name": "mysync",
+  "name": "mynotes",
+  "short_name": "mynotes",
   "description": "Your notes, encrypted on this device.",
   "start_url": ".",
   "scope": ".",

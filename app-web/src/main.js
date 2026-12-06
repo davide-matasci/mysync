@@ -15,7 +15,7 @@ import { claimTab, releaseTab } from './tab.js'
 function showSignIn(last, notice = '') {
   show(signInForm({
     here: 'notes',
-    title: 'mysync',
+    title: 'mynotes',
     last,
     notice,
     create: 'Your password encrypts your notes on this device before they are sent. Nobody can reset it for you: if you forget it, your notes cannot be recovered.',

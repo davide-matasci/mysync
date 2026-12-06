@@ -14,7 +14,7 @@ struct MysyncApp: App {
                         .transition(.opacity)
                 } else {
                     SignInView(
-                        systemImage: "lock.doc.fill", name: "mysync", tagline: "Your notes, encrypted on this device.",
+                        systemImage: "lock.doc.fill", name: "mynotes", tagline: "Your notes, encrypted on this device.",
                         problem: app.problem, lastServer: app.server, lastUsername: app.username, signedIn: app.signedIn
                     )
                         .transition(.opacity)
