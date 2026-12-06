@@ -4,15 +4,20 @@
 
 import { Replica, Session, sync_status } from './core/mysync_core.js'
 import { core, send } from './api.js'
+import { setSynced, syncedIn } from './storage.js'
 
 const EDIT_SYNC_DELAY = 1500
 const IDLE_SYNC_INTERVAL = 20000
 
 export class Synced extends EventTarget {
-  /** @param {{ session: object, records: object, stored: Array }} options */
-  constructor({ session, records, stored }) {
+  /** @param {{ session: object, records: object, stored: Array, app: string }} options */
+  constructor({ session, records, stored, app }) {
     super()
     this.session = session
+    /** What the app is called in what the browser keeps: "mysync", "myvault", "mytasks". */
+    this.app = app
+    /** When a sync last went through, in ms; null when none has in this browser. */
+    this.lastSynced = syncedIn(app, session)
     this.records = records
     /** The session as the core holds it: writes the requests and reads the answers. */
     this.link = new Session(JSON.stringify(session))
@@ -131,6 +136,8 @@ export class Synced extends EventTarget {
       }
       if (outcome.more) this.again = true
       else this.first = false
+      this.lastSynced = Date.now()
+      setSynced(this.app, this.session, this.lastSynced)
       this.emit('synced', outcome)
     } catch (error) {
       this.connection = 'error'

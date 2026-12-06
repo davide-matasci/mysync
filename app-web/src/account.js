@@ -2,7 +2,7 @@
 
 import { SignIn, check, register_request, registration_open, registration_request } from './core/mysync_core.js'
 import { core, send } from './api.js'
-import { deleteRecords, loadSession, saveSession, setUnsent, unsentIn } from './storage.js'
+import { deleteRecords, forgetSynced, loadSession, saveSession, setUnsent, unsentIn } from './storage.js'
 
 // Stretching the password takes a second or two and blocks the page while it
 // runs; this lets a "working" message appear first.
@@ -100,6 +100,7 @@ export async function signOut(session, link) {
   saveSession({ server: session.server, username: session.username })
   const removals = Object.keys(APPS).map((app) => {
     setUnsent(app, 0)
+    forgetSynced(app)
     return deleteRecords(session, app).catch(() => {})
   })
   // Removed before anything signs in again and opens them anew. A page that

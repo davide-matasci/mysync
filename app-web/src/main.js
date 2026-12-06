@@ -8,7 +8,7 @@ import { createEditor } from './editor.js'
 import { Notes, cleanTag, describeQuery } from './notes.js'
 import { createSearchBuilder } from './search.js'
 import { saveSession, setUnsent } from './storage.js'
-import { leaveSignedOut, openStored, show, showTakenOver, startApp, statusButton } from './shell.js'
+import { lastSyncedLine, leaveSignedOut, openStored, show, showTakenOver, startApp, statusButton } from './shell.js'
 import { updateNotice } from './update.js'
 import { claimTab, releaseTab } from './tab.js'
 
@@ -233,7 +233,7 @@ async function openNotes(session) {
         h('hr'),
         accountSetting(),
         h('hr'),
-        h('p.hint', {}, 'Signed in as ', h('strong', {}, session.username), ' on ', new URL(session.server).host),
+        h('p.hint', {}, 'Signed in as ', h('strong', {}, session.username), ' on ', new URL(session.server).host, '. ', lastSyncedLine(notes)),
       ),
     )
     shell.append(dialog)

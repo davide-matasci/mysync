@@ -4,7 +4,7 @@ import { signInForm } from '../account-forms.js'
 import { send } from '../api.js'
 import { h } from '../dom.js'
 import { accountSetting, appMenu } from '../menu.js'
-import { leaveSignedOut, openStored, show, showTakenOver, startApp, statusButton } from '../shell.js'
+import { lastSyncedLine, leaveSignedOut, openStored, show, showTakenOver, startApp, statusButton } from '../shell.js'
 import { saveSession, setUnsent } from '../storage.js'
 import { claimTab, releaseTab } from '../tab.js'
 import { updateNotice } from '../update.js'
@@ -398,7 +398,7 @@ async function openVault(session) {
         h('hr'),
         h('p.hint', {}, 'The vault opens with the site\'s sign-in, the same as your notes: sign out when you leave a browser that is not yours.'),
         h('hr'),
-        h('p.hint', {}, 'Signed in as ', h('strong', {}, session.username), ' on ', new URL(session.server).host),
+        h('p.hint', {}, 'Signed in as ', h('strong', {}, session.username), ' on ', new URL(session.server).host, '. ', lastSyncedLine(vault)),
       ),
     )
     shell.append(dialog)

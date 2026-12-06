@@ -26,6 +26,8 @@ class SyncedModel: ObservableObject {
     @Published private(set) var connection = Connection.ok
     /// Nothing is stored here yet, and no sync has said that this is all there is.
     @Published private var first = false
+    /// When a sync last went through from this app; nil when none has yet.
+    @Published private(set) var lastSynced: Date?
     /// Something a sync did that the user should hear about.
     @Published var notice: String?
     /// What was just done, shown briefly.
@@ -46,8 +48,12 @@ class SyncedModel: ObservableObject {
         replica = try Replica(masterKey: info.masterKey, records: records)
         session = Session(info: info)
         first = records.isEmpty
+        lastSynced = UserDefaults.standard.object(forKey: lastSyncedKey) as? Date
         refresh()
     }
+
+    /// Where this app keeps, for this account, when it last synced.
+    private var lastSyncedKey: String { "lastSynced.\(info.username)@\(info.server)" }
 
     /// The account's own requests, for the account screen.
     var account: Account { Account(session: session) }
@@ -149,6 +155,8 @@ class SyncedModel: ObservableObject {
             connection = .ok
             // More to send or to fetch, as after a large import or on a new device.
             if outcome.more { again = true } else { first = false }
+            lastSynced = Date()
+            UserDefaults.standard.set(lastSynced, forKey: lastSyncedKey)
             refresh()
             synced(outcome)
         } catch let MysyncError.Failed(status, message, unreachable, _, _) {
@@ -178,6 +186,7 @@ class SyncedModel: ObservableObject {
         let request = session.logoutRequest()
         Task.detached { _ = await send(request) }
         store.erase()
+        UserDefaults.standard.removeObject(forKey: lastSyncedKey)
     }
 
     /// What the account holds is still on its way to this device for the
@@ -192,4 +201,19 @@ class SyncedModel: ObservableObject {
         let status = syncStatus(unsent: unsent, syncing: syncing, fetching: fetching, offline: connection == .offline, problem: problem)
         return status.kind == "ok" ? nil : status.text
     }
+}
+
+/// "at 21:30", "yesterday at 21:30", "on 3 Dec at 21:30": when, in a few
+/// words, as the web apps say it too.
+func syncedWhen(_ date: Date, now: Date = Date()) -> String {
+    let calendar = Calendar.current
+    let time = date.formatted(date: .omitted, time: .shortened)
+    if date > now || calendar.isDate(date, inSameDayAs: now) { return "at \(time)" }
+    if let yesterday = calendar.date(byAdding: .day, value: -1, to: now), calendar.isDate(date, inSameDayAs: yesterday) {
+        return "yesterday at \(time)"
+    }
+    let day = calendar.isDate(date, equalTo: now, toGranularity: .year)
+        ? date.formatted(.dateTime.day().month(.abbreviated))
+        : date.formatted(.dateTime.day().month(.abbreviated).year())
+    return "on \(day) at \(time)"
 }

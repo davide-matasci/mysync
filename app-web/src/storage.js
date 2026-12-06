@@ -47,6 +47,50 @@ export function setUnsent(app, count) {
 
 export const unsentIn = (app) => Number(localStorage.getItem(UNSENT + app)) || 0
 
+// When each app last synced with the server from this browser, so that the
+// app and the account page can say so. Kept with the account it was for: a
+// time from another account is not this one's.
+const SYNCED = 'mysync.synced.'
+const accountOf = ({ server, username }) => `${username}@${new URL(server).host}`
+
+export function setSynced(app, session, at) {
+  localStorage.setItem(SYNCED + app, JSON.stringify({ at, account: accountOf(session) }))
+}
+
+/** When `app` last synced for this session's account, in ms; null if not yet in this browser. */
+export function syncedIn(app, session) {
+  try {
+    const known = JSON.parse(localStorage.getItem(SYNCED + app))
+    return known?.account === accountOf(session) ? known.at : null
+  } catch {
+    return null
+  }
+}
+
+export const forgetSynced = (app) => localStorage.removeItem(SYNCED + app)
+
+/** Calls `changed` when an app on another page of the site syncs. */
+export function watchSynced(changed) {
+  addEventListener('storage', (event) => {
+    if (event.key === null || event.key.startsWith(SYNCED)) changed()
+  })
+}
+
+/** When, in a few words: "at 21:30", "yesterday at 21:30", "on 3 Dec at 21:30". */
+export function syncedWhen(at, now = new Date()) {
+  const then = new Date(at)
+  const time = then.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })
+  const day = (date) => new Date(date.getFullYear(), date.getMonth(), date.getDate()).getTime()
+  const daysAgo = Math.round((day(now) - day(then)) / 86400000)
+  if (daysAgo <= 0) return `at ${time}`
+  if (daysAgo === 1) return `yesterday at ${time}`
+  const date = then.toLocaleDateString([], { day: 'numeric', month: 'short', year: then.getFullYear() === now.getFullYear() ? undefined : 'numeric' })
+  return `on ${date} at ${time}`
+}
+
+/** "Last synced at 21:30", or that no sync has gone through in this browser yet. */
+export const syncedText = (at) => (at ? `Last synced ${syncedWhen(at)}` : 'Not synced yet in this browser')
+
 // Each app has a database of its own: the apps are pages of one site, and so
 // share what the browser keeps, but each is a replica of its own.
 const databaseName = ({ server, username }, app) => `${app}:${username}@${new URL(server).host}`

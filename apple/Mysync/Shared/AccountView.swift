@@ -47,6 +47,35 @@ func signOutWarning(unsent: some BinaryInteger, kept: String) -> String {
     return lost + "The other mysync apps on this device are signed out too. Your \(kept) stay on the server."
 }
 
+/// The sync, in every app's settings: when it last went through, what is
+/// waiting if anything is, and the way to sync now.
+struct SyncSection: View {
+    @ObservedObject var model: SyncedModel
+
+    var body: some View {
+        Section {
+            Button {
+                model.syncSoon(after: 0)
+            } label: {
+                HStack {
+                    Label("Sync now", systemImage: "arrow.triangle.2.circlepath")
+                    Spacer()
+                    if model.syncing { ProgressView() }
+                }
+            }
+            .disabled(model.syncing)
+        } header: {
+            Text("Sync")
+        } footer: {
+            Text([model.status, lastSynced + "."].compactMap { $0 }.joined(separator: "\n"))
+        }
+    }
+
+    private var lastSynced: String {
+        model.lastSynced.map { "Last synced \(syncedWhen($0))" } ?? "Not synced yet on this device"
+    }
+}
+
 /// The account, the same screen in every app: its password, two-step
 /// sign-in, and signing out.
 struct AccountView: View {

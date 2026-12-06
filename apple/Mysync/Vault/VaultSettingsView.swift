@@ -43,6 +43,7 @@ struct VaultSettingsView: View {
                 } footer: {
                     Text("To import, choose the unencrypted .json or .csv export of Bitwarden, or the .csv export of 1Password, Chrome, Firefox or Safari; delete that file afterwards. The export is a .csv file other password managers read.")
                 }
+                SyncSection(model: vault)
                 Section {
                     NavigationLink {
                         AccountView(

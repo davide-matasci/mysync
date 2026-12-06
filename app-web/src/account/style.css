@@ -8,3 +8,5 @@
 .account section button { flex-shrink: 0; background: var(--bg); }
 .account .said { min-height: 1.5em; margin: 0; font-size: 0.9rem; }
 .account nav.apps { padding: 0; }
+.account .synced { display: flex; flex-direction: column; gap: 0.15rem; }
+.account .synced a { color: var(--accent); }
