@@ -212,13 +212,7 @@ struct LockView: View {
             Button("Sign out", role: .destructive, action: app.signOut)
             Button("Cancel", role: .cancel) {}
         } message: {
-            Text(signOutWarning(unsent: vault.unsent))
+            Text(signOutWarning(unsent: vault.unsent, kept: "logins", other: "mysync notes"))
         }
     }
-}
-
-/// What signing out does, said before it is done.
-func signOutWarning(unsent: UInt32) -> String {
-    let lost = unsent == 0 ? "" : "\(unsent) change\(unsent == 1 ? "" : "s") not yet on the server will be lost. "
-    return lost + "The mysync notes app on this device is signed out too. Your logins stay on the server."
 }

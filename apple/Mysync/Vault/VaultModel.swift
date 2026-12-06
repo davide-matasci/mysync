@@ -20,6 +20,9 @@ final class VaultModel: ObservableObject {
     private let session: Session
     private let store: RecordStore
 
+    /// The account's own requests, for the account screen.
+    var account: Account { Account(session: session) }
+
     /// Every login that is not in the bin, by name.
     @Published private(set) var logins: [Login] = []
     /// The logins in the bin, the most recently binned first.
