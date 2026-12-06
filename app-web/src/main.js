@@ -181,7 +181,6 @@ async function openNotes(session) {
     h('header.bar', {},
       h('button.back', { type: 'button', 'aria-label': 'Back to the list', onclick: () => select(null) }, '‹ Notes'),
       h('span.spacer'),
-      h('button', { type: 'button', title: 'Link to another note (or type [[ )', onclick: () => editor.startLink() }, 'Link'),
       h('button', { type: 'button', onclick: () => showHistory() }, 'History'),
       h('button.danger', { type: 'button', onclick: () => deleteOpen() }, 'Delete'),
     ),

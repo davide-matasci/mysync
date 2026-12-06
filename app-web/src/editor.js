@@ -49,6 +49,67 @@ class LinkWidget extends WidgetType {
   }
 }
 
+// What typing "/" offers. `prefix` commands mark the whole line; the others
+// insert `before` and `after` around the cursor (or around `sample`, selected
+// so that typing replaces it).
+const SLASH_COMMANDS = [
+  { label: 'Heading 1', detail: '#', prefix: '# ' },
+  { label: 'Heading 2', detail: '##', prefix: '## ' },
+  { label: 'Heading 3', detail: '###', prefix: '### ' },
+  { label: 'Bold', detail: '**text**', before: '**', after: '**' },
+  { label: 'Italic', detail: '*text*', before: '*', after: '*' },
+  { label: 'Strikethrough', detail: '~~text~~', before: '~~', after: '~~' },
+  { label: 'Bullet list', detail: '-', prefix: '- ' },
+  { label: 'Numbered list', detail: '1.', prefix: '1. ' },
+  { label: 'Checklist', detail: '- [ ]', prefix: '- [ ] ' },
+  { label: 'Quote', detail: '>', prefix: '> ' },
+  { label: 'Link to a note', detail: '[[', noteLink: true },
+  { label: 'Web link', detail: '[text](url)', before: '[', sample: 'text', after: '](https://)' },
+  { label: 'Code', detail: '`code`', before: '`', after: '`' },
+  { label: 'Code block', detail: '```', before: '```\n', after: '\n```' },
+  { label: 'Divider', detail: '---', before: '---\n', after: '' },
+]
+
+function runSlashCommand(command) {
+  return (view, _completion, from, to) => {
+    // `from` is just after the slash: the slash and what was typed after it go.
+    const start = from - 1
+    if (command.noteLink) {
+      view.dispatch({ changes: { from: start, to, insert: '[[' }, selection: { anchor: start + 2 } })
+      setTimeout(() => startCompletion(view))
+    } else if (command.prefix) {
+      const line = view.state.doc.lineAt(start)
+      // Replace a heading, list or quote marker the line already has.
+      const existing = /^(#{1,6} |[-*+] \[[ xX]\] |[-*+] |\d+\. |> )/.exec(line.text)?.[0] ?? ''
+      const prefixEnd = Math.min(line.from + existing.length, start)
+      view.dispatch({
+        changes: [{ from: line.from, to: prefixEnd, insert: command.prefix }, { from: start, to }],
+        selection: { anchor: start + command.prefix.length - (prefixEnd - line.from) },
+      })
+    } else {
+      const sample = command.sample ?? ''
+      const anchor = start + command.before.length
+      view.dispatch({
+        changes: { from: start, to, insert: command.before + sample + command.after },
+        selection: { anchor, head: anchor + sample.length },
+      })
+    }
+  }
+}
+
+/** After a "/" at the start of a line or after a space, offer the formatting commands. */
+function completeSlash(context) {
+  const before = context.matchBefore(/\/[\w ]*/)
+  if (!before) return null
+  const previous = context.state.sliceDoc(before.from - 1, before.from)
+  if (previous && !/\s/.test(previous)) return null
+  return {
+    from: before.from + 1,
+    options: SLASH_COMMANDS.map((command, i) => ({ label: command.label, detail: command.detail, boost: -i, apply: runSlashCommand(command) })),
+    validFor: /^[\w ]*$/,
+  }
+}
+
 /**
  * A Markdown editor in `parent`.
  * `onChange` fires when the user edits. `links` connects it to the other notes:
@@ -114,9 +175,9 @@ export function createEditor(parent, { onChange, links }) {
     syntaxHighlighting(highlight),
     search({ top: true }),
     highlightSelectionMatches(),
-    placeholder('Write something…'),
+    placeholder('Write something, or type / for formatting…'),
     noteLinks,
-    autocompletion({ override: [completeLink], icons: false }),
+    autocompletion({ override: [completeLink, completeSlash], icons: false }),
     EditorView.domEventHandlers({
       click(event) {
         const link = event.target.closest?.('[data-note-link]')
@@ -137,14 +198,6 @@ export function createEditor(parent, { onChange, links }) {
   return {
     text: () => view.state.doc.toString(),
     focus: () => view.focus(),
-    /** Starts a link at the cursor and offers the notes to link to; selected text becomes the search. */
-    startLink() {
-      const { from, to } = view.state.selection.main
-      const selected = view.state.sliceDoc(from, to).replace(/[\[\]\n]/g, ' ')
-      view.dispatch({ changes: { from, to, insert: `[[${selected}` }, selection: { anchor: from + 2 + selected.length } })
-      view.focus()
-      startCompletion(view)
-    },
     /** Titles of other notes may have changed: redraw the links. */
     refreshLinks() {
       view.dispatch({ effects: titlesChanged.of(null) })

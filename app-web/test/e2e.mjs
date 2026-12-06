@@ -290,6 +290,36 @@ try {
   await a.page.locator('.notes .title').first().waitFor()
   await saved(a.page)
 
+  // Typing "/" offers the Markdown formatting, and the link to a note.
+  await a.page.getByRole('button', { name: 'New note' }).first().click()
+  await a.page.getByLabel('Title').fill('Slash')
+  await a.page.locator('.cm-content').click()
+  await a.page.keyboard.type('/')
+  await a.page.locator('.cm-tooltip-autocomplete li', { hasText: 'Heading 1' }).waitFor()
+  if (shots) await a.page.screenshot({ path: join(shots, '10-slash.png') })
+  await a.page.keyboard.type('head')
+  await a.page.waitForTimeout(300) // the menu takes a moment to follow the typing
+  await a.page.keyboard.press('Enter')
+  await a.page.keyboard.type('Big\nsome /bol')
+  await a.page.locator('.cm-tooltip-autocomplete li', { hasText: 'Bold' }).waitFor()
+  await a.page.keyboard.press('Enter')
+  await a.page.keyboard.type('strong')
+  await a.page.keyboard.press('End')
+  await a.page.keyboard.type(' and/or 1/2 /quo')
+  await a.page.locator('.cm-tooltip-autocomplete li', { hasText: 'Quote' }).waitFor()
+  await a.page.keyboard.press('Enter')
+  await a.page.keyboard.type(' /note')
+  await a.page.locator('.cm-tooltip-autocomplete li', { hasText: 'Link to a note' }).waitFor()
+  await a.page.keyboard.press('Enter')
+  await a.page.locator('.cm-tooltip-autocomplete li', { hasText: 'Food list' }).waitFor()
+  await a.page.keyboard.type('Food')
+  await a.page.waitForTimeout(300) // the menu takes a moment to follow the typing
+  await a.page.keyboard.press('Enter')
+  await eventually(async () => assert.equal(await a.page.evaluate(() => window.mysync.editor.text()), `# Big\n> some **strong** and/or 1/2  [[${groceriesId}]]`), 'the slash commands wrote Markdown')
+  a.page.once('dialog', (dialog) => dialog.accept())
+  await a.page.getByRole('button', { name: 'Delete' }).click()
+  await saved(a.page)
+
   // The history tells a tag or title change apart from a text change, and shows them.
   await a.page.locator('.notes li:has(.title:text-is("Food list")) button').click()
   await a.page.getByRole('button', { name: 'History' }).click()

@@ -112,11 +112,12 @@ input {
 .editor .cm-notelink { color: var(--accent); background: color-mix(in srgb, var(--accent) 12%, transparent); border-radius: 5px; padding: 0.05rem 0.35rem; cursor: pointer; }
 .editor .cm-notelink:hover { background: color-mix(in srgb, var(--accent) 24%, transparent); }
 .editor .cm-notelink.missing { color: var(--muted); background: transparent; text-decoration: line-through; cursor: default; }
-.editor .cm-completionDetail { color: var(--muted); font-style: normal; margin-left: 0.75rem; }
+.editor .cm-tooltip.cm-tooltip-autocomplete > ul > li { display: flex; justify-content: space-between; gap: 1.5rem; }
+.editor .cm-completionDetail { color: var(--muted); font-style: normal; font-family: var(--mono); font-size: 0.85em; margin-left: 0; }
 .editor .cm-tooltip { background: var(--bg); color: var(--text); border: 1px solid var(--line); border-radius: 10px; box-shadow: 0 8px 28px rgb(0 0 0 / 0.22); overflow: hidden; }
-.editor .cm-tooltip-autocomplete > ul { font: inherit; font-size: 0.9rem; max-height: 14rem; padding: 0.3rem; }
-.editor .cm-tooltip-autocomplete > ul > li { padding: 0.35rem 0.6rem; border-radius: 6px; }
-.editor .cm-tooltip-autocomplete > ul > li[aria-selected] { background: color-mix(in srgb, var(--accent) 18%, transparent); color: var(--text); }
+.editor .cm-tooltip.cm-tooltip-autocomplete > ul { font-family: var(--sans, system-ui, sans-serif); font-size: 0.9rem; max-height: 19rem; padding: 0.3rem; }
+.editor .cm-tooltip.cm-tooltip-autocomplete > ul > li { padding: 0.35rem 0.6rem; border-radius: 6px; }
+.editor .cm-tooltip.cm-tooltip-autocomplete > ul > li[aria-selected] { background: color-mix(in srgb, var(--accent) 18%, transparent); color: var(--text); }
 .notes .tag { color: var(--accent); }
 
 .heading { width: 100%; max-width: 46rem; margin: 0 auto; padding: 1rem 1rem 0; }
