@@ -187,6 +187,10 @@ pub struct SyncOutcome {
     pub server_rolled_back: bool,
     /// There is more to send or to fetch: sync again right away.
     pub more: bool,
+    /// What the notes app should tell the user about this sync; empty when nothing.
+    pub note_notice: String,
+    /// The same for the password vault.
+    pub login_notice: String,
 }
 
 impl From<mysync_core::SyncOutcome> for SyncOutcome {
@@ -200,6 +204,8 @@ impl From<mysync_core::SyncOutcome> for SyncOutcome {
             refused: outcome.refused,
             server_rolled_back: outcome.server_rolled_back,
             more: outcome.more,
+            note_notice: outcome.note_notice,
+            login_notice: outcome.login_notice,
         }
     }
 }
@@ -405,6 +411,23 @@ pub struct TextTable {
 #[uniffi::export]
 pub fn server_url(text: String) -> String {
     client::server_url(&text)
+}
+
+/// The sync in a few words, for the line every app shows.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct SyncStatus {
+    pub text: String,
+    /// "ok" when everything is saved, "waiting" while something is not on
+    /// the server yet, "error" when something is wrong.
+    pub kind: String,
+}
+
+/// `problem` is what went wrong, if anything did; `offline` that the server
+/// could not be reached.
+#[uniffi::export]
+pub fn sync_status(unsent: u32, syncing: bool, offline: bool, problem: String) -> SyncStatus {
+    let status = client::sync_status(unsent as usize, syncing, offline, &problem);
+    SyncStatus { text: status.text, kind: status.kind.into() }
 }
 
 /// Tidies a tag as typed: lower case, no leading #, no commas or spaces.
@@ -682,6 +705,20 @@ impl Replica {
         Ok(lock(&self.0).save_login(id.as_deref(), &typed.into(), now)?)
     }
 
+    /// Makes a login what it was in an earlier version. That is one more
+    /// change: the versions in between stay in the history.
+    pub fn revert_login(&self, id: String, version: Login, now: i64) -> Result<()> {
+        let typed = TypedLogin {
+            name: version.name,
+            username: version.username,
+            password: version.password,
+            url: version.url,
+            totp: version.totp,
+            notes: version.notes,
+        };
+        Ok(lock(&self.0).revert_login(&id, &typed.into(), now)?)
+    }
+
     /// Deleting: the login goes to the bin and stays there.
     pub fn trash_login(&self, id: String, now: i64) -> Result<()> {
         Ok(lock(&self.0).trash_login(&id, now)?)
@@ -714,8 +751,7 @@ impl Replica {
 
     /// A new note; gives back its id. `now` is milliseconds since 1970.
     pub fn create_note(&self, title: String, text: String, tags: Vec<String>, now: i64) -> Result<String> {
-        let fields = serde_json::json!({ "title": title, "text": text, "tags": tags });
-        Ok(lock(&self.0).create("note", fields.as_object().cloned().unwrap_or_default(), now)?)
+        Ok(lock(&self.0).create_note(&title, &text, &tags, now)?)
     }
 
     /// Changes a note's title, text or tags; what is left out stays as it is.

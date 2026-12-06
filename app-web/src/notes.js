@@ -1,8 +1,9 @@
 // The notes on this device: a thin wrapper around the core's replica that
 // stores what the core asks to have stored and runs the sync.
 
-import { Replica, Session, clean_tag, describe_query } from './core/mysync_core.js'
-import { core, send } from './api.js'
+import { clean_tag, describe_query } from './core/mysync_core.js'
+import { core } from './api.js'
+import { Synced } from './sync.js'
 
 /** Tidies a tag as typed: lower case, no leading #, no commas. */
 export const cleanTag = (text) => clean_tag(text)
@@ -10,30 +11,7 @@ export const cleanTag = (text) => clean_tag(text)
 /** A search from the form: `{ description, blank }`. */
 export const describeQuery = (query) => JSON.parse(describe_query(JSON.stringify(query)))
 
-const EDIT_SYNC_DELAY = 1500
-const IDLE_SYNC_INTERVAL = 20000
-
-export class Notes extends EventTarget {
-  /** @param {{ session: object, records: object, stored: Array }} options */
-  constructor({ session, records, stored }) {
-    super()
-    this.session = session
-    this.records = records
-    /** The session as the core holds it: writes the requests and reads the answers. */
-    this.link = new Session(JSON.stringify(session))
-    this.replica = new Replica(session.masterKey, JSON.stringify(stored))
-    this.syncing = false
-    this.again = false
-    this.timer = null
-    /** 'ok' | 'offline' | 'error' */
-    this.connection = 'ok'
-    this.problem = ''
-    this.writes = Promise.resolve()
-    /** Set by the interface: writes the editor's text into the replica. */
-    this.flush = () => {}
-    this.stopped = false
-  }
-
+export class Notes extends Synced {
   /** The notes in the bin, the most recently binned first. */
   bin() {
     return JSON.parse(this.replica.bin())
@@ -92,22 +70,16 @@ export class Notes extends EventTarget {
     return new Set(JSON.parse(this.replica.matching(JSON.stringify(query))))
   }
 
-  get unsent() {
-    return this.replica.unsent()
-  }
-
-  create(text = '') {
-    const id = this.replica.create('note', JSON.stringify({ text }), Date.now())
+  /** A new note; gives back its id. */
+  create({ title = '', text = '', tags = [] } = {}) {
+    const id = core(() => this.replica.create_note(title, text, JSON.stringify(tags), Date.now()))
     this.changed()
     return id
   }
 
-  /** Changes some of a note's fields: `{ title, text, tags }`. */
+  /** Changes some of a note: `{ title, text, tags }`; what is left out stays. */
   patch(id, changes) {
-    const item = this.replica.get(id)
-    if (!item) return
-    const fields = { ...JSON.parse(item).content.fields, ...changes }
-    if (this.replica.update(id, JSON.stringify(fields), Date.now())) this.changed()
+    if (core(() => this.replica.edit_note(id, JSON.stringify(changes), Date.now()))) this.changed()
   }
 
   /** The account's settings, the same on every device: `{ typingAssistance }`. */
@@ -130,11 +102,15 @@ export class Notes extends EventTarget {
 
   /** Saves a search under a name; `id` names the view to change. `query` is JSON text. */
   saveView(id, name, query) {
-    const fields = JSON.stringify({ name, query })
-    if (id && this.replica.get(id)) this.replica.update(id, fields, Date.now())
-    else id = this.replica.create('view', fields, Date.now())
+    const saved = core(() => this.replica.save_view(id || '', name, query, Date.now()))
     this.changed()
-    return id
+    return saved
+  }
+
+  /** Deletes a view for good; notes go through `trash` instead. */
+  deleteView(id) {
+    core(() => this.replica.delete_view(id, Date.now()))
+    this.changed()
   }
 
   /** What importing a backup the core has read would do: `{ headline, facts, fresh, action }`. */
@@ -157,16 +133,9 @@ export class Notes extends EventTarget {
     return JSON.parse(this.replica.tags())
   }
 
-  /** Deletes an item for good; notes go through `trash` instead. */
-  remove(id) {
-    this.replica.delete(id, Date.now())
-    this.changed()
-  }
-
   /** Every version of a note the server has, newest first. */
-  async history(id) {
-    const answer = await send(this.link.history_request(id))
-    return JSON.parse(core(() => this.link.history(this.replica, id, answer)))
+  history(id) {
+    return this.versions(id, (answer) => this.link.history(this.replica, id, answer))
   }
 
   /** The notes whose text links to this note. */
@@ -175,111 +144,10 @@ export class Notes extends EventTarget {
   }
 
   /**
-   * Links were first written with the target's title, [[Title]]. This turns
-   * those that name an existing note into links by id. Runs when the notes
-   * are opened; it can go once no such link is left anywhere.
+   * Links first written with the target's title, [[Title]], become links by
+   * id. Runs when the notes are opened; the core says which and how.
    */
   convertTitleLinks() {
-    const notes = this.list()
-    const byTitle = new Map()
-    for (const note of [...notes].reverse()) if (!note.untitled) byTitle.set(note.ownTitle.trim().toLowerCase(), note.id)
-    for (const note of notes) {
-      const text = note.text.replace(/\[\[([^\[\]\n]+)\]\]/g, (whole, title) => {
-        const id = byTitle.get(title.trim().toLowerCase())
-        return id ? `[[${id}]]` : whole
-      })
-      if (text !== note.text) this.patch(note.id, { text })
-    }
-  }
-
-  changed() {
-    this.persist()
-    this.emit('change')
-    this.syncSoon(EDIT_SYNC_DELAY)
-  }
-
-  /** Stores what the core wants stored, one batch after another. */
-  persist() {
-    const ops = JSON.parse(this.replica.drain_persist())
-    if (!ops.length) return this.writes
-    this.writes = this.writes
-      .then(() => this.records.apply(ops))
-      .catch((error) => {
-        this.connection = 'error'
-        this.problem = `Changes cannot be saved in this browser (${error?.message || error}).`
-        this.emit('status')
-      })
-    return this.writes
-  }
-
-  start() {
-    const wake = () => document.visibilityState === 'visible' && this.syncSoon(0)
-    document.addEventListener('visibilitychange', wake)
-    window.addEventListener('online', wake)
-    const interval = setInterval(wake, IDLE_SYNC_INTERVAL)
-    this.stop = () => {
-      this.stopped = true
-      clearTimeout(this.timer)
-      clearInterval(interval)
-      document.removeEventListener('visibilitychange', wake)
-      window.removeEventListener('online', wake)
-    }
-    this.syncSoon(0)
-  }
-
-  syncSoon(delay) {
-    if (this.stopped) return
-    clearTimeout(this.timer)
-    this.timer = setTimeout(() => this.syncNow(), delay)
-  }
-
-  async syncNow() {
-    if (this.stopped) return
-    if (this.syncing) {
-      this.again = true
-      return
-    }
-    this.syncing = true
-    this.emit('status')
-    try {
-      this.flush()
-      const response = await send(core(() => this.link.sync_request(this.replica)))
-      // Anything typed while the request was under way belongs to the merge.
-      this.flush()
-      let outcome
-      try {
-        outcome = JSON.parse(core(() => this.link.finish_sync(this.replica, response)))
-      } catch (error) {
-        // Nothing is lost: every change stays marked as unsent.
-        if (error.status === 401) {
-          this.emit('signedout')
-          return
-        }
-        this.connection = error.unreachable ? 'offline' : 'error'
-        this.problem = error.message
-        return
-      }
-      await this.persist()
-      if (this.connection !== 'error' || !this.problem.startsWith('Changes cannot be saved')) {
-        this.connection = 'ok'
-        this.problem = ''
-      }
-      if (outcome.more) this.again = true
-      this.emit('synced', outcome)
-    } catch (error) {
-      this.connection = 'error'
-      this.problem = String(error?.message || error)
-    } finally {
-      this.syncing = false
-      this.emit('status')
-      if (this.again) {
-        this.again = false
-        this.syncSoon(0)
-      }
-    }
-  }
-
-  emit(type, detail) {
-    this.dispatchEvent(new CustomEvent(type, { detail }))
+    if (core(() => this.replica.convert_title_links(Date.now()))) this.changed()
   }
 }

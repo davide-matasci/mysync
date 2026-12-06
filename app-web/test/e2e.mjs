@@ -286,7 +286,7 @@ try {
   assert.equal(await a.page.evaluate(() => window.mysync.notes.list().filter((n) => n.title === 'Recipes').length), 1)
   await a.page.keyboard.press('Backspace')
   assert.equal(await a.page.locator('.cm-notelink').count(), 1)
-  await a.page.evaluate(() => { const { notes } = window.mysync; notes.remove(notes.list().find((n) => n.title === 'Recipes').id) })
+  await a.page.evaluate(() => { const { notes } = window.mysync; notes.trash(notes.list().find((n) => n.title === 'Recipes').id); notes.emptyBin() })
   await saved(a.page)
   // Links written the old way, by title, are turned into links by id.
   assert.equal(await a.page.evaluate((id) => {

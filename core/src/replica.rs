@@ -151,6 +151,11 @@ pub struct SyncOutcome {
     /// (made while it was under way, or too many for one request), or the
     /// server has more to give. Sync again at once.
     pub more: bool,
+    /// What the notes app should tell the user about this sync; empty when
+    /// nothing. Filled in by `Session::finish_sync`.
+    pub note_notice: String,
+    /// The same for the password vault.
+    pub login_notice: String,
 }
 
 /// A record for the device's own storage. `value: None` means remove it.

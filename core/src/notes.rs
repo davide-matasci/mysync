@@ -302,6 +302,52 @@ impl Replica {
         self.get(id).filter(|item| item.content.kind == "view")
     }
 
+    /// A new note; gives back its id.
+    pub fn create_note(&mut self, title: &str, text: &str, tags: &[String], now: i64) -> crate::Result<String> {
+        let mut fields = crate::merge::Fields::new();
+        fields.insert("title".into(), title.into());
+        fields.insert("text".into(), text.into());
+        fields.insert("tags".into(), tags.to_vec().into());
+        self.create("note", fields, now)
+    }
+
+    /// Links were first written with the target's title, `[[Title]]`. This
+    /// turns those that name an existing note into links by id, and says how
+    /// many notes it changed. It can go once no such link is left anywhere.
+    pub fn convert_title_links(&mut self, now: i64) -> crate::Result<usize> {
+        let notes = self.notes();
+        let mut by_title = BTreeMap::new();
+        // Where two notes share a title, the one changed last is meant.
+        for note in notes.iter().rev().filter(|note| !note.untitled) {
+            by_title.insert(note.own_title.trim().to_lowercase(), note.id.clone());
+        }
+        let mut changed = 0;
+        for note in &notes {
+            let text = links_by_id(&note.text, &by_title);
+            if text != note.text && self.edit_note(&note.id, None, Some(text), None, now)? {
+                changed += 1;
+            }
+        }
+        Ok(changed)
+    }
+
+    /// What to tell the user of the notes app about a sync; empty when nothing.
+    pub fn note_sync_notice(&self, outcome: &crate::SyncOutcome) -> String {
+        let login = |id: &String| self.get(id).is_some_and(|item| item.content.kind == "login");
+        let refused = outcome.refused.iter().filter(|id| !login(id)).count();
+        if outcome.conflicts.iter().any(|c| !login(&c.id) || !login(&c.copy_id)) {
+            "A note was changed on two devices at once. Both versions were kept; look for “Conflict copy”.".into()
+        } else if refused == 1 {
+            "The server offered a deletion or an older version of a note that did not come from your devices. Your version was kept.".into()
+        } else if refused > 1 {
+            format!("The server offered a deletion or an older version of {refused} notes that did not come from your devices. Your versions were kept.")
+        } else if !outcome.unreadable.is_empty() {
+            "Some notes on the server could not be read with this account’s key.".into()
+        } else {
+            rolled_back_notice(outcome)
+        }
+    }
+
     /// Changes a note's title, text or tags; what is left out stays as it
     /// is. Says whether anything changed.
     pub fn edit_note(
@@ -492,11 +538,64 @@ impl Replica {
     }
 }
 
+/// What both apps say when the server went back in time; empty otherwise.
+pub(crate) fn rolled_back_notice(outcome: &crate::SyncOutcome) -> String {
+    if outcome.server_rolled_back {
+        "The server had lost recent changes; this device is sending them again.".into()
+    } else {
+        String::new()
+    }
+}
+
+/// `text` with every `[[Title]]` that names a note (`by_title`: lowercase
+/// title to id) written as `[[id]]`.
+fn links_by_id(text: &str, by_title: &BTreeMap<String, String>) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(start) = rest.find("[[") {
+        let inside = &rest[start + 2..];
+        let end = inside.find(['[', ']', '\n']).filter(|&end| end > 0 && inside[end..].starts_with("]]"));
+        match end {
+            Some(end) => {
+                out.push_str(&rest[..start]);
+                match by_title.get(&inside[..end].trim().to_lowercase()) {
+                    Some(id) => out.extend(["[[", id, "]]"]),
+                    None => out.push_str(&rest[start..start + end + 4]),
+                }
+                rest = &inside[end + 2..];
+            }
+            // Not a link: one bracket on, as `[[[Title]]` holds one further in.
+            None => {
+                out.push_str(&rest[..start + 1]);
+                rest = &rest[start + 1..];
+            }
+        }
+    }
+    out.push_str(rest);
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::crypto;
     use serde_json::json;
+
+    #[test]
+    fn links_by_title_become_links_by_id() {
+        let mut replica = replica();
+        let food = replica.create_note("Food list", "", &[], 1).unwrap();
+        replica.create_note("food LIST", "an older note of the same name", &[], 0).unwrap();
+        let text = "see [[ food list ]], [[[Food list]] and [[Nothing]], [[a\nb]], [[]] and [[open";
+        let other = replica.create_note("Other", text, &[], 2).unwrap();
+        // The newest note of that name is the one meant.
+        replica.edit_note(&food, None, Some("eggs".into()), None, 5).unwrap();
+        assert_eq!(replica.convert_title_links(9).unwrap(), 1);
+        let expected = format!("see [[{food}]], [[[{food}]] and [[Nothing]], [[a\nb]], [[]] and [[open");
+        assert_eq!(replica.note(&other).unwrap().text, expected);
+        assert_eq!(replica.convert_title_links(10).unwrap(), 0);
+        assert_eq!(replica.linking_to(&food).len(), 1);
+    }
 
     fn replica() -> Replica {
         Replica::load(crypto::generate_key().unwrap(), std::iter::empty()).unwrap()

@@ -1,0 +1,138 @@
+// What every app keeps on this device: the core's replica, stored as the
+// core asks to have it stored, and the sync. The notes (notes.js) and the
+// logins (vault/vault.js) are each a layer of their own on top of this.
+
+import { Replica, Session, sync_status } from './core/mysync_core.js'
+import { core, send } from './api.js'
+
+const EDIT_SYNC_DELAY = 1500
+const IDLE_SYNC_INTERVAL = 20000
+
+export class Synced extends EventTarget {
+  /** @param {{ session: object, records: object, stored: Array }} options */
+  constructor({ session, records, stored }) {
+    super()
+    this.session = session
+    this.records = records
+    /** The session as the core holds it: writes the requests and reads the answers. */
+    this.link = new Session(JSON.stringify(session))
+    this.replica = new Replica(session.masterKey, JSON.stringify(stored))
+    this.syncing = false
+    this.again = false
+    this.timer = null
+    /** 'ok' | 'offline' | 'error' */
+    this.connection = 'ok'
+    this.problem = ''
+    this.writes = Promise.resolve()
+    /** Set by the interface: writes what is being typed into the replica. */
+    this.flush = () => {}
+    this.stopped = false
+  }
+
+  get unsent() {
+    return this.replica.unsent()
+  }
+
+  /** The sync in a few words, as the core puts it: `{ text, kind }`. */
+  get status() {
+    const problem = this.connection === 'error' ? this.problem || 'Sync problem' : ''
+    return JSON.parse(sync_status(this.unsent, this.syncing, this.connection === 'offline', problem))
+  }
+
+  /** Every version of an item the server has, as the core's `read` gives them. */
+  async versions(id, read) {
+    const answer = await send(this.link.history_request(id))
+    return JSON.parse(core(() => read(answer)))
+  }
+
+  changed() {
+    this.persist()
+    this.emit('change')
+    this.syncSoon(EDIT_SYNC_DELAY)
+  }
+
+  /** Stores what the core wants stored, one batch after another. */
+  persist() {
+    const ops = JSON.parse(this.replica.drain_persist())
+    if (!ops.length) return this.writes
+    this.writes = this.writes
+      .then(() => this.records.apply(ops))
+      .catch((error) => {
+        this.connection = 'error'
+        this.problem = `Changes cannot be saved in this browser (${error?.message || error}).`
+        this.emit('status')
+      })
+    return this.writes
+  }
+
+  start() {
+    const wake = () => document.visibilityState === 'visible' && this.syncSoon(0)
+    document.addEventListener('visibilitychange', wake)
+    window.addEventListener('online', wake)
+    const interval = setInterval(wake, IDLE_SYNC_INTERVAL)
+    this.stop = () => {
+      this.stopped = true
+      clearTimeout(this.timer)
+      clearInterval(interval)
+      document.removeEventListener('visibilitychange', wake)
+      window.removeEventListener('online', wake)
+    }
+    this.syncSoon(0)
+  }
+
+  syncSoon(delay) {
+    if (this.stopped) return
+    clearTimeout(this.timer)
+    this.timer = setTimeout(() => this.syncNow(), delay)
+  }
+
+  async syncNow() {
+    if (this.stopped) return
+    if (this.syncing) {
+      this.again = true
+      return
+    }
+    this.syncing = true
+    this.emit('status')
+    try {
+      this.flush()
+      const response = await send(core(() => this.link.sync_request(this.replica)))
+      // Anything typed while the request was under way belongs to the merge.
+      this.flush()
+      let outcome
+      try {
+        outcome = JSON.parse(core(() => this.link.finish_sync(this.replica, response)))
+      } catch (error) {
+        // Nothing is lost: every change stays marked as unsent.
+        if (error.status === 401) {
+          this.emit('signedout')
+          return
+        }
+        this.connection = error.unreachable ? 'offline' : 'error'
+        this.problem = error.message
+        return
+      }
+      await this.persist()
+      if (this.connection !== 'error' || !this.problem.startsWith('Changes cannot be saved')) {
+        this.connection = 'ok'
+        this.problem = ''
+      }
+      if (outcome.more) this.again = true
+      this.emit('synced', outcome)
+    } catch (error) {
+      this.connection = 'error'
+      this.problem = String(error?.message || error)
+    } finally {
+      this.syncing = false
+      this.emit('status')
+      if (this.again) {
+        this.again = false
+        this.syncSoon(0)
+      }
+    }
+  }
+
+  emit(type, detail) {
+    this.dispatchEvent(new CustomEvent(type, { detail }))
+  }
+}

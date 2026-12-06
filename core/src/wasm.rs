@@ -4,7 +4,6 @@
 
 use crate::client;
 use crate::crypto;
-use crate::merge::Fields;
 use crate::notes::{self, Query};
 use crate::tables;
 use crate::vault;
@@ -16,10 +15,6 @@ type JsResult<T> = Result<T, JsError>;
 
 fn to_json(value: &impl Serialize) -> JsResult<String> {
     Ok(serde_json::to_string(value)?)
-}
-
-fn fields(text: &str) -> JsResult<Fields> {
-    Ok(serde_json::from_str(text)?)
 }
 
 fn fail(failure: client::Failure) -> JsError {
@@ -220,6 +215,19 @@ pub fn table_row(columns: u32) -> String {
     tables::empty_row(columns as usize)
 }
 
+/// The sync in a few words: `{ text, kind }`, `kind` being "ok", "waiting" or "error".
+#[wasm_bindgen]
+pub fn sync_status(unsent: u32, syncing: bool, offline: bool, problem: &str) -> JsResult<String> {
+    to_json(&crate::client::sync_status(unsent as usize, syncing, offline, problem))
+}
+
+#[derive(serde::Deserialize)]
+struct NoteChanges {
+    title: Option<String>,
+    text: Option<String>,
+    tags: Option<Vec<String>>,
+}
+
 /// Tidies a tag as typed.
 #[wasm_bindgen]
 pub fn clean_tag(text: &str) -> String {
@@ -248,14 +256,6 @@ impl Replica {
         let records: Vec<(String, String)> = serde_json::from_str(records_json)?;
         let key = crypto::decode_key(master_key)?;
         Ok(Replica(crate::Replica::load(key, records.iter().map(|(k, v)| (k.as_str(), v.as_str())))?))
-    }
-
-    pub fn list(&self) -> JsResult<String> {
-        to_json(&self.0.list())
-    }
-
-    pub fn get(&self, id: &str) -> JsResult<Option<String>> {
-        self.0.get(id).map(|item| to_json(&item)).transpose()
     }
 
     pub fn notes(&self) -> JsResult<String> {
@@ -375,7 +375,7 @@ impl Replica {
     /// `version_json` is that version's `login`.
     pub fn revert_login(&mut self, id: &str, version_json: &str, now: f64) -> JsResult<()> {
         let typed = serde_json::from_str(version_json)?;
-        self.0.save_login(Some(id), &typed, now as i64).map(|_| ()).map_err(|error| fail(error.into()))
+        self.0.revert_login(id, &typed, now as i64).map_err(|error| fail(error.into()))
     }
 
     /// What importing the file would do, in words: `{ headline, facts, fresh, action }`.
@@ -401,16 +401,32 @@ impl Replica {
         self.0.unsent() as u32
     }
 
-    pub fn create(&mut self, kind: &str, fields_json: &str, now: f64) -> JsResult<String> {
-        Ok(self.0.create(kind, fields(fields_json)?, now as i64)?)
+    /// A new note; gives back its id.
+    pub fn create_note(&mut self, title: &str, text: &str, tags_json: &str, now: f64) -> JsResult<String> {
+        let tags: Vec<String> = serde_json::from_str(tags_json)?;
+        Ok(self.0.create_note(title, text, &tags, now as i64)?)
     }
 
-    pub fn update(&mut self, id: &str, fields_json: &str, now: f64) -> JsResult<bool> {
-        Ok(self.0.update(id, fields(fields_json)?, now as i64)?)
+    /// Changes some of a note: `changes_json` is `{ title, text, tags }`,
+    /// and what it leaves out stays as it is. Says whether anything changed.
+    pub fn edit_note(&mut self, id: &str, changes_json: &str, now: f64) -> JsResult<bool> {
+        let changes: NoteChanges = serde_json::from_str(changes_json)?;
+        Ok(self.0.edit_note(id, changes.title, changes.text, changes.tags, now as i64)?)
     }
 
-    pub fn delete(&mut self, id: &str, now: f64) -> JsResult<()> {
-        Ok(self.0.delete(id, now as i64)?)
+    /// Saves a search under a name; an empty `id` makes a new view. Gives back the view's id.
+    pub fn save_view(&mut self, id: &str, name: &str, query_json: &str, now: f64) -> JsResult<String> {
+        Ok(self.0.save_view(Some(id).filter(|id| !id.is_empty()), name, query_json, now as i64)?)
+    }
+
+    /// Deletes a view for good. Notes go through `trash` instead.
+    pub fn delete_view(&mut self, id: &str, now: f64) -> JsResult<()> {
+        Ok(self.0.delete_view(id, now as i64)?)
+    }
+
+    /// Turns links written with a title into links by id; says how many notes changed.
+    pub fn convert_title_links(&mut self, now: f64) -> JsResult<u32> {
+        Ok(self.0.convert_title_links(now as i64)? as u32)
     }
 
     pub fn drain_persist(&mut self) -> JsResult<String> {

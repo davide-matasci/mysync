@@ -2,8 +2,8 @@
 // (notes.js), with what the core knows about logins on top.
 
 import { read_logins, totp_code, generate_password } from '../core/mysync_core.js'
-import { core, send } from '../api.js'
-import { Notes } from '../notes.js'
+import { core } from '../api.js'
+import { Synced } from '../sync.js'
 
 /** The one-time code for a login's key right now: `{ code, secondsLeft, period }`, or null. */
 export const totpCode = (key) => {
@@ -17,7 +17,7 @@ export const generatePassword = (options) => generate_password(JSON.stringify(op
 /** Reads another password manager's file; fails with the reason when it is not one. */
 export const readLogins = (bytes) => core(() => read_logins(bytes))
 
-export class Vault extends Notes {
+export class Vault extends Synced {
   /** Every login that is not in the bin, by name; with `text`, those a search finds. */
   logins(text = '') {
     return JSON.parse(text.trim() ? this.replica.find_logins(text) : this.replica.logins())
@@ -58,9 +58,8 @@ export class Vault extends Notes {
   }
 
   /** Every version of a login the server has, newest first. */
-  async loginHistory(id) {
-    const answer = await send(this.link.history_request(id))
-    return JSON.parse(core(() => this.link.login_history(this.replica, id, answer)))
+  loginHistory(id) {
+    return this.versions(id, (answer) => this.link.login_history(this.replica, id, answer))
   }
 
   /** Puts a login back the way a version from its history had it. */
