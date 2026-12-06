@@ -10,9 +10,11 @@ shapes everything else: **an edit is never silently lost.**
 
 | Folder | What it is |
 | --- | --- |
-| `core/` | Rust. The data model, the encryption and the sync rules. Used unchanged by the browser (as WebAssembly), by the server's tests, and later by native apps. |
+| `core/` | Rust. The data model, the encryption and the sync rules. Used unchanged by the browser (as WebAssembly), by the iOS apps and by the server's tests. |
 | `server/` | Rust. Accounts and an append-only store of encrypted items (SQLite), in one binary. Runs on your own machine. |
 | `app-web/` | The browser apps: thin JavaScript interfaces over `core`. The notes app, with a Markdown editor (CodeMirror), and the password vault (`app-web/src/vault`). Static files, hosted anywhere (GitHub Pages, for one). |
+| `native/` | Rust. The core's interface for Swift, from which `scripts/build-apple.sh` makes the Swift package. |
+| `apple/` | The Swift package and the two iOS apps, notes and password vault; see `apple/README.md`. |
 
 ## How it works
 
@@ -40,19 +42,21 @@ data:
 - an edit beats a deletion made elsewhere.
 
 **History.** The server keeps every version it ever accepted, deletions
-included. The web app can show them and restore one.
+included. The apps can show them and restore one.
 
 **Failures.** A change stays marked as unsent on the device until the server
 confirms it, so a dropped connection or a crash only means sending it again.
-If the server is restored from an older backup, devices notice and send
-everything again.
+If the server is restored from a backup (one made with `mysync backup`),
+devices notice and send everything again.
 
 ## Building and running
 
 Needs Rust (with the `wasm32-unknown-unknown` target), `wasm-bindgen-cli`
 0.2.130 and Node.js 22.
 
-The server and the web app are separate and are deployed separately.
+The server and the web apps are separate and are deployed separately;
+`server/deploy/README.md` is a guide to running the server. The iOS apps are
+in `apple/`.
 
 **Server.** One binary, one database file:
 
@@ -88,8 +92,8 @@ the notes: same server, same password, same encryption. The notes apps do not
 show logins and the vault does not show notes.
 
 **Account page.** `account/` is the place to create an account, change its
-password and turn two-step sign-in on or off, for the notes and the vault
-alike.
+password, turn two-step sign-in on or off and sign out, for the notes and
+the vault alike. Too many wrong passwords or codes are refused for a while.
 
 **One sign-in.** The three are pages of one site and share its sign-in:
 signing in to one signs in to all, in every open tab, and so does signing
@@ -123,7 +127,8 @@ still there and that all devices agree.
 
 ## Not there yet
 
-- Changing the password, and signing out other devices.
-- Limits on sign-in attempts (put a rate limit in the reverse proxy for now).
+- Sign-ins that expire. A sign-in lasts until it is signed out; changing the
+  password ends all the others.
 - Paging: a sync sends everything new in one response.
-- Attachments, sharing between accounts, native apps.
+- Attachments, sharing between accounts.
+- Calendar and contacts.
