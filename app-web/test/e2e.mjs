@@ -212,7 +212,9 @@ try {
   await sync(a.page)
   const tagsOf = (page) => page.evaluate(() => window.mysync.notes.list().find((n) => n.title === 'Groceries').tags.slice().sort())
   await eventually(async () => assert.deepEqual(await tagsOf(a.page), ['food', 'home', 'weekly']), 'A has all three tags')
-  assert.deepEqual(await tagsOf(b.page), ['food', 'home', 'weekly'])
+  // Whichever device reached the server first only learns of the other's tag on its next sync.
+  await sync(b.page)
+  await eventually(async () => assert.deepEqual(await tagsOf(b.page), ['food', 'home', 'weekly']), 'B has all three tags')
   await eventually(async () => assert.equal(await a.page.locator('.pane .chip').count(), 3), 'A shows the merged tags')
   // Choosing a tag in the sidebar narrows the list.
   assert.equal(await a.page.locator('.notes li button').count(), 2)
@@ -221,7 +223,32 @@ try {
   if (shots) await a.page.screenshot({ path: join(shots, '5-title-tags.png') })
   await a.page.locator('.tagbar button', { hasText: 'All' }).click()
 
+  // The tag field suggests known tags; the arrow keys and a click both pick one.
+  await a.page.locator('.notes li:has(.badge) button').click()
+  await a.page.getByLabel('Add a tag').fill('o')
+  assert.deepEqual(await a.page.locator('.tag-menu li').allInnerTexts().then((t) => t.map((x) => x.split('\n')[0])), ['food', 'home', 'Create o'])
+  await a.page.locator('.tag-menu li', { hasText: 'home' }).click()
+  await a.page.getByLabel('Add a tag').press('ArrowDown')
+  await a.page.getByLabel('Add a tag').press('Enter')
+  await eventually(async () => assert.deepEqual(await a.page.locator('.pane .chip').allInnerTexts().then((t) => t.map((x) => x.replace(/\W/g, ''))), ['home', 'food']), 'both tags were picked')
+  if (shots) { await a.page.getByLabel('Add a tag').fill('w'); await a.page.screenshot({ path: join(shots, '6-tag-menu.png') }); await a.page.getByLabel('Add a tag').fill('') }
+  await saved(a.page)
+
+  // The spelling setting applies at once and follows the account to other devices.
+  assert.equal(await a.page.locator('.cm-content').getAttribute('spellcheck'), 'true')
+  await a.page.getByRole('button', { name: 'Settings' }).click()
+  if (shots) await a.page.screenshot({ path: join(shots, '7-settings.png') })
+  await a.page.getByLabel('Spelling and autocorrect').uncheck()
+  await a.page.getByRole('button', { name: 'Close' }).click()
+  assert.equal(await a.page.locator('.cm-content').getAttribute('spellcheck'), 'false')
+  assert.equal(await a.page.locator('.cm-content').getAttribute('autocorrect'), 'off')
+  await saved(a.page)
+  await sync(b.page)
+  await eventually(async () => assert.equal(await b.page.locator('.cm-content').getAttribute('spellcheck'), 'false'), 'B follows the setting')
+  assert.equal(await b.page.evaluate(() => window.mysync.notes.list().length), 2, 'settings are not listed as a note')
+
   // Deleting on A removes it on B.
+  await a.page.locator('.notes li:not(:has(.badge)) button').first().click()
   a.page.on('dialog', (dialog) => dialog.accept())
   await a.page.getByRole('button', { name: 'Delete' }).click()
   await saved(a.page)

@@ -145,17 +145,35 @@ async function openNotes(session) {
     oninput: scheduleSave,
     onkeydown: (event) => { if (event.key === 'Enter') { event.preventDefault(); editor.focus() } },
   })
-  const tagList = h('datalist', { id: 'known-tags' })
+  const tagMenu = h('ul.tag-menu.hidden', { role: 'listbox', id: 'tag-menu', 'aria-label': 'Tags' })
+  let menuItems = []
+  let menuIndex = -1
   const tagInput = h('input.tag-input', {
-    type: 'text', placeholder: 'Add a tag', 'aria-label': 'Add a tag', list: 'known-tags', autocapitalize: 'none', autocomplete: 'off',
+    type: 'text', placeholder: 'Add a tag', 'aria-label': 'Add a tag', role: 'combobox', 'aria-controls': 'tag-menu', 'aria-autocomplete': 'list',
+    autocapitalize: 'none', autocomplete: 'off', autocorrect: 'off', spellcheck: 'false',
+    oninput: () => renderTagMenu(),
+    onfocus: () => renderTagMenu(),
+    onblur: () => { addTag(); renderTagMenu() },
     onkeydown: (event) => {
-      if (event.key === 'Enter' || event.key === ',') { event.preventDefault(); addTag() }
-      else if (event.key === 'Backspace' && !tagInput.value) removeTag(notes.get(openId)?.tags.at(-1))
+      if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+        event.preventDefault()
+        if (!menuItems.length) return
+        const step = event.key === 'ArrowDown' ? 1 : -1
+        menuIndex = (menuIndex + step + menuItems.length + (menuIndex < 0 && step < 0 ? 1 : 0)) % menuItems.length
+        paintTagMenu()
+      } else if (event.key === 'Enter' || event.key === ',') {
+        event.preventDefault()
+        addTag(menuItems[menuIndex]?.tag)
+      } else if (event.key === 'Escape') {
+        tagInput.value = ''
+        tagInput.blur()
+      } else if (event.key === 'Backspace' && !tagInput.value) {
+        removeTag(notes.get(openId)?.tags.at(-1))
+      }
     },
-    onchange: () => addTag(),
   })
   const tagChips = h('span.chips')
-  const tagRow = h('div.tags', {}, tagChips, tagInput, tagList)
+  const tagRow = h('div.tags', {}, tagChips, h('span.tag-field', {}, tagInput, tagMenu))
   const empty = h('div.empty', {}, h('p', {}, 'No note selected.'), h('button.primary', { type: 'button', onclick: () => newNote() }, 'New note'))
   const pane = h('main.pane', {},
     h('header.bar', {},
@@ -173,7 +191,7 @@ async function openNotes(session) {
       h('header.bar', {}, search, h('button.primary', { type: 'button', 'aria-label': 'New note', onclick: () => newNote() }, 'New')),
       tagBar,
       list,
-      h('footer.bar', {}, status, h('span.spacer'), h('span.user', { title: session.server }, session.username), h('button.link', { type: 'button', onclick: () => signOut() }, 'Sign out')),
+      h('footer.bar', {}, status, h('span.spacer'), h('button.link', { type: 'button', onclick: () => showSettings() }, 'Settings')),
     ),
     pane,
     empty,
@@ -188,13 +206,75 @@ async function openNotes(session) {
   }
   notes.flush = save
 
-  function addTag() {
-    const tag = cleanTag(tagInput.value)
+  function addTag(chosen) {
+    const tag = cleanTag(chosen ?? tagInput.value)
     tagInput.value = ''
     const note = openId && notes.get(openId)
-    if (!tag || !note || note.tags.includes(tag)) return
-    notes.patch(openId, { tags: [...note.tags, tag] })
+    if (tag && note && !note.tags.includes(tag)) notes.patch(openId, { tags: [...note.tags, tag] })
     renderTags()
+  }
+
+  /** The suggestions under the tag field: known tags that match what is typed, and the new one. */
+  function renderTagMenu() {
+    const note = openId && notes.get(openId)
+    const typed = cleanTag(tagInput.value)
+    menuItems = []
+    if (note && document.activeElement === tagInput) {
+      const known = notes.tags()
+      menuItems = known.filter(({ tag }) => !note.tags.includes(tag) && tag.includes(typed))
+      menuItems.sort((a, b) => b.tag.startsWith(typed) - a.tag.startsWith(typed))
+      if (typed && !note.tags.includes(typed) && !known.some(({ tag }) => tag === typed)) menuItems.push({ tag: typed, isNew: true })
+    }
+    // Enter takes exactly what was typed unless the arrow keys chose something else.
+    menuIndex = typed ? menuItems.findIndex(({ tag }) => tag === typed) : -1
+    tagMenu.replaceChildren(
+      ...menuItems.map(({ tag, count, isNew }) =>
+        // mousedown, and not click, so that the field keeps the focus.
+        h('li', { role: 'option', onmousedown: (event) => { event.preventDefault(); addTag(tag) } },
+          isNew ? h('span', {}, 'Create ', h('strong', {}, tag)) : h('span', {}, tag),
+          !isNew && h('span.count', {}, String(count)),
+        ),
+      ),
+    )
+    tagMenu.classList.toggle('hidden', !menuItems.length)
+    tagInput.setAttribute('aria-expanded', String(menuItems.length > 0))
+    paintTagMenu()
+  }
+
+  function paintTagMenu() {
+    ;[...tagMenu.children].forEach((item, i) => {
+      item.classList.toggle('active', i === menuIndex)
+      item.setAttribute('aria-selected', String(i === menuIndex))
+      if (i === menuIndex) item.scrollIntoView({ block: 'nearest' })
+    })
+  }
+
+  /** The account's settings, applied to this page. */
+  function applySettings() {
+    const { typingAssistance } = notes.settings()
+    editor.setTypingAssistance(typingAssistance)
+    titleInput.spellcheck = typingAssistance
+    titleInput.setAttribute('autocorrect', typingAssistance ? 'on' : 'off')
+    titleInput.setAttribute('autocapitalize', typingAssistance ? 'sentences' : 'off')
+  }
+
+  function showSettings() {
+    const dialog = h('dialog.settings')
+    const close = () => dialog.remove()
+    const assistance = h('input', { type: 'checkbox', onchange: () => { notes.setSetting('typingAssistance', assistance.checked); applySettings() } })
+    assistance.checked = notes.settings().typingAssistance
+    dialog.append(
+      h('header.bar', {}, h('strong', {}, 'Settings'), h('span.spacer'), h('button', { type: 'button', onclick: close }, 'Close')),
+      h('div.body', {},
+        h('label.option', {}, assistance, h('span', {}, h('strong', {}, 'Spelling and autocorrect'), h('span.hint', {}, 'Let the browser check spelling, correct and capitalise while you type. Applies to all your devices.'))),
+        h('hr'),
+        h('p.hint', {}, 'Signed in as ', h('strong', {}, session.username), ' on ', new URL(session.server).host),
+        h('button', { type: 'button', onclick: () => { close(); signOut() } }, 'Sign out'),
+      ),
+    )
+    shell.append(dialog)
+    dialog.addEventListener('close', close)
+    dialog.showModal()
   }
 
   function removeTag(tag) {
@@ -212,7 +292,7 @@ async function openNotes(session) {
         h('span.chip', {}, tag, h('button', { type: 'button', 'aria-label': `Remove tag ${tag}`, onclick: () => removeTag(tag) }, '×')),
       ),
     )
-    tagList.replaceChildren(...notes.tags().filter(({ tag }) => !note?.tags.includes(tag)).map(({ tag }) => h('option', { value: tag })))
+    renderTagMenu()
   }
 
   function renderList() {
@@ -385,6 +465,7 @@ async function openNotes(session) {
     renderList()
     renderBanner()
     renderTags()
+    applySettings()
     if (outcome.conflicts.length) say('A note was changed on two devices at once. Both versions were kept; look for “Conflict copy”.')
     else if (outcome.unreadable.length) say('Some notes on the server could not be read with this account’s key.')
     else if (outcome.server_rolled_back) say('The server had lost recent changes; this device is sending them again.')
@@ -409,6 +490,7 @@ async function openNotes(session) {
 
   show(shell)
   select(null)
+  applySettings()
   renderStatus()
   notes.start()
   // For tests and for debugging in the console.

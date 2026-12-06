@@ -2,7 +2,7 @@ import { defaultKeymap, history, historyKeymap, indentWithTab } from '@codemirro
 import { markdown } from '@codemirror/lang-markdown'
 import { HighlightStyle, syntaxHighlighting } from '@codemirror/language'
 import { searchKeymap, highlightSelectionMatches, search } from '@codemirror/search'
-import { Annotation, EditorState } from '@codemirror/state'
+import { Annotation, Compartment, EditorState } from '@codemirror/state'
 import { EditorView, drawSelection, keymap, placeholder } from '@codemirror/view'
 import { tags } from '@lezer/highlight'
 
@@ -22,7 +22,17 @@ const highlight = HighlightStyle.define([
 
 /** A Markdown editor in `parent`; `onChange` fires when the user edits. */
 export function createEditor(parent, onChange) {
-  const extensions = [
+  // Whether the browser checks spelling and corrects while typing.
+  let assist = true
+  const typing = new Compartment()
+  const typingAttributes = () =>
+    EditorView.contentAttributes.of({
+      'aria-label': 'Note',
+      spellcheck: String(assist),
+      autocorrect: assist ? 'on' : 'off',
+      autocapitalize: assist ? 'sentences' : 'off',
+    })
+  const extensions = () => [
     history(),
     drawSelection(),
     EditorView.lineWrapping,
@@ -32,19 +42,24 @@ export function createEditor(parent, onChange) {
     highlightSelectionMatches(),
     placeholder('Write something…'),
     keymap.of([...defaultKeymap, ...historyKeymap, ...searchKeymap, indentWithTab]),
-    EditorView.contentAttributes.of({ 'aria-label': 'Note', spellcheck: 'true', autocapitalize: 'sentences' }),
+    typing.of(typingAttributes()),
     EditorView.updateListener.of((update) => {
       if (update.docChanged && !update.transactions.some((t) => t.annotation(fromOutside))) onChange()
     }),
   ]
-  const view = new EditorView({ parent, state: EditorState.create({ doc: '', extensions }) })
+  const view = new EditorView({ parent, state: EditorState.create({ doc: '', extensions: extensions() }) })
 
   return {
     text: () => view.state.doc.toString(),
     focus: () => view.focus(),
+    setTypingAssistance(on) {
+      if (assist === on) return
+      assist = on
+      view.dispatch({ effects: typing.reconfigure(typingAttributes()) })
+    },
     /** Opens another note: replaces everything and forgets the undo history. */
     open(text) {
-      view.setState(EditorState.create({ doc: text, extensions }))
+      view.setState(EditorState.create({ doc: text, extensions: extensions() }))
     },
     /**
      * Brings in a change made elsewhere. Only the part that differs is
