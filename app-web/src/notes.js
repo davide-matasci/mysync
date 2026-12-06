@@ -13,11 +13,6 @@ export const describeQuery = (query) => JSON.parse(describe_query(JSON.stringify
 const EDIT_SYNC_DELAY = 1500
 const IDLE_SYNC_INTERVAL = 20000
 
-export const DEFAULT_SETTINGS = {
-  /** Let the browser check spelling, autocorrect and capitalise while typing. */
-  typingAssistance: true,
-}
-
 export class Notes extends EventTarget {
   /** @param {{ session: object, records: object, stored: Array }} options */
   constructor({ session, records, stored }) {
@@ -115,24 +110,13 @@ export class Notes extends EventTarget {
     if (this.replica.update(id, JSON.stringify(fields), Date.now())) this.changed()
   }
 
-  /**
-   * The account's settings: one encrypted item, synced like a note. Should
-   * two devices each have created one, the older is the one that counts.
-   */
-  settingsItem() {
-    const items = JSON.parse(this.replica.list()).filter((item) => item.content.type === 'settings')
-    items.sort((a, b) => a.content.created_at - b.content.created_at || a.id.localeCompare(b.id))
-    return items[0] ?? null
-  }
-
+  /** The account's settings, the same on every device: `{ typingAssistance }`. */
   settings() {
-    return { ...DEFAULT_SETTINGS, ...this.settingsItem()?.content.fields }
+    return JSON.parse(this.replica.settings())
   }
 
   setSetting(name, value) {
-    const item = this.settingsItem()
-    if (item) this.replica.update(item.id, JSON.stringify({ ...item.content.fields, [name]: value }), Date.now())
-    else this.replica.create('settings', JSON.stringify({ [name]: value }), Date.now())
+    this.replica.set_setting(name, JSON.stringify(value), Date.now())
     this.changed()
   }
 

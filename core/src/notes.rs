@@ -252,7 +252,46 @@ pub struct View {
     pub count: usize,
 }
 
+/// The account's settings, the same on every device.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Settings {
+    /// Let the device check spelling, correct and capitalise while typing.
+    pub typing_assistance: bool,
+}
+
 impl Replica {
+    /// The settings are one encrypted item, synced like a note. Should two
+    /// devices each have created one, the older is the one that counts.
+    fn settings_item(&self) -> Option<ItemView> {
+        self.list()
+            .into_iter()
+            .filter(|item| item.content.kind == "settings")
+            .min_by(|a, b| a.content.created_at.cmp(&b.content.created_at).then_with(|| a.id.cmp(&b.id)))
+    }
+
+    /// What is not set, or set to something that cannot be read, is as it
+    /// was at the start: typing assistance on.
+    pub fn settings(&self) -> Settings {
+        let fields = self.settings_item().map(|item| item.content.fields).unwrap_or_default();
+        Settings { typing_assistance: fields.get("typingAssistance").and_then(Value::as_bool).unwrap_or(true) }
+    }
+
+    /// Changes one setting; the others stay as they are.
+    pub fn set_setting(&mut self, name: &str, value: Value, now: i64) -> crate::Result<()> {
+        match self.settings_item() {
+            Some(item) => {
+                let mut fields = item.content.fields;
+                fields.insert(name.into(), value);
+                self.update(&item.id, fields, now)?;
+            }
+            None => {
+                self.create("settings", [(name.to_string(), value)].into_iter().collect(), now)?;
+            }
+        }
+        Ok(())
+    }
+
     fn every_note(&self) -> impl Iterator<Item = Note> {
         self.list().into_iter().filter(|item| item.content.kind == "note").map(|item| Note::of(&item))
     }
@@ -407,6 +446,19 @@ mod tests {
 
     fn add(replica: &mut Replica, kind: &str, fields: Value, now: i64) -> String {
         replica.create(kind, fields.as_object().unwrap().clone(), now).unwrap()
+    }
+
+    #[test]
+    fn settings_start_with_typing_assistance_and_keep_what_they_do_not_know() {
+        let mut replica = replica();
+        assert!(replica.settings().typing_assistance);
+        // A later version of an app may have set something this one has never heard of.
+        let id = add(&mut replica, "settings", json!({ "later": "kept" }), 5);
+        add(&mut replica, "settings", json!({ "typingAssistance": false }), 9);
+        assert!(replica.settings().typing_assistance, "the older item counts");
+        replica.set_setting("typingAssistance", json!(false), 10).unwrap();
+        assert!(!replica.settings().typing_assistance);
+        assert_eq!(replica.get(&id).unwrap().content.fields["later"], json!("kept"));
     }
 
     fn query(json: Value) -> Query {

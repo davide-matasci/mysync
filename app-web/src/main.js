@@ -1,4 +1,4 @@
-import init from './core/mysync_core.js'
+import init, { new_password_problem } from './core/mysync_core.js'
 import qrcode from 'qrcode-generator'
 import { changePassword, createAccount, registrationOpen, signIn, endSession, twoStepDisable, twoStepEnable, twoStepOn, twoStepSetup } from './account.js'
 import { serverUrl } from './api.js'
@@ -60,12 +60,9 @@ async function showSignIn(last, notice = '') {
 
   async function onsubmit(event) {
     event.preventDefault()
-    if (registering && password.value !== repeat.value) {
-      message.textContent = 'The two passwords are not the same.'
-      return
-    }
-    if (registering && password.value.length < 10) {
-      message.textContent = 'Use at least 10 characters; this password protects everything.'
+    const problem = registering && new_password_problem(password.value, repeat.value)
+    if (problem) {
+      message.textContent = problem
       return
     }
     submit.disabled = true
@@ -403,8 +400,8 @@ async function openNotes(session) {
       h('label', {}, 'Repeat new password', repeat),
       h('p.hint', {}, 'Nobody can reset this password for you: if you forget it, your notes cannot be recovered.'),
     ], 'Change password', async (message) => {
-      if (next.value !== repeat.value) return (message.textContent = 'The two new passwords are not the same.'), false
-      if (next.value.length < 10) return (message.textContent = 'Use at least 10 characters; this password protects everything.'), false
+      const problem = new_password_problem(next.value, repeat.value)
+      if (problem) return (message.textContent = problem), false
       message.textContent = 'Making the new keys…'
       try {
         await changePassword(notes.link, current.value, next.value)

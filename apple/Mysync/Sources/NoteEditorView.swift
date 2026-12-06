@@ -29,13 +29,15 @@ struct NoteEditorView: View {
                 title = new
                 notes.edit(id, title: new)
             }), axis: .vertical)
+            .autocorrectionDisabled(!notes.settings.typingAssistance)
+            .textInputAutocapitalization(notes.settings.typingAssistance ? .sentences : .never)
             .font(.title2.bold())
             .padding(.horizontal)
             .padding(.top, 8)
             tagRow
             if !linkedFrom.isEmpty { backlinks }
             Divider()
-            MarkdownTextView(text: text, links: links) { new in
+            MarkdownTextView(text: text, links: links, assistance: notes.settings.typingAssistance) { new in
                 text = new
                 notes.edit(id, text: new)
             }

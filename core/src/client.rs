@@ -151,6 +151,21 @@ pub fn registration_open(response: &Response) -> bool {
     response.read::<Value>().is_ok_and(|info| info.get("registration_open") == Some(&Value::Bool(true)))
 }
 
+/// The fewest characters a password may have.
+const PASSWORD_CHARS: usize = 10;
+
+/// What is wrong with a password about to be set, in words fit to show;
+/// `None` when it will do. `repeat` is the password typed a second time.
+pub fn new_password_problem(password: &str, repeat: &str) -> Option<String> {
+    if password != repeat {
+        Some("The two passwords are not the same.".into())
+    } else if password.chars().count() < PASSWORD_CHARS {
+        Some(format!("Use at least {PASSWORD_CHARS} characters; this password protects everything."))
+    } else {
+        None
+    }
+}
+
 /// Creates an account; signing in comes after, as on any other device.
 /// Stretching the password takes a second or two.
 pub fn register_request(server: &str, username: &str, password: &str) -> Result<Request> {

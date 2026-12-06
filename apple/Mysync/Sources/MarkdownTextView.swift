@@ -11,6 +11,8 @@ struct MarkdownTextView: UIViewRepresentable {
     /// What to show. It only replaces what is in the view where it differs.
     let text: String
     var links = NoteLinks()
+    /// Whether the keyboard may check spelling, correct and capitalise.
+    var assistance = true
     /// Called at once for every change the user makes.
     let changed: (String) -> Void
 
@@ -36,6 +38,13 @@ struct MarkdownTextView: UIViewRepresentable {
     func updateUIView(_ view: UITextView, context: Context) {
         context.coordinator.changed = changed
         context.coordinator.links = links
+        if (view.autocorrectionType != .no) != assistance {
+            view.autocorrectionType = assistance ? .default : .no
+            view.spellCheckingType = assistance ? .default : .no
+            view.autocapitalizationType = assistance ? .sentences : .none
+            // The keyboard only takes these up when it is shown anew.
+            view.reloadInputViews()
+        }
         context.coordinator.show(text)
         // The other notes' titles may have changed.
         context.coordinator.drawLinks()

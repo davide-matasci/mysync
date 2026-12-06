@@ -28,6 +28,8 @@ final class NotesModel: ObservableObject {
     @Published private(set) var tags: [TagCount] = []
     /// The saved searches, each with how many notes it finds.
     @Published private(set) var views: [SavedView] = []
+    /// The account's settings, the same on every device.
+    @Published private(set) var settings = MysyncCore.Settings(typingAssistance: true)
     /// Number of changes not yet confirmed by the server.
     @Published private(set) var unsent: UInt32 = 0
     @Published private(set) var syncing = false
@@ -174,6 +176,40 @@ final class NotesModel: ObservableObject {
         tags = replica.tags()
         views = replica.views().filter { $0.queryJson != nil }
         unsent = replica.unsent()
+        settings = replica.settings()
+    }
+
+    func setTypingAssistance(_ on: Bool) {
+        change { try replica.setTypingAssistance(on: on, now: now()) }
+    }
+
+    // --------------------------------------------------------------- account
+
+    /// Sets a new password. The notes' key stays; it is wrapped with the new
+    /// password, so this session and the notes on this device stay as they are.
+    func changePassword(current: String, new: String) async throws {
+        let session = session
+        // Stretching two passwords takes a few seconds: not on the main thread.
+        try await Task.detached {
+            let params = await send(session.passwordParamsRequest())
+            try check(response: await send(try session.passwordRequest(current: current, new: new, params: params)))
+        }.value
+    }
+
+    /// Whether two-step sign-in is on for the account.
+    func twoStepOn() async throws -> Bool {
+        try session.twoStepOn(response: await send(session.accountRequest()))
+    }
+
+    /// Starts turning two-step sign-in on: the key for the authenticator app.
+    func twoStepSetup() async throws -> TwoStepSetup {
+        try session.twoStepSetup(response: await send(try session.twoStepSetupRequest()))
+    }
+
+    /// Turns two-step sign-in on or off; either takes a code from the app.
+    func setTwoStep(_ on: Bool, code: String) async throws {
+        let request = on ? try session.twoStepEnableRequest(code: code) : try session.twoStepDisableRequest(code: code)
+        try check(response: await send(request))
     }
 
     // ------------------------------------------------------------------ sync

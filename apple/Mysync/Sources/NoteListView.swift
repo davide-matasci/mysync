@@ -4,7 +4,7 @@ import SwiftUI
 struct NoteListView: View {
     @ObservedObject var notes: NotesModel
     let signOut: () -> Void
-    @State private var confirmingSignOut = false
+    @State private var showSettings = false
     @State private var open: [String] = []
     @State private var showBin = false
     /// Only the notes with this tag are listed.
@@ -121,17 +121,8 @@ struct NoteListView: View {
                     }
                 } else {
                     ToolbarItem(placement: .navigationBarLeading) {
-                        Menu {
-                            Section(notes.info.username) {
-                                Button(role: .destructive) {
-                                    // Nothing unsent, nothing to lose: no question.
-                                    if notes.unsent == 0 { signOut() } else { confirmingSignOut = true }
-                                } label: {
-                                    Label("Sign out", systemImage: "rectangle.portrait.and.arrow.right")
-                                }
-                            }
-                        } label: {
-                            Label("Account", systemImage: "person.crop.circle")
+                        Button { showSettings = true } label: {
+                            Label("Settings", systemImage: "gearshape")
                         }
                     }
                     ToolbarItem(placement: .primaryAction) {
@@ -194,12 +185,7 @@ struct NoteListView: View {
                 if let query { choose(search: query) } else { choose(view: saved) }
             }
         }
-        .alert("Sign out?", isPresented: $confirmingSignOut) {
-            Button("Sign out anyway", role: .destructive, action: signOut)
-            Button("Cancel", role: .cancel) {}
-        } message: {
-            Text("\(notes.unsent) change\(notes.unsent == 1 ? "" : "s") not yet on the server will be lost if you sign out now.")
-        }
+        .sheet(isPresented: $showSettings) { SettingsView(notes: notes, signOut: signOut) }
         .alert("Sync", isPresented: Binding(get: { notes.notice != nil }, set: { if !$0 { notes.notice = nil } })) {
             Button("OK") {}
         } message: {

@@ -55,6 +55,12 @@ pub fn register_request(server: &str, username: &str, password: &str) -> JsResul
     sent(client::register_request(server, username, password))
 }
 
+/// What is wrong with a password about to be set; nothing when it will do.
+#[wasm_bindgen]
+pub fn new_password_problem(password: &str, repeat: &str) -> Option<String> {
+    client::new_password_problem(password, repeat)
+}
+
 /// Fails, with the reason, unless the answer is a good one.
 #[wasm_bindgen]
 pub fn check(response: &str) -> JsResult<()> {
@@ -255,6 +261,14 @@ impl Replica {
 
     pub fn views(&self) -> JsResult<String> {
         to_json(&self.0.views())
+    }
+
+    pub fn settings(&self) -> JsResult<String> {
+        to_json(&self.0.settings())
+    }
+
+    pub fn set_setting(&mut self, name: &str, value_json: &str, now: f64) -> JsResult<()> {
+        Ok(self.0.set_setting(name, serde_json::from_str(value_json)?, now as i64)?)
     }
 
     pub fn linking_to(&self, id: &str) -> JsResult<String> {

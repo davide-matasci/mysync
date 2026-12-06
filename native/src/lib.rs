@@ -136,6 +136,11 @@ pub struct SavedView {
 
 /// A search in words, and whether it says anything yet.
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct Settings {
+    pub typing_assistance: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct QueryInfo {
     pub description: String,
     pub blank: bool,
@@ -346,6 +351,12 @@ pub fn register_request(server: String, username: String, password: String) -> R
 }
 
 /// Fails, with the reason, unless the answer is a good one.
+/// What is wrong with a password about to be set; nothing when it will do.
+#[uniffi::export]
+pub fn new_password_problem(password: String, repeat: String) -> Option<String> {
+    client::new_password_problem(&password, &repeat)
+}
+
 #[uniffi::export]
 pub fn check(response: Response) -> Result<()> {
     client::Response::from(response).ok().map(|_| ()).map_err(MysyncError::from)
@@ -446,6 +457,16 @@ impl Replica {
                 count: view.count as u32,
             })
             .collect()
+    }
+
+    /// The account's settings, the same on every device.
+    pub fn settings(&self) -> Settings {
+        Settings { typing_assistance: lock(&self.0).settings().typing_assistance }
+    }
+
+    /// Whether the device may check spelling, correct and capitalise while typing.
+    pub fn set_typing_assistance(&self, on: bool, now: i64) -> Result<()> {
+        Ok(lock(&self.0).set_setting("typingAssistance", on.into(), now)?)
     }
 
     /// The notes whose text links to this note.
