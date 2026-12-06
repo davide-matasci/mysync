@@ -79,6 +79,14 @@ struct NoteListView: View {
             }
             .listStyle(.plain)
             .environment(\.editMode, $editMode)
+            // A list that can select treats a tap as selecting, also when
+            // nothing is being selected: there, a tap opens the note.
+            .onChange(of: picked) { now in
+                if !selecting, let id = now.first {
+                    picked = []
+                    open.append(id)
+                }
+            }
             .animation(.default, value: shown.map(\.id))
             .overlay {
                 if shown.isEmpty {
