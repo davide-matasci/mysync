@@ -218,8 +218,8 @@ pub fn table_row(columns: u32) -> String {
 
 /// The sync in a few words: `{ text, kind }`, `kind` being "ok", "waiting" or "error".
 #[wasm_bindgen]
-pub fn sync_status(unsent: u32, syncing: bool, offline: bool, problem: &str) -> JsResult<String> {
-    to_json(&crate::client::sync_status(unsent as usize, syncing, offline, problem))
+pub fn sync_status(unsent: u32, syncing: bool, fetching: bool, offline: bool, problem: &str) -> JsResult<String> {
+    to_json(&crate::client::sync_status(unsent as usize, syncing, fetching, offline, problem))
 }
 
 #[derive(serde::Deserialize)]

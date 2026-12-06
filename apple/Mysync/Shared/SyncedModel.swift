@@ -24,6 +24,8 @@ class SyncedModel: ObservableObject {
     @Published private(set) var unsent: UInt32 = 0
     @Published private(set) var syncing = false
     @Published private(set) var connection = Connection.ok
+    /// Nothing is stored here yet, and no sync has said that this is all there is.
+    @Published private var first = false
     /// Something a sync did that the user should hear about.
     @Published var notice: String?
     /// What was just done, shown briefly.
@@ -40,8 +42,10 @@ class SyncedModel: ObservableObject {
     init(info: SessionInfo) throws {
         self.info = info
         store = try RecordStore(server: info.server, username: info.username)
-        replica = try Replica(masterKey: info.masterKey, records: try store.all())
+        let records = try store.all()
+        replica = try Replica(masterKey: info.masterKey, records: records)
         session = Session(info: info)
+        first = records.isEmpty
         refresh()
     }
 
@@ -144,7 +148,7 @@ class SyncedModel: ObservableObject {
             }.value
             connection = .ok
             // More to send or to fetch, as after a large import or on a new device.
-            if outcome.more { again = true }
+            if outcome.more { again = true } else { first = false }
             refresh()
             synced(outcome)
         } catch let MysyncError.Failed(status, message, unreachable, _, _) {
@@ -176,11 +180,16 @@ class SyncedModel: ObservableObject {
         store.erase()
     }
 
+    /// What the account holds is still on its way to this device for the
+    /// first time: an empty list is not yet an empty account. Not while the
+    /// server cannot be reached; the status says that instead.
+    var fetching: Bool { first && connection == .ok }
+
     /// The sync in a few words, as the core puts it; nothing when all is saved.
     var status: String? {
         var problem = ""
         if case let .problem(text) = connection { problem = text }
-        let status = syncStatus(unsent: unsent, syncing: syncing, offline: connection == .offline, problem: problem)
+        let status = syncStatus(unsent: unsent, syncing: syncing, fetching: fetching, offline: connection == .offline, problem: problem)
         return status.kind == "ok" ? nil : status.text
     }
 }

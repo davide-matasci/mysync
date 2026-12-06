@@ -187,9 +187,19 @@ try {
   await saved(a.page)
 
   // A second device has it all. Both tick the weekly task off before they sync: one task, due once.
+  // Until its first sync is through it says that the tasks are on their way, not that there are none.
   const b = await device('B', tasksOrigin)
+  let letThrough
+  const held = new Promise((resolve) => { letThrough = resolve })
+  await b.page.route(`${api}/v1/sync`, async (route) => { await held; await route.continue() })
   await signIn(b.page)
+  await b.page.getByText('Fetching your tasks…').waitFor()
+  assert.equal(await b.page.locator('.status').textContent(), 'Fetching…')
+  if (shots) await b.page.screenshot({ path: join(shots, 'tasks-fetching.png') })
+  letThrough()
   await b.page.locator('.tasks .title', { hasText: 'Put the bins out' }).waitFor()
+  await b.page.locator('.status', { hasText: 'All changes saved' }).waitFor()
+  assert.equal(await b.page.getByText('Fetching your tasks…').count(), 0)
   assert.deepEqual(await titles(b.page), ['Put the bins out', 'Buy milk'])
   for (const each of [a, b]) await each.context.setOffline(true)
   await a.page.getByRole('checkbox', { name: 'Done: Put the bins out' }).click()

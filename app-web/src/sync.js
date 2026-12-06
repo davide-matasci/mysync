@@ -23,6 +23,8 @@ export class Synced extends EventTarget {
     /** 'ok' | 'offline' | 'error' */
     this.connection = 'ok'
     this.problem = ''
+    /** Nothing is stored here yet, and no sync has said that this is all there is. */
+    this.first = stored.length === 0
     this.writes = Promise.resolve()
     /** Set by the interface: writes what is being typed into the replica. */
     this.flush = () => {}
@@ -33,10 +35,19 @@ export class Synced extends EventTarget {
     return this.replica.unsent()
   }
 
+  /**
+   * What the account holds is still on its way to this browser for the first
+   * time: an empty list is not yet an empty account. Not while the server
+   * cannot be reached; the status says that instead.
+   */
+  get fetching() {
+    return this.first && this.connection === 'ok'
+  }
+
   /** The sync in a few words, as the core puts it: `{ text, kind }`. */
   get status() {
     const problem = this.connection === 'error' ? this.problem || 'Sync problem' : ''
-    return JSON.parse(sync_status(this.unsent, this.syncing, this.connection === 'offline', problem))
+    return JSON.parse(sync_status(this.unsent, this.syncing, this.fetching, this.connection === 'offline', problem))
   }
 
   /** Every version of an item the server has, as the core's `read` gives them. */
@@ -94,6 +105,7 @@ export class Synced extends EventTarget {
     }
     this.syncing = true
     this.emit('status')
+    const fetching = this.fetching
     try {
       this.flush()
       const response = await send(core(() => this.link.sync_request(this.replica)))
@@ -118,6 +130,7 @@ export class Synced extends EventTarget {
         this.problem = ''
       }
       if (outcome.more) this.again = true
+      else this.first = false
       this.emit('synced', outcome)
     } catch (error) {
       this.connection = 'error'
@@ -125,6 +138,8 @@ export class Synced extends EventTarget {
     } finally {
       this.syncing = false
       this.emit('status')
+      // The lists say it too, where they are empty.
+      if (fetching !== this.fetching) this.emit('fetching')
       if (this.again) {
         this.again = false
         this.syncSoon(0)

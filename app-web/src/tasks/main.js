@@ -110,6 +110,9 @@ async function openTasks(session) {
     )
   }
 
+  // In place of "nothing here" while the tasks are still on their way to this browser.
+  const fetchingText = 'Fetching your tasks…'
+
   function renderPane() {
     drawnOn = today()
     const list = typeof view === 'object' ? view.list : null
@@ -130,10 +133,10 @@ async function openTasks(session) {
     } else if (list === null) {
       const found = view === 'today' ? tasks.due() : tasks.upcoming()
       rows = found.map((task) => row(task, { where: true }))
-      if (!rows.length) rows.push(h('li.none', {}, view === 'today' ? 'Nothing is due today.' : 'Nothing is due after today.'))
+      if (!rows.length) rows.push(h('li.none', {}, tasks.fetching ? fetchingText : view === 'today' ? 'Nothing is due today.' : 'Nothing is due after today.'))
     } else {
       rows = tasks.tasksIn(list).map((task) => row(task))
-      if (!rows.length) rows.push(h('li.none', {}, 'Nothing to do here.'))
+      if (!rows.length) rows.push(h('li.none', {}, tasks.fetching ? fetchingText : 'Nothing to do here.'))
       const done = tasks.doneIn(list)
       if (done.length) {
         rows.push(h('li.more', {}, h('button', { type: 'button', 'aria-expanded': String(showDone), onclick: () => { showDone = !showDone; renderPane() } }, `${showDone ? 'Hide' : 'Show'} done (${done.length})`)))
@@ -354,6 +357,7 @@ async function openTasks(session) {
 
   tasks.addEventListener('change', () => { render(); tellUnsent() })
   tasks.addEventListener('status', () => tellUnsent())
+  tasks.addEventListener('fetching', () => render())
   tasks.addEventListener('synced', ({ detail: outcome }) => {
     render()
     if (outcome.task_notice) say(outcome.task_notice)

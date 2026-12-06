@@ -70,7 +70,13 @@ struct TaskListView: View {
             }
             Section {
                 ForEach(todo, id: \.id) { task in row(task) }
-                if todo.isEmpty {
+                if todo.isEmpty && tasks.fetching {
+                    // Not "nothing to do" while the tasks are still on their way here.
+                    HStack(spacing: 10) {
+                        ProgressView()
+                        Text("Fetching your tasks…").foregroundStyle(.secondary)
+                    }
+                } else if todo.isEmpty {
                     Text(nothing).foregroundStyle(.secondary)
                 }
             }
