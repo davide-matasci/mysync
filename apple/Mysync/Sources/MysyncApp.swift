@@ -28,6 +28,8 @@ struct MysyncApp: App {
             if phase == .active {
                 app.cameToFront()
                 app.notes?.start()
+            } else if phase == .background {
+                app.notes?.leave()
             } else {
                 app.notes?.stop()
             }

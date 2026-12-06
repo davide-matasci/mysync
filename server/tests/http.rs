@@ -315,3 +315,31 @@ async fn a_deletion_keeps_the_proof_that_a_device_made_it() {
     let outcome = there.finish_sync(&serde_json::from_value(response).unwrap()).unwrap();
     assert!(there.get(&id).is_none() && outcome.refused.is_empty() && there.unsent() == 0);
 }
+
+#[test]
+fn a_backup_replaces_the_one_before_and_is_a_database_of_its_own() {
+    let dir = std::env::temp_dir().join(format!("mysync-backup-test-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let (data, copy) = (dir.join("data.sqlite"), dir.join("copy.sqlite"));
+    let store = Store::open(&data, Registration::Open).unwrap();
+    store.register(&serde_json::from_value(registration("ann", &[1; 32])).unwrap()).unwrap();
+    let epoch = |store: &Store| store.sync(1, &Default::default()).unwrap().epoch;
+
+    store.backup(&copy).unwrap();
+    store.backup(&copy).unwrap();
+    let restored = Store::open(&copy, Registration::Closed).unwrap();
+    assert!(!epoch(&store).is_empty());
+    assert_ne!(epoch(&store), epoch(&restored), "devices can tell a backup that was put back");
+    // The same database, opened again, keeps its name.
+    drop(store);
+    let again = Store::open(&data, Registration::Open).unwrap();
+    assert_ne!(epoch(&again), epoch(&restored));
+    drop((again, restored));
+
+    // A database from a newer mysync is not opened.
+    let newer = rusqlite::Connection::open(&data).unwrap();
+    newer.pragma_update(None, "user_version", 99).unwrap();
+    drop(newer);
+    assert!(Store::open(&data, Registration::Open).is_err());
+    std::fs::remove_dir_all(&dir).unwrap();
+}

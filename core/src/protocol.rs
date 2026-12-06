@@ -81,6 +81,11 @@ pub struct SyncResponse {
     pub items: Vec<ServerItem>,
     /// Pass this as `since` next time.
     pub cursor: u64,
+    /// Names the database the answer comes from. A copy made with
+    /// `mysync backup` gets a name of its own, so when a backup is put back,
+    /// devices see another name and send again everything they have.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub epoch: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

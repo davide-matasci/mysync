@@ -84,9 +84,13 @@ async function openNotes(session) {
   const updateBar = h('div.update.hidden', { role: 'status' }, 'A new version of mysync is ready.', h('button', { type: 'button', onclick: async () => { save(); await notes.writes; location.reload() } }, 'Reload'))
   const toast = h('div.toast.hidden', { role: 'status' })
   const editorHost = h('div.editor')
+  // What is typed and not yet saved counts as unsent too, so that signing
+  // out elsewhere on the site warns about it.
+  const tellUnsent = (typing = false) => setUnsent('mysync', notes.unsent + (typing ? 1 : 0))
   const scheduleSave = () => {
     clearTimeout(saveTimer)
     saveTimer = setTimeout(save, 400)
+    tellUnsent(true)
   }
   const titleInput = h('input.title-input', {
     type: 'text', placeholder: 'Title', 'aria-label': 'Title', autocomplete: 'off', maxlength: '200',
@@ -181,6 +185,7 @@ async function openNotes(session) {
   function save() {
     clearTimeout(saveTimer)
     if (openId && notes.get(openId)) notes.patch(openId, { title: titleInput.value, text: editor.text() })
+    tellUnsent()
   }
   notes.flush = save
 
@@ -666,8 +671,8 @@ async function openNotes(session) {
     toastTimer = setTimeout(() => toast.classList.add('hidden'), 8000)
   }
 
-  notes.addEventListener('change', () => { renderList(); renderStatus(); renderBanner(); setUnsent('mysync', notes.unsent) })
-  notes.addEventListener('status', () => { renderStatus(); setUnsent('mysync', notes.unsent) })
+  notes.addEventListener('change', () => { renderList(); renderStatus(); renderBanner(); tellUnsent() })
+  notes.addEventListener('status', () => { renderStatus(); tellUnsent() })
   // A tab left open keeps running the version it was loaded with. Look now
   // and then whether a newer one is out, and offer to reload.
   const runningBuild = `${document.querySelector('script[type=module]')?.getAttribute('src')} ${document.querySelector('link[rel=stylesheet]')?.getAttribute('href')}`

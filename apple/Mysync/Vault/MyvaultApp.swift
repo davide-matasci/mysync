@@ -128,7 +128,7 @@ final class VaultApp: ObservableObject {
 
     func wentAway() {
         if leftAt == nil { leftAt = Date() }
-        vault?.stop()
+        vault?.leave()
     }
 
     /// The notes app shares the session: it may have signed in or out since

@@ -165,6 +165,15 @@ try {
   assert.equal(await notes.locator('.sidebar').isVisible(), true)
   await context.setOffline(false)
   await notes.locator('.status', { hasText: 'All changes saved' }).waitFor()
+  // A login still being typed, saved nowhere yet, counts too.
+  await vault.getByRole('button', { name: 'New login' }).first().click()
+  await vault.getByLabel('Name', { exact: true }).fill('Half typed')
+  asked = ''
+  account.once('dialog', (dialog) => { asked = dialog.message(); dialog.dismiss() })
+  await account.getByRole('button', { name: 'Sign out' }).click()
+  assert.match(asked, /1 change to your logins/, 'the account page knows of the login being typed')
+  await vault.getByRole('button', { name: 'Save', exact: true }).click()
+  await vault.locator('.status', { hasText: 'All changes saved' }).waitFor()
   account.on('dialog', (dialog) => dialog.accept())
   await account.getByRole('button', { name: 'Sign out' }).click()
   await vault.getByRole('button', { name: 'Sign in' }).waitFor()

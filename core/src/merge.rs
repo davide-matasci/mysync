@@ -11,18 +11,28 @@ use serde_json::{Map, Value};
 
 pub type Fields = Map<String, Value>;
 
+/// The field that puts a note or a login in the bin: when it went there.
+pub(crate) const TRASHED: &str = "trashed";
+
 /// `Some(merged)` if the edits combine cleanly, `None` if they collide.
 pub fn merge_fields(base: &Fields, ours: &Fields, theirs: &Fields) -> Option<Fields> {
     let mut out = Fields::new();
     let mut keys: Vec<&String> = base.keys().chain(ours.keys()).chain(theirs.keys()).collect();
     keys.sort();
     keys.dedup();
-    for key in keys {
+    for &key in &keys {
         let (b, o, t) = (base.get(key), ours.get(key), theirs.get(key));
         let merged = if o == t || t == b {
             o.cloned()
         } else if o == b {
             t.cloned()
+        } else if key == TRASHED {
+            // Binned on both sides at different moments: it is in the bin,
+            // as of the later one. Taken out again on one side: it is out.
+            match (o.and_then(Value::as_i64), t.and_then(Value::as_i64)) {
+                (Some(o), Some(t)) => Some(o.max(t).into()),
+                _ => None,
+            }
         } else {
             match (b, o, t) {
                 (Some(Value::String(b)), Some(Value::String(o)), Some(Value::String(t))) => {
@@ -43,6 +53,13 @@ pub fn merge_fields(base: &Fields, ours: &Fields, theirs: &Fields) -> Option<Fie
         if let Some(value) = merged {
             out.insert(key.clone(), value);
         }
+    }
+    // An edit beats a deletion, and the bin is where a deletion starts:
+    // binned on one side and edited on the other, it stays out of the bin.
+    let binned = |side: &Fields| !base.contains_key(TRASHED) && side.contains_key(TRASHED);
+    let edited = |side: &Fields| keys.iter().any(|&key| key != TRASHED && side.get(key) != base.get(key));
+    if (binned(ours) && !binned(theirs) && edited(theirs)) || (binned(theirs) && !binned(ours) && edited(ours)) {
+        out.remove(TRASHED);
     }
     Some(out)
 }

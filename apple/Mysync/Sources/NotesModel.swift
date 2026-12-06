@@ -224,6 +224,14 @@ final class NotesModel: ObservableObject {
         pending?.cancel()
     }
 
+    /// The app is leaving the screen. What is not on the server yet is sent
+    /// once more first; it is on this device either way.
+    func leave() {
+        stop()
+        guard unsent > 0 else { return }
+        whileLeaving { [weak self] in await self?.sync() }
+    }
+
     func syncSoon(after seconds: Double) {
         pending?.cancel()
         pending = Task { [weak self] in
@@ -247,9 +255,10 @@ final class NotesModel: ObservableObject {
                 let request = try session.syncRequest(replica: replica)
                 let answer = await send(request)
                 // After a failure nothing is lost: every change stays unsent.
-                let outcome = try session.finishSync(replica: replica, response: answer)
+                // What was sent is remembered, should the server have taken it.
+                let outcome = Result { try session.finishSync(replica: replica, response: answer) }
                 try store.save(replica)
-                return outcome
+                return try outcome.get()
             }.value
             connection = .ok
             if outcome.moreToPush { again = true }

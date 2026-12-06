@@ -56,7 +56,12 @@ pub enum Registration {
 pub struct Store {
     conn: Mutex<Connection>,
     registration: Registration,
+    /// Names this database; see `SyncResponse::epoch`.
+    epoch: String,
 }
+
+/// The newest layout of the tables this program knows; see `migrate`.
+const SCHEMA_VERSION: i64 = 1;
 
 const SCHEMA: &str = "
 CREATE TABLE IF NOT EXISTS settings (name TEXT PRIMARY KEY, value BLOB NOT NULL);
@@ -113,19 +118,35 @@ impl Store {
         migrate(&conn)?;
         let secret = crypto::generate_key().map_err(|e| StoreError::Internal(e.to_string()))?;
         conn.execute("INSERT OR IGNORE INTO settings (name, value) VALUES ('secret', ?1)", params![secret.to_vec()])?;
-        Ok(Self { conn: Mutex::new(conn), registration })
+        conn.execute("INSERT OR IGNORE INTO settings (name, value) VALUES ('epoch', ?1)", params![new_epoch()?])?;
+        let epoch: Vec<u8> = conn.query_row("SELECT value FROM settings WHERE name = 'epoch'", [], |r| r.get(0))?;
+        Ok(Self { conn: Mutex::new(conn), registration, epoch: crypto::encode(&epoch) })
     }
 
     fn conn(&self) -> std::sync::MutexGuard<'_, Connection> {
         self.conn.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 
-    /// Writes a consistent copy of the whole database to `path`. Safe while
-    /// the server is running, from this or from another process.
+    /// Writes a consistent copy of the whole database to `path`, in place of
+    /// what was there. Safe while the server is running, from this or from
+    /// another process.
+    ///
+    /// The copy gets a name of its own: if it is ever put back, devices see
+    /// that the server is not the one they knew and send again what they have.
     pub fn backup(&self, path: &Path) -> Result<()> {
-        let path = path.to_str().ok_or(StoreError::Invalid("bad path"))?;
-        self.conn().execute("VACUUM INTO ?1", params![path])?;
-        Ok(())
+        let io = |e: std::io::Error| StoreError::Internal(e.to_string());
+        let mut part = path.as_os_str().to_owned();
+        part.push(".part");
+        let part = Path::new(&part);
+        if part.exists() {
+            std::fs::remove_file(part).map_err(io)?;
+        }
+        self.conn().execute("VACUUM INTO ?1", params![part.to_str().ok_or(StoreError::Invalid("bad path"))?])?;
+        let copy = Connection::open(part)?;
+        copy.pragma_update(None, "synchronous", "FULL")?;
+        copy.execute("INSERT OR REPLACE INTO settings (name, value) VALUES ('epoch', ?1)", params![new_epoch()?])?;
+        copy.close().map_err(|(_, e)| e)?;
+        std::fs::rename(part, path).map_err(io)
     }
 
     pub fn register(&self, request: &RegisterRequest) -> Result<()> {
@@ -396,6 +417,7 @@ impl Store {
         tx.execute("UPDATE users SET seq = ?1 WHERE id = ?2", params![seq, user_id])?;
         tx.commit()?;
         response.cursor = seq;
+        response.epoch = self.epoch.clone();
         Ok(response)
     }
 
@@ -429,6 +451,13 @@ fn row_to_item(row: &rusqlite::Row<'_>) -> rusqlite::Result<ServerItem> {
 /// Later additions to the tables, applied once to a database made before them.
 fn migrate(conn: &Connection) -> Result<()> {
     let version: i64 = conn.query_row("PRAGMA user_version", [], |r| r.get(0))?;
+    // An older program must not write to tables a newer one has changed.
+    if version > SCHEMA_VERSION {
+        return Err(StoreError::Internal(format!(
+            "this database was last used by a newer mysync (layout {version}, this one knows {SCHEMA_VERSION}): \
+             run the newer mysync, or put back a backup made before the update"
+        )));
+    }
     if version < 1 {
         conn.execute_batch(
             "BEGIN;
@@ -454,6 +483,10 @@ fn check_keys(auth_key: &str, kdf: &KdfParams, wrapped_master_key: &str) -> Resu
     }
     let kdf = serde_json::to_string(kdf).map_err(|e| StoreError::Internal(e.to_string()))?;
     Ok((auth_key, kdf))
+}
+
+fn new_epoch() -> Result<Vec<u8>> {
+    Ok(crypto::generate_key().map_err(|e| StoreError::Internal(e.to_string()))?[..16].to_vec())
 }
 
 fn now_step() -> u64 {

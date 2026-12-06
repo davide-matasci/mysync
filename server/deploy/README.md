@@ -26,7 +26,7 @@ mv mysync-linux-x86_64 mysync && chmod +x mysync
 curl -fLO $R/run.sh && curl -fLO $R/update.sh
 cat > $A/var/lib/mysync/env <<'EOF'
 MYSYNC_LISTEN=127.0.0.1:3100
-MYSYNC_ORIGINS=https://mynotes.matasci.xyz
+MYSYNC_ORIGINS=https://myapp.matasci.xyz
 EOF
 ```
 
@@ -67,7 +67,7 @@ linux --root /data/alpine sh /opt/mysync/run.sh > /dev/null 2>&1 &
 
 ## 5. Create your account
 
-Open the web app (https://mynotes.matasci.xyz), enter `https://mysync.matasci.xyz` as the server, and
+Open the web app (https://myapp.matasci.xyz), enter `https://mysync.matasci.xyz` as the server, and
 choose "Create an account". The first account closes registration.
 
 ## Updating
@@ -92,8 +92,19 @@ server runs:
 linux --root /data/alpine sh -c 'MYSYNC_DATA=/var/lib/mysync/mysync.sqlite /opt/mysync/mysync backup /var/lib/mysync/copy.sqlite'
 ```
 
+The command replaces the copy that was there, so it can run on a schedule.
 Copy that file off the machine regularly. It holds only encrypted data, but
 without it and without a device that still has the notes, they are gone.
+
+To go back to a backup, stop the server and put the copy in the place of
+`mysync.sqlite`. Always restore a copy made this way, not a plain copy of the
+database file: a backup is marked as a database of its own, which is how the
+devices notice that the server went back in time and send again everything
+they have.
+
+An older `mysync` refuses to start on a database a newer one has changed. If
+`update.sh rollback` ends that way, restore the backup `update.sh` made just
+before the update (the newest in `/var/lib/mysync/backups/`).
 
 ## Sign-in protection
 

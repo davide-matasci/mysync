@@ -84,14 +84,32 @@ struct Entry {
     /// While dirty: the content at `server_rev`, the common ancestor for a
     /// merge. `None` if the item did not exist there.
     base: Option<Content>,
+    /// What was sent in requests that got no answer. The server may have
+    /// applied one of them all the same; if this comes back from it, it is
+    /// this device's own change and not somebody else's.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    sent: Vec<Pushed>,
 }
 
-/// What was sent in the sync that is under way.
-#[derive(Debug, Clone)]
+/// What was sent for an item in a sync.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 struct Pushed {
     content: Content,
     deleted: bool,
 }
+
+impl Pushed {
+    fn is(&self, remote: &Remote) -> bool {
+        match remote {
+            Remote::Live(content) => !self.deleted && *content == self.content,
+            Remote::Gone(version) => self.deleted && *version == self.content.version,
+            Remote::Unproven | Remote::Unreadable => false,
+        }
+    }
+}
+
+/// How many unanswered requests are remembered for an item.
+const SENT_KEPT: usize = 3;
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct ItemView {
@@ -143,6 +161,9 @@ pub struct PersistOp {
 #[derive(Serialize, Deserialize)]
 struct Meta {
     cursor: u64,
+    /// Which database the server answered from last time; see `SyncResponse`.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    epoch: String,
 }
 
 const META_KEY: &str = "meta";
@@ -151,6 +172,8 @@ const ITEM_PREFIX: &str = "item:";
 pub struct Replica {
     key: Key,
     cursor: u64,
+    epoch: String,
+    skipped: usize,
     entries: BTreeMap<String, Entry>,
     pending: Option<BTreeMap<String, Pushed>>,
     touched: BTreeSet<String>,
@@ -160,22 +183,61 @@ pub struct Replica {
 impl Replica {
     /// An empty replica, as on a device that has just signed in.
     pub fn new(key: Key) -> Self {
-        Self { key, cursor: 0, entries: BTreeMap::new(), pending: None, touched: BTreeSet::new(), meta_touched: false }
+        Self {
+            key,
+            cursor: 0,
+            epoch: String::new(),
+            skipped: 0,
+            entries: BTreeMap::new(),
+            pending: None,
+            touched: BTreeSet::new(),
+            meta_touched: false,
+        }
     }
 
     /// Rebuilds a replica from the records `drain_persist` produced earlier.
+    ///
+    /// One damaged record must not take the rest with it: it is passed over,
+    /// and everything is asked of the server again, which brings back what
+    /// the server has of it. Only when nothing at all can be read (the wrong
+    /// key, most likely) is that an error.
     pub fn load<'a>(key: Key, records: impl IntoIterator<Item = (&'a str, &'a str)>) -> Result<Self> {
         let mut replica = Self::new(key);
+        let (mut read, mut failure) = (0, None);
         for (name, value) in records {
-            let plain = crypto::open_text(&key, name.as_bytes(), value)?;
-            if name == META_KEY {
-                let meta: Meta = serde_json::from_slice(&plain).map_err(invalid)?;
-                replica.cursor = meta.cursor;
-            } else if let Some(id) = name.strip_prefix(ITEM_PREFIX) {
-                replica.entries.insert(id.to_string(), serde_json::from_slice(&plain).map_err(invalid)?);
+            match replica.take_record(name, value) {
+                Ok(()) => read += 1,
+                Err(error) => {
+                    replica.skipped += 1;
+                    failure.get_or_insert(error);
+                }
             }
         }
+        if let Some(error) = failure {
+            if read == 0 {
+                return Err(error);
+            }
+            replica.cursor = 0;
+            replica.meta_touched = true;
+        }
         Ok(replica)
+    }
+
+    fn take_record(&mut self, name: &str, value: &str) -> Result<()> {
+        let plain = crypto::open_text(&self.key, name.as_bytes(), value)?;
+        if name == META_KEY {
+            let meta: Meta = serde_json::from_slice(&plain).map_err(invalid)?;
+            self.cursor = meta.cursor;
+            self.epoch = meta.epoch;
+        } else if let Some(id) = name.strip_prefix(ITEM_PREFIX) {
+            self.entries.insert(id.to_string(), serde_json::from_slice(&plain).map_err(invalid)?);
+        }
+        Ok(())
+    }
+
+    /// How many stored records `load` could not read and passed over.
+    pub fn skipped(&self) -> usize {
+        self.skipped
     }
 
     /// The records to write to the device's storage since the last call.
@@ -194,7 +256,8 @@ impl Replica {
             ops.push(PersistOp { key, value });
         }
         if std::mem::take(&mut self.meta_touched) {
-            let plain = serde_json::to_vec(&Meta { cursor: self.cursor }).map_err(invalid)?;
+            let plain =
+                serde_json::to_vec(&Meta { cursor: self.cursor, epoch: self.epoch.clone() }).map_err(invalid)?;
             let value = Some(crypto::seal_text(&self.key, META_KEY.as_bytes(), &plain)?);
             ops.push(PersistOp { key: META_KEY.into(), value });
         }
@@ -218,7 +281,10 @@ impl Replica {
         let id = crypto::new_id()?;
         let content =
             Content { kind: kind.into(), created_at: now, updated_at: now, conflict_of: None, version: 1, fields };
-        self.entries.insert(id.clone(), Entry { server_rev: 0, content, deleted: false, dirty: true, base: None });
+        self.entries.insert(
+            id.clone(),
+            Entry { sent: Vec::new(), server_rev: 0, content, deleted: false, dirty: true, base: None },
+        );
         self.touched.insert(id.clone());
         Ok(id)
     }
@@ -283,14 +349,25 @@ impl Replica {
     }
 
     /// The request got no usable answer. Nothing is lost: every change is
-    /// still marked unsent and goes out again with the next sync.
+    /// still marked unsent and goes out again with the next sync. The server
+    /// may have applied the request before the answer went missing, so what
+    /// was sent is remembered, to be recognised when it comes back.
     pub fn abort_sync(&mut self) {
-        self.pending = None;
+        for (id, pushed) in self.pending.take().into_iter().flatten() {
+            let Some(entry) = self.entries.get_mut(&id) else { continue };
+            if !entry.sent.contains(&pushed) {
+                entry.sent.push(pushed);
+                let extra = entry.sent.len().saturating_sub(SENT_KEPT);
+                entry.sent.drain(..extra);
+                self.touched.insert(id);
+            }
+        }
     }
 
     pub fn finish_sync(&mut self, response: &SyncResponse) -> Result<SyncOutcome> {
         let pending = self.pending.take().ok_or(Error::NoSyncInProgress)?;
         let mut outcome = SyncOutcome::default();
+        let seen = self.cursor;
 
         for accepted in &response.accepted {
             let (Some(pushed), Some(entry)) = (pending.get(&accepted.id), self.entries.get_mut(&accepted.id)) else {
@@ -298,6 +375,7 @@ impl Replica {
             };
             outcome.pushed += 1;
             entry.server_rev = accepted.rev;
+            entry.sent.clear();
             let unchanged_since = entry.deleted == pushed.deleted && (entry.deleted || entry.content == pushed.content);
             if !unchanged_since {
                 // Edited again while the request was under way: what the
@@ -324,7 +402,16 @@ impl Replica {
         }
 
         let behind = |item: &ServerItem| self.entries.get(&item.id).is_some_and(|e| item.rev < e.server_rev);
-        if response.cursor < self.cursor || response.conflicts.iter().any(behind) {
+        // The server's numbers only go up. One it hands out now that this
+        // device has already seen means it lost what it had under it.
+        let renumbered = response.accepted.iter().any(|accepted| accepted.rev <= seen);
+        // Another database answers than last time: a backup put in its place.
+        let replaced = !response.epoch.is_empty() && !self.epoch.is_empty() && response.epoch != self.epoch;
+        if !response.epoch.is_empty() && response.epoch != self.epoch {
+            self.epoch = response.epoch.clone();
+            self.meta_touched = true;
+        }
+        if response.cursor < self.cursor || renumbered || replaced || response.conflicts.iter().any(behind) {
             outcome.server_rolled_back = true;
             self.offer_everything_again();
         } else if response.cursor != self.cursor {
@@ -345,6 +432,7 @@ impl Replica {
             entry.server_rev = 0;
             entry.dirty = true;
             entry.base = None;
+            entry.sent.clear();
             self.touched.insert(id.clone());
         }
     }
@@ -361,8 +449,14 @@ impl Replica {
             }
             theirs => theirs,
         };
-        let clean =
-            |content: Content| Entry { server_rev: item.rev, content, deleted: false, dirty: false, base: None };
+        let clean = |content: Content| Entry {
+            sent: Vec::new(),
+            server_rev: item.rev,
+            content,
+            deleted: false,
+            dirty: false,
+            base: None,
+        };
 
         let Some(ours) = self.entries.get(id).cloned() else {
             if let Remote::Live(content) = theirs {
@@ -373,10 +467,29 @@ impl Replica {
             return Ok(());
         };
         self.touched.insert(id.clone());
+
+        // This device's own change, from a request whose answer never came.
+        if let Some(sent) = ours.sent.iter().find(|sent| sent.is(&theirs)) {
+            let unchanged_since = ours.deleted == sent.deleted && (ours.deleted || ours.content == sent.content);
+            let mut entry = Entry { server_rev: item.rev, sent: Vec::new(), ..ours.clone() };
+            outcome.pushed += 1;
+            if !unchanged_since {
+                entry.base = (!sent.deleted).then(|| sent.content.clone());
+                self.entries.insert(id.clone(), entry);
+            } else if entry.deleted {
+                self.entries.remove(id);
+            } else {
+                entry.dirty = false;
+                entry.base = None;
+                self.entries.insert(id.clone(), entry);
+            }
+            return Ok(());
+        }
+
         // This device's version stays, with a number above both, and goes back up.
         let stand = |ours: &Entry, their_version: u64, base: Option<Content>| {
             let content = Content { version: ours.content.version.max(their_version) + 1, ..ours.content.clone() };
-            Entry { server_rev: item.rev, content, deleted: false, dirty: true, base }
+            Entry { sent: Vec::new(), server_rev: item.rev, content, deleted: false, dirty: true, base }
         };
 
         if !ours.dirty {
@@ -445,8 +558,14 @@ impl Replica {
                     outcome.changed.push(id.clone());
                 }
                 Some(content) => {
-                    let entry =
-                        Entry { server_rev: item.rev, content, deleted: false, dirty: true, base: Some(theirs) };
+                    let entry = Entry {
+                        sent: Vec::new(),
+                        server_rev: item.rev,
+                        content,
+                        deleted: false,
+                        dirty: true,
+                        base: Some(theirs),
+                    };
                     self.entries.insert(id.clone(), entry);
                     outcome.merged.push(id.clone());
                     outcome.changed.push(id.clone());
@@ -454,7 +573,8 @@ impl Replica {
                 None => {
                     let copy_id = crypto::new_id()?;
                     let content = Content { conflict_of: Some(id.clone()), version: 1, ..ours.content };
-                    let copy = Entry { server_rev: 0, content, deleted: false, dirty: true, base: None };
+                    let copy =
+                        Entry { sent: Vec::new(), server_rev: 0, content, deleted: false, dirty: true, base: None };
                     self.entries.insert(copy_id.clone(), copy);
                     self.touched.insert(copy_id.clone());
                     self.entries.insert(id.clone(), clean(theirs));
@@ -490,8 +610,10 @@ impl Replica {
         let copy_id = crypto::derived_id(&[b"mysync copy", id.as_bytes(), &plain]);
         if !self.entries.contains_key(&copy_id) {
             let content = Content { conflict_of: Some(id.into()), version: 1, ..theirs };
-            self.entries
-                .insert(copy_id.clone(), Entry { server_rev: 0, content, deleted: false, dirty: true, base: None });
+            self.entries.insert(
+                copy_id.clone(),
+                Entry { sent: Vec::new(), server_rev: 0, content, deleted: false, dirty: true, base: None },
+            );
             self.touched.insert(copy_id);
         }
         Ok(())
@@ -543,6 +665,8 @@ pub mod testing {
     #[derive(Default, Clone)]
     pub struct MemoryServer {
         pub seq: u64,
+        /// Which database this is; a restored backup has another.
+        pub epoch: String,
         pub items: BTreeMap<String, ServerItem>,
         /// Every version ever accepted, oldest first.
         pub history: Vec<ServerItem>,
@@ -577,6 +701,7 @@ pub mod testing {
                 }
             }
             response.cursor = self.seq;
+            response.epoch = self.epoch.clone();
             response
         }
     }
@@ -970,5 +1095,173 @@ mod tests {
         plant(&mut server, "legacy", false, &old("then"));
         assert_eq!(settle(&mut a, &mut server).refused, vec!["legacy".to_string()]);
         assert_eq!(all_texts(&a), ["now", "then"]);
+    }
+
+    /// The request reaches the server; the answer does not come back.
+    fn sync_losing_the_answer(replica: &mut Replica, server: &mut MemoryServer) {
+        let request = replica.begin_sync().unwrap();
+        server.sync(&request);
+        replica.abort_sync();
+    }
+
+    #[test]
+    fn a_restored_server_is_noticed_even_after_another_device_filled_it_up_again() {
+        let (mut server, mut a, mut b) = (MemoryServer::default(), Replica::new(KEY), Replica::new(KEY));
+        server.epoch = "first".into();
+        a.create("note", text("a1"), 1).unwrap();
+        settle(&mut a, &mut server);
+        settle(&mut b, &mut server);
+        // What `mysync backup` writes carries a name of its own.
+        let backup = MemoryServer { epoch: "second".into(), ..server.clone() };
+        a.create("note", text("a2"), 2).unwrap();
+        a.create("note", text("a3"), 3).unwrap();
+        settle(&mut a, &mut server);
+
+        // The backup is put back, and B, which never saw a2 and a3, gets
+        // there first with enough of its own to pass A's count.
+        let mut server = backup;
+        for n in 0..5 {
+            b.create("note", text(&format!("b{n}")), 10 + n).unwrap();
+        }
+        assert!(settle(&mut b, &mut server).server_rolled_back);
+        assert!(server.seq > 3);
+        assert!(sync(&mut a, &mut server).server_rolled_back);
+        settle(&mut a, &mut server);
+        settle(&mut b, &mut server);
+        assert_eq!(server.items.len(), 8, "the server has everything again");
+        assert_eq!(all_texts(&a), all_texts(&b));
+        assert_eq!((a.list().len(), a.unsent(), b.unsent()), (8, 0, 0));
+    }
+
+    #[test]
+    fn a_number_handed_out_twice_means_the_server_lost_something() {
+        // No names here, as with a server from before they existed.
+        let (mut server, mut a, mut b) = (MemoryServer::default(), Replica::new(KEY), Replica::new(KEY));
+        a.create("note", text("one"), 1).unwrap();
+        sync(&mut a, &mut server);
+        let backup = server.clone();
+        a.create("note", text("two"), 2).unwrap();
+        a.create("note", text("three"), 3).unwrap();
+        sync(&mut a, &mut server);
+
+        // Back to the backup; B adds one, A adds one. The server's count is
+        // then where A left it, but the number A's note gets is not new.
+        let mut server = backup;
+        b.create("note", text("b"), 4).unwrap();
+        settle(&mut b, &mut server);
+        a.create("note", text("four"), 5).unwrap();
+        let outcome = sync(&mut a, &mut server);
+        assert_eq!(server.seq, 3);
+        assert!(outcome.server_rolled_back);
+        settle(&mut a, &mut server);
+        settle(&mut b, &mut server);
+        assert_eq!(server.items.len(), 5, "the server has everything again");
+        assert_eq!(all_texts(&a), all_texts(&b));
+    }
+
+    #[test]
+    fn a_change_whose_answer_was_lost_is_not_taken_for_somebody_elses() {
+        let (mut server, mut a) = (MemoryServer::default(), Replica::new(KEY));
+        let id = a.create("note", text("hello"), 1).unwrap();
+        sync(&mut a, &mut server);
+
+        // Typing goes on while the answer is lost: one's own half sentence
+        // must not come back as a conflict copy.
+        a.update(&id, text("hello wor"), 2).unwrap();
+        sync_losing_the_answer(&mut a, &mut server);
+        a.update(&id, text("hello world"), 3).unwrap();
+        let outcome = settle(&mut a, &mut server);
+        assert!(outcome.conflicts.is_empty() && outcome.merged.is_empty());
+        assert_eq!(all_texts(&a), ["hello world"]);
+        assert_eq!((server.items.len(), a.unsent()), (1, 0));
+
+        // The same, twice in a row and across a restart.
+        a.update(&id, text("hello world!"), 4).unwrap();
+        sync_losing_the_answer(&mut a, &mut server);
+        let records: Vec<(String, String)> =
+            a.drain_persist().unwrap().into_iter().filter_map(|op| Some((op.key, op.value?))).collect();
+        assert!(!records.is_empty(), "what was sent is stored");
+        a.update(&id, text("hello world!!"), 5).unwrap();
+        let outcome = settle(&mut a, &mut server);
+        assert!(outcome.conflicts.is_empty());
+        assert_eq!(all_texts(&a), ["hello world!!"]);
+    }
+
+    #[test]
+    fn a_deletion_after_a_lost_answer_still_deletes() {
+        let (mut server, mut a, mut b) = (MemoryServer::default(), Replica::new(KEY), Replica::new(KEY));
+        let id = a.create("note", text("v1"), 1).unwrap();
+        sync(&mut a, &mut server);
+        a.update(&id, text("v2"), 2).unwrap();
+        sync_losing_the_answer(&mut a, &mut server);
+        a.delete(&id, 3).unwrap();
+        settle(&mut a, &mut server);
+        assert!(a.list().is_empty());
+        assert_eq!(a.unsent(), 0);
+        assert!(server.items[&id].deleted, "the deletion reached the server");
+        settle(&mut b, &mut server);
+        assert!(b.list().is_empty());
+
+        // And a deletion whose own answer was lost.
+        let id = a.create("note", text("again"), 4).unwrap();
+        sync(&mut a, &mut server);
+        a.delete(&id, 5).unwrap();
+        sync_losing_the_answer(&mut a, &mut server);
+        settle(&mut a, &mut server);
+        assert_eq!((a.list().len(), a.unsent()), (0, 0));
+    }
+
+    #[test]
+    fn one_damaged_record_does_not_take_the_others_with_it() {
+        let (mut server, mut a) = (MemoryServer::default(), Replica::new(KEY));
+        a.create("note", text("one"), 1).unwrap();
+        a.create("note", text("two"), 2).unwrap();
+        sync(&mut a, &mut server);
+        let mut records: Vec<(String, String)> =
+            a.drain_persist().unwrap().into_iter().filter_map(|op| Some((op.key, op.value?))).collect();
+        let damaged = records.iter().position(|(key, _)| key.starts_with(ITEM_PREFIX)).unwrap();
+        records[damaged].1 = "AAAA".into();
+        let load = |key| Replica::load(key, records.iter().map(|(k, v)| (k.as_str(), v.as_str())));
+
+        let mut restarted = load(KEY).unwrap();
+        assert_eq!((restarted.skipped(), restarted.list().len()), (1, 1));
+        // The server still has the other one, and it comes back.
+        settle(&mut restarted, &mut server);
+        assert_eq!(all_texts(&restarted), ["one", "two"]);
+        assert_eq!(restarted.unsent(), 0);
+        // With the wrong key nothing can be read, and that is an error.
+        assert!(load([9; 32]).is_err());
+    }
+
+    #[test]
+    fn the_bin_merges() {
+        let fields = |v: serde_json::Value| v.as_object().unwrap().clone();
+        let (mut server, mut a, mut b) = (MemoryServer::default(), Replica::new(KEY), Replica::new(KEY));
+        let id = a.create("note", text("x"), 1).unwrap();
+        sync(&mut a, &mut server);
+        sync(&mut b, &mut server);
+
+        // Binned on both devices: one note in the bin, no copy.
+        a.update(&id, fields(json!({ "text": "x", "trashed": 10 })), 10).unwrap();
+        b.update(&id, fields(json!({ "text": "x", "trashed": 12 })), 12).unwrap();
+        settle(&mut a, &mut server);
+        assert!(settle(&mut b, &mut server).conflicts.is_empty());
+        settle(&mut a, &mut server);
+        assert_eq!((a.list().len(), b.list().len()), (1, 1));
+        assert_eq!(a.get(&id).unwrap().content.fields["trashed"], json!(12));
+
+        // Binned here, edited there: the edit wins, and it is out of the bin.
+        let id = a.create("note", text("one\ntwo\n"), 20).unwrap();
+        settle(&mut a, &mut server);
+        settle(&mut b, &mut server);
+        a.update(&id, fields(json!({ "text": "one\ntwo\n", "trashed": 21 })), 21).unwrap();
+        b.update(&id, text("one\ntwo\nthree\n"), 22).unwrap();
+        settle(&mut a, &mut server);
+        settle(&mut b, &mut server);
+        settle(&mut a, &mut server);
+        for replica in [&a, &b] {
+            let fields = replica.get(&id).unwrap().content.fields;
+            assert_eq!((fields["text"].as_str(), fields.get("trashed")), (Some("one\ntwo\nthree\n"), None));
+        }
     }
 }
