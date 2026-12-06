@@ -1,5 +1,5 @@
 import init, { read_backup } from './core/mysync_core.js'
-import { createAccount, signIn, endSession, twoStepOn } from './account.js'
+import { createAccount, maySignOut, signIn, signOut as signOutOfSite, signedOutByServer, twoStepOn } from './account.js'
 import { formDialog as dialogIn, passwordForm, signInForm, twoStepForm } from './account-forms.js'
 import { core } from './api.js'
 import { h } from './dom.js'
@@ -7,7 +7,7 @@ import { appMenu } from './menu.js'
 import { createEditor } from './editor.js'
 import { Notes, cleanTag, describeQuery } from './notes.js'
 import { createSearchBuilder } from './search.js'
-import { clearSession, deleteRecords, loadSession, openRecords, saveSession } from './storage.js'
+import { clearSession, loadSession, openRecords, saveSession, setUnsent, watchSession } from './storage.js'
 import { claimTab, releaseTab } from './tab.js'
 
 const root = document.getElementById('app')
@@ -18,6 +18,9 @@ async function boot() {
   // Keeps a copy of the app in the browser, so it opens with no connection (sw.js).
   if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {})
   await init({ module_or_path: WASM_FILE })
+  // Signed in or out on another page of the site: this one follows. What is
+  // being written is stored as the page goes.
+  watchSession(() => location.reload())
   const session = loadSession()
   if (session?.token) await openNotes(session)
   else await showSignIn(session)
@@ -681,20 +684,18 @@ async function openNotes(session) {
 
   async function signOut() {
     save()
-    const unsent = notes.unsent
-    if (unsent && !confirm(`${count(unsent)} not yet on the server will be lost if you sign out now.\n\nSign out anyway?`)) return
+    setUnsent('mysync', notes.unsent)
+    if (!maySignOut()) return
     notes.stop()
     releaseTab()
     await notes.writes
     records.close()
-    endSession(notes.link)
-    clearSession()
-    await deleteRecords(session).catch(() => {})
+    await signOutOfSite(session, notes.link, 'mysync')
     await showSignIn(session)
   }
 
-  notes.addEventListener('change', () => { renderList(); renderStatus(); renderBanner() })
-  notes.addEventListener('status', renderStatus)
+  notes.addEventListener('change', () => { renderList(); renderStatus(); renderBanner(); setUnsent('mysync', notes.unsent) })
+  notes.addEventListener('status', () => { renderStatus(); setUnsent('mysync', notes.unsent) })
   // A tab left open keeps running the version it was loaded with. Look now
   // and then whether a newer one is out, and offer to reload.
   const runningBuild = `${document.querySelector('script[type=module]')?.getAttribute('src')} ${document.querySelector('link[rel=stylesheet]')?.getAttribute('href')}`
@@ -741,7 +742,7 @@ async function openNotes(session) {
     releaseTab()
     await notes.writes
     records.close()
-    saveSession({ server: session.server, username: session.username })
+    signedOutByServer(session)
     await showSignIn(session, 'Please sign in again.')
   })
   document.addEventListener('visibilitychange', () => document.visibilityState === 'hidden' && save())

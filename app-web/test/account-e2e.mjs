@@ -1,5 +1,5 @@
-// End-to-end test of the account page and of the apps as one site: notes/,
-// vault/ and account/ side by side, with a real server on an origin of its
+// End-to-end test of the account page and of the apps as one site with one
+// sign-in: notes/, vault/ and account/ side by side, with a real server on an origin of its
 // own, as in production.
 //
 //   cargo build -p mysync-server && sh scripts/build-web.sh
@@ -61,9 +61,20 @@ async function open(name, url) {
   const page = await context.newPage()
   page.on('pageerror', (error) => { throw new Error(`${name}: ${error.message}`) })
   page.on('console', (m) => m.type() === 'error' && !/Failed to load resource/.test(m.text()) && console.error(`${name} console:`, m.text()))
-  page.on('dialog', (dialog) => dialog.accept())
   await page.goto(url)
   return page
+}
+const eventually = async (check, what) => {
+  let last
+  for (let i = 0; i < 100; i++) {
+    try {
+      return await check()
+    } catch (error) {
+      last = error
+      await new Promise((r) => setTimeout(r, 100))
+    }
+  }
+  throw new Error(`${what}: ${last?.message}`)
 }
 const fill = async (page, password, username = 'davide') => {
   await page.getByLabel('Server').fill(api)
@@ -78,7 +89,7 @@ const codeAt = (secret, step) => {
 }
 
 try {
-  // An account is made on the page; nothing about it is kept in the browser.
+  // An account is made on the account page, which signs the whole site in.
   const account = await open('account', accountPage)
   await account.getByLabel('Server').fill(api)
   await account.getByLabel('Server').blur()
@@ -93,68 +104,81 @@ try {
   await account.getByText('Signed in as davide').waitFor()
   await account.getByText('Off: signing in asks for your password only.').waitFor()
   await picture(account, 'signed-in')
-  assert.deepEqual(await account.evaluate(async () => [localStorage.length, sessionStorage.length, (await indexedDB.databases()).length]), [0, 0, 0], 'the page keeps nothing')
   await account.reload()
-  await account.getByRole('button', { name: 'Sign in' }).waitFor()
+  await account.getByText('Signed in as davide').waitFor()
 
-  // The vault signs in with that account, and its settings lead to the page.
-  const vault = await open('vault', vaultPage)
-  await fill(vault, first)
-  await vault.getByRole('button', { name: 'Sign in' }).click()
+  // The vault and the notes, in the same browser, open with no sign-in of
+  // their own, each with its own records and its own tab.
+  const context = account.context()
+  const other = async (name, url) => {
+    const page = await context.newPage()
+    page.on('pageerror', (error) => { throw new Error(`${name}: ${error.message}`) })
+    await page.goto(url)
+    return page
+  }
+  const vault = await other('vault', vaultPage)
   await vault.locator('.sidebar').waitFor()
   assert.equal(await vault.locator('nav.apps a[aria-current]').innerText(), 'Passwords')
-  await vault.getByRole('button', { name: 'Settings' }).click()
-  assert.equal(await vault.getByRole('link', { name: 'on the account page' }).getAttribute('href'), await vault.locator('nav.apps').getByRole('link', { name: 'Account' }).getAttribute('href'))
-  await vault.getByRole('button', { name: 'Close' }).click()
   await picture(vault, 'vault-menu')
-  // The menu's link says which account, and the page takes that out of the address.
-  await vault.locator('nav.apps').getByRole('link', { name: 'Account' }).click()
-  await vault.getByRole('heading', { name: 'mysync account' }).waitFor()
-  assert.equal(await vault.getByLabel('Server').inputValue(), api)
-  assert.equal(await vault.getByLabel('Username').inputValue(), 'davide')
-  assert.equal(vault.url(), accountPage)
-  assert.equal(await vault.locator('nav.apps a[aria-current]').innerText(), 'Account')
-  // And the menu leads back to the vault, which locked when it was left.
-  await vault.locator('nav.apps').getByRole('link', { name: 'Passwords' }).click()
-  await vault.getByText('Locked.').waitFor()
-  assert.equal(vault.url(), vaultPage)
-  await vault.getByLabel('Password').fill(first)
-  await vault.getByRole('button', { name: 'Unlock' }).click()
-  await vault.locator('.sidebar').waitFor()
-
-  // The notes, in the same browser: each app keeps its own records and its
-  // own tab, and the address alone leads to the notes.
-  const notes = await vault.context().newPage()
-  notes.on('pageerror', (error) => { throw new Error(`notes: ${error.message}`) })
-  await notes.goto(site)
+  // The address alone leads to the notes.
+  const notes = await other('notes', site)
   await notes.waitForURL(`${site}/notes/`)
-  await fill(notes, first)
-  await notes.getByRole('button', { name: 'Sign in' }).click()
   await notes.locator('.sidebar').waitFor()
   assert.equal(await notes.locator('nav.apps a[aria-current]').innerText(), 'Notes')
-  const databases = () => notes.evaluate(async () => (await indexedDB.databases()).map(({ name }) => name.split(':')[0]).sort())
+  const databases = () => account.evaluate(async () => (await indexedDB.databases()).map(({ name }) => name.split(':')[0]).sort())
   assert.deepEqual(await databases(), ['mysync', 'myvault'])
   await new Promise((r) => setTimeout(r, 500))
   assert.equal(await vault.locator('.sidebar').isVisible(), true, 'the notes did not take the vault\'s tab')
+
+  // The menu leads from the vault to the account page and back, signed in all along.
+  await vault.locator('nav.apps').getByRole('link', { name: 'Account' }).click()
+  await vault.getByText('Signed in as davide').waitFor()
+  assert.equal(vault.url(), accountPage, 'the account is taken out of the address')
+  assert.equal(await vault.locator('nav.apps a[aria-current]').innerText(), 'Account')
+  await vault.locator('nav.apps').getByRole('link', { name: 'Passwords' }).click()
+  await vault.locator('.sidebar').waitFor()
+  assert.equal(vault.url(), vaultPage)
+
+  // Signing out anywhere is signing out everywhere, and says what would be
+  // lost with it; signing in anywhere is signing in everywhere.
+  await context.setOffline(true)
+  await notes.getByRole('button', { name: 'New note' }).first().click()
+  await notes.locator('.cm-content').click()
+  await notes.keyboard.type('not sent yet')
+  await notes.locator('.status', { hasText: 'waiting' }).waitFor()
+  let asked = ''
+  vault.once('dialog', (dialog) => { asked = dialog.message(); dialog.dismiss() })
+  await vault.getByRole('button', { name: 'Settings' }).click()
+  await vault.getByRole('button', { name: 'Sign out' }).click()
+  assert.match(asked, /change.* to your notes/, 'the vault knows of the notes not sent')
+  assert.equal(await vault.locator('.sidebar').isVisible(), true)
+  assert.equal(await notes.locator('.sidebar').isVisible(), true)
+  await context.setOffline(false)
+  await notes.locator('.status', { hasText: 'All changes saved' }).waitFor()
+  vault.on('dialog', (dialog) => dialog.accept())
   await vault.getByRole('button', { name: 'Settings' }).click()
   await vault.getByRole('button', { name: 'Sign out' }).click()
   await vault.getByRole('button', { name: 'Sign in' }).waitFor()
-  assert.deepEqual(await databases(), ['mysync'], 'signing out of the vault leaves the notes')
-  assert.equal(await notes.locator('.sidebar').isVisible(), true)
-  await notes.close()
-  await fill(vault, first)
-  await vault.getByRole('button', { name: 'Sign in' }).click()
-  await vault.locator('.sidebar').waitFor()
+  await notes.getByRole('button', { name: 'Sign in' }).waitFor()
+  await account.getByRole('button', { name: 'Sign in' }).waitFor()
+  await eventually(async () => assert.deepEqual(await databases(), []), 'nothing of the account is left')
+  assert.equal(await account.getByLabel('Username').inputValue(), 'davide')
 
-  // A wrong password is told; the right one opens the account.
-  await fill(account, 'not the password')
+  // A wrong password is told; the right one opens the account, and the apps.
+  await account.getByLabel('Password', { exact: true }).fill('not the password')
   await account.getByRole('button', { name: 'Sign in' }).click()
   await account.getByText('Wrong username or password.').waitFor()
-  await fill(account, first)
+  await account.getByLabel('Password', { exact: true }).fill(first)
   await account.getByRole('button', { name: 'Sign in' }).click()
   await account.getByText('Signed in as davide').waitFor()
+  await vault.locator('.sidebar').waitFor()
+  await notes.locator('.notes li', { hasText: 'not sent yet' }).waitFor()
 
-  // A new password: the page asks for it again, and so does everything else.
+  // A new password: this browser stays signed in, another one is signed out.
+  const elsewhere = await open('elsewhere', vaultPage)
+  await fill(elsewhere, first)
+  await elsewhere.getByRole('button', { name: 'Sign in' }).click()
+  await elsewhere.locator('.sidebar').waitFor()
   await account.getByRole('button', { name: 'Change…' }).click()
   await account.getByLabel('Current password').fill('not the password')
   await account.getByLabel('New password', { exact: true }).fill(second)
@@ -164,22 +188,17 @@ try {
   await account.getByText('The current password is not right.').waitFor()
   await account.getByLabel('Current password').fill(first)
   await account.getByRole('button', { name: 'Change password' }).click()
-  await account.getByText('Your password is changed. Every device, and this page, will ask for the new one.').waitFor()
+  await account.getByText('Your password is changed. Your other devices will ask for the new one.').waitFor()
   await picture(account, 'password-changed')
-  await account.getByLabel('Password', { exact: true }).fill(first)
-  await account.getByRole('button', { name: 'Sign in' }).click()
-  await account.getByText('Wrong username or password.').waitFor()
-  await account.getByLabel('Password', { exact: true }).fill(second)
-  await account.getByRole('button', { name: 'Sign in' }).click()
-  await account.getByText('Signed in as davide').waitFor()
-  // The vault that was signed in is signed out by the server.
+  await elsewhere.evaluate(() => window.myvault.vault.syncNow())
+  await elsewhere.getByText('Please sign in again.').waitFor()
+  await fill(elsewhere, first)
+  await elsewhere.getByRole('button', { name: 'Sign in' }).click()
+  await elsewhere.getByText('Wrong username or password.').waitFor()
+  await elsewhere.getByLabel('Password', { exact: true }).fill(second)
+  await elsewhere.getByRole('button', { name: 'Sign in' }).click()
+  await elsewhere.locator('.sidebar').waitFor()
   await vault.reload()
-  await vault.getByText('Locked.').waitFor()
-  await vault.getByLabel('Password').fill(first)
-  await vault.getByRole('button', { name: 'Unlock' }).click()
-  await vault.getByRole('button', { name: 'Sign in' }).waitFor()
-  await fill(vault, second)
-  await vault.getByRole('button', { name: 'Sign in' }).click()
   await vault.locator('.sidebar').waitFor()
 
   // Two-step sign-in, on: the next sign-in asks for a code.
@@ -197,7 +216,9 @@ try {
   await account.getByText('Two-step sign-in is on.').waitFor()
   await account.getByText('On: signing in asks for a code').waitFor()
   await picture(account, 'two-step-on')
+  account.on('dialog', (dialog) => dialog.accept())
   await account.getByRole('button', { name: 'Sign out' }).click()
+  await vault.getByRole('button', { name: 'Sign in' }).waitFor()
   await account.getByLabel('Password', { exact: true }).fill(second)
   await account.getByRole('button', { name: 'Sign in' }).click()
   await account.getByText('Enter the code from your authenticator app.').waitFor()
@@ -210,10 +231,6 @@ try {
   await account.getByLabel('Code from your authenticator app').fill(codeAt(secret, step + 1))
   await account.getByRole('button', { name: 'Turn off', exact: true }).click()
   await account.getByText('Off: signing in asks for your password only.').waitFor()
-
-  // Signing out ends the session on the server: only the vault's is left.
-  await account.getByRole('button', { name: 'Sign out' }).click()
-  await account.getByRole('button', { name: 'Sign in' }).waitFor()
 
   console.log('account e2e: all checks passed')
 } finally {

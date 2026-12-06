@@ -1,34 +1,21 @@
 import init, { locked_logout_request } from '../core/mysync_core.js'
-import { signInLocked, unlockSession, endSession } from '../account.js'
+import { maySignOut, signIn, signOut as signOutOfSite, signedOutByServer } from '../account.js'
 import { signInForm } from '../account-forms.js'
 import { send } from '../api.js'
 import { h } from '../dom.js'
 import { accountHref, appMenu } from '../menu.js'
-import { deleteRecords, openRecords } from '../storage.js'
+import { loadSession, openRecords, saveSession, setUnsent, watchSession } from '../storage.js'
 import { claimTab, releaseTab } from '../tab.js'
 import { Vault, generatePassword, readLogins, totpCode } from './vault.js'
 
 const root = document.getElementById('app')
 const show = (...content) => root.replaceChildren(...content)
 
-// What this browser keeps between visits is the sign-in with the key put
-// away (client.rs, `Locked`): the key itself is only ever in memory, and
-// comes back from the password.
+// What an earlier version kept, when the vault had a sign-in of its own.
 const LOCKED = 'myvault.locked'
 // What to say on the screen that follows a reload.
 const NOTICE = 'myvault.notice'
-/** The vault locks after this long without a key press or a click. */
-const LOCK_AFTER = 5 * 60 * 1000
 const CLEAR_CLIPBOARD_AFTER = 30 * 1000
-
-function loadLocked() {
-  try {
-    return JSON.parse(localStorage.getItem(LOCKED))
-  } catch {
-    return null
-  }
-}
-const saveLocked = (locked) => localStorage.setItem(LOCKED, JSON.stringify(locked))
 
 function takeNotice() {
   const notice = sessionStorage.getItem(NOTICE) || ''
@@ -40,9 +27,19 @@ async function boot() {
   // Keeps a copy of the app in the browser, so it opens with no connection (sw.js).
   if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {})
   await init({ module_or_path: WASM_FILE })
-  const locked = loadLocked()
-  if (locked?.token) showUnlock(locked, takeNotice())
-  else showSignIn(locked, takeNotice())
+  // An earlier version's own sign-in is ended; the site's is used from now on.
+  const old = localStorage.getItem(LOCKED)
+  if (old) {
+    localStorage.removeItem(LOCKED)
+    try {
+      if (JSON.parse(old).token) send(locked_logout_request(old))
+    } catch {}
+  }
+  // Signed in or out on another page of the site: this one follows.
+  watchSession(() => location.reload())
+  const session = loadSession()
+  if (session?.token) await openVault(session)
+  else showSignIn(session, takeNotice())
 }
 
 /** A password field that the browser's own password manager leaves alone. */
@@ -56,61 +53,14 @@ function showSignIn(last, notice = '') {
     last,
     notice,
     async enter(server, username, password, code) {
-      const { session, locked } = await signInLocked(server, username, password, code)
-      saveLocked(locked)
-      await openVault(session, locked)
+      const session = await signIn(server, username, password, code)
+      saveSession(session)
+      await openVault(session)
     },
   }))
 }
 
-/** Signed in, and locked: the password opens the vault, without asking the server. */
-function showUnlock(locked, notice = '') {
-  const password = h('input', { type: 'password', name: 'password', autocomplete: 'current-password', required: true })
-  const message = h('p.message', { role: 'status' }, notice)
-  const submit = h('button.primary', { type: 'submit' }, 'Unlock')
-
-  async function onsubmit(event) {
-    event.preventDefault()
-    submit.disabled = true
-    message.textContent = 'Unlocking…'
-    try {
-      await openVault(await unlockSession(locked, password.value), locked)
-    } catch (error) {
-      submit.disabled = false
-      message.textContent = /wrong password/i.test(error?.message) ? 'Wrong password.' : error?.message || String(error)
-      password.select()
-    }
-  }
-
-  async function signOut() {
-    if (!confirm('Sign out of myvault in this browser?\n\nLogins changed here that have not reached the server yet would be lost.')) return
-    send(locked_logout_request(JSON.stringify(locked)))
-    await forget(locked)
-    showSignIn(locked)
-  }
-
-  show(
-    h('form.signin', { onsubmit },
-      h('h1', {}, 'myvault'),
-      h('p.who', {}, 'Locked. Signed in as ', h('strong', {}, locked.username), ' on ', new URL(locked.server).host, '.'),
-      // For the browser's password manager, which wants to see the username.
-      h('input.hidden', { type: 'text', name: 'username', autocomplete: 'username', value: locked.username, readonly: true }),
-      h('label', {}, 'Password', password),
-      submit,
-      message,
-      h('button.link', { type: 'button', onclick: signOut }, 'Sign out'),
-    ),
-  )
-  password.focus()
-}
-
-/** Signing out: nothing of the account stays in this browser but its address and name. */
-async function forget(locked) {
-  saveLocked({ server: locked.server, username: locked.username })
-  await deleteRecords(locked, 'myvault').catch(() => {})
-}
-
-async function openVault(session, locked) {
+async function openVault(session) {
   // Asks the browser not to clear what is kept here when it runs short of space.
   navigator.storage?.persist?.().catch(() => {})
   let records
@@ -156,7 +106,7 @@ async function openVault(session, locked) {
       h('header.bar', {}, search, h('button.primary', { type: 'button', onclick: () => edit(null) }, 'New login')),
       list,
       appMenu('vault', session),
-      h('footer.bar', {}, status, h('span.spacer'), h('button.link', { type: 'button', onclick: () => lock() }, 'Lock'), h('button.link', { type: 'button', onclick: () => showSettings() }, 'Settings')),
+      h('footer.bar', {}, status, h('span.spacer'), h('button.link', { type: 'button', onclick: () => showSettings() }, 'Settings')),
     ),
     pane,
     empty,
@@ -478,7 +428,7 @@ async function openVault(session, locked) {
         h('div.option', {}, h('span', {}, h('strong', {}, 'Export all logins'), h('span.hint', {}, 'A .csv file that other password managers can read. Every password is in it, readable by anyone who opens it.'))),
         h('button', { type: 'button', onclick: () => { close(); exportLogins() } }, 'Export…'),
         h('hr'),
-        h('p.hint', {}, 'The vault locks after 5 minutes without use, and whenever the page is closed or reloaded. Your password and two-step sign-in are those of your mysync account; change them ', h('a', { href: accountHref(session) }, 'on the account page'), '.'),
+        h('p.hint', {}, 'The vault opens with the site\'s sign-in, the same as your notes: sign out when you leave a browser that is not yours. Your password and two-step sign-in are those of your mysync account; change them ', h('a', { href: accountHref(session) }, 'on the account page'), '.'),
         h('hr'),
         h('p.hint', {}, 'Signed in as ', h('strong', {}, session.username), ' on ', new URL(session.server).host),
         h('button', { type: 'button', onclick: () => { close(); signOut() } }, 'Sign out'),
@@ -547,28 +497,17 @@ async function openVault(session, locked) {
     records.close()
   }
 
-  /**
-   * Locking loads the page afresh, which leaves nothing of the key or the
-   * logins in its memory; what was typed is stored first.
-   */
-  async function lock(notice = '') {
-    await shut()
-    if (notice) sessionStorage.setItem(NOTICE, notice)
-    location.reload()
-  }
-
   async function signOut() {
     if (editing) stopEditing()
-    const unsent = vault.unsent
-    if (unsent && !confirm(`${count(unsent)} not yet on the server will be lost if you sign out now.\n\nSign out anyway?`)) return
+    setUnsent('myvault', vault.unsent)
+    if (!maySignOut()) return
     await shut()
-    endSession(vault.link)
-    await forget(locked)
+    await signOutOfSite(session, vault.link, 'myvault')
     location.reload()
   }
 
-  vault.addEventListener('change', () => { renderList(); renderStatus() })
-  vault.addEventListener('status', renderStatus)
+  vault.addEventListener('change', () => { renderList(); renderStatus(); setUnsent('myvault', vault.unsent) })
+  vault.addEventListener('status', () => { renderStatus(); setUnsent('myvault', vault.unsent) })
   vault.addEventListener('synced', ({ detail: outcome }) => {
     if (outcome.refused?.length) say('The server offered a deletion or an older version that did not come from your devices. Your version was kept.')
     if (openId && !vault.login(openId)) {
@@ -587,20 +526,11 @@ async function openVault(session, locked) {
     // changed. The logins stay in this browser, unsent changes included,
     // and sync again after signing in.
     await shut()
-    saveLocked({ server: locked.server, username: locked.username })
+    signedOutByServer(session)
     sessionStorage.setItem(NOTICE, 'Please sign in again.')
     location.reload()
   })
   window.addEventListener('pagehide', () => editing && stopEditing())
-
-  // Locks after a while without use. A timer alone will not do: a browser
-  // may let a hidden tab sleep, so the time is looked at again when it wakes.
-  const idle = { since: Date.now() }
-  const used = () => { idle.since = Date.now() }
-  for (const type of ['pointerdown', 'keydown', 'input']) document.addEventListener(type, used, true)
-  const lockIfIdle = () => { if (Date.now() - idle.since >= LOCK_AFTER) lock('Locked after 5 minutes without use.') }
-  setInterval(lockIfIdle, 5000)
-  document.addEventListener('visibilitychange', lockIfIdle)
 
   claimTab(session, async () => {
     await shut()
@@ -612,7 +542,7 @@ async function openVault(session, locked) {
   renderStatus()
   vault.start()
   // For tests and for debugging in the console.
-  window.myvault = { vault, idle }
+  window.myvault = { vault }
 }
 
 const howMany = (n) => `${n} login${n === 1 ? '' : 's'}`
