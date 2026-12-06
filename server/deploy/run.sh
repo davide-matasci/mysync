@@ -26,6 +26,7 @@ while :; do
   ) >> "$DATA/mysync.log" 2>&1 &
   echo $! > "$PIDFILE"
   wait $!
-  echo "$(date) server exited ($?), restarting in 2s" >> "$DATA/mysync.log"
+  status=$?
+  echo "$(date) server exited ($status), restarting in 2s" >> "$DATA/mysync.log"
   sleep 2
 done

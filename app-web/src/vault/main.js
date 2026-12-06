@@ -6,6 +6,7 @@ import { h } from '../dom.js'
 import { accountSetting, appMenu } from '../menu.js'
 import { loadSession, openRecords, saveSession, setUnsent, watchSession } from '../storage.js'
 import { claimTab, releaseTab } from '../tab.js'
+import { updateNotice } from '../update.js'
 import { Vault, generatePassword, readLogins, totpCode } from './vault.js'
 
 const root = document.getElementById('app')
@@ -106,6 +107,7 @@ async function openVault(session) {
   )
   const shell = h('div.shell', {},
     h('aside.sidebar', {},
+      updateNotice('myvault', async () => { if (editing) stopEditing(); await vault.writes }),
       h('header.bar', {}, search, h('button.primary', { type: 'button', onclick: () => edit(null) }, 'New login')),
       list,
       appMenu('vault', session),

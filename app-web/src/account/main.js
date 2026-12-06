@@ -70,7 +70,7 @@ async function showAccount(session, notice = '') {
     h('section', {}, h('span', {}, h('strong', {}, 'Two-step sign-in'), twoStepState), twoStepButton),
     said,
     h('footer', {},
-      h('button', { type: 'button', onclick: () => { if (!maySignOut()) return; signOut(session, link); leave() } }, 'Sign out'),
+      h('button', { type: 'button', onclick: async (event) => { if (!maySignOut()) return; event.target.disabled = true; await signOut(session, link); leave() } }, 'Sign out'),
     ),
     appMenu('account'),
   )

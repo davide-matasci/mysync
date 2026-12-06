@@ -259,6 +259,15 @@ try {
   assert.equal(manifest.name, 'myvault')
   assert.equal((await fetch(`${vaultOrigin}${manifest.icons[1].src}`)).status, 200)
 
+  // An open tab notices that a newer version of the vault is out.
+  await b.page.route('**/version.json', (route) => route.fulfill({ json: { build: 'main-NEWER.js style-NEWER.css' } }))
+  await b.page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')))
+  await b.page.getByText('A new version of myvault is ready.').waitFor()
+  await b.page.unroute('**/version.json')
+  await b.page.getByRole('button', { name: 'Reload' }).click()
+  await b.page.locator('.sidebar').waitFor()
+  assert.equal(await b.page.locator('.update').isVisible(), false)
+
   // Signing out leaves nothing of the account's data in the browser.
   const leaving = await b.context.newPage()
   await leaving.goto(`${site}/account/`)

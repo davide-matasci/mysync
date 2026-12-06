@@ -418,7 +418,10 @@ impl Replica {
             self.cursor = response.cursor;
             self.meta_touched = true;
         }
-        outcome.more_to_push = self.unsent() > 0;
+        // What waits behind something this device cannot read would only come
+        // back the same way: it is left for a later sync, not sent at once.
+        let stuck = &outcome.unreadable;
+        outcome.more_to_push = self.entries.iter().any(|(id, entry)| entry.dirty && !stuck.contains(id));
         Ok(outcome)
     }
 
@@ -1263,5 +1266,22 @@ mod tests {
             let fields = replica.get(&id).unwrap().content.fields;
             assert_eq!((fields["text"].as_str(), fields.get("trashed")), (Some("one\ntwo\nthree\n"), None));
         }
+    }
+
+    #[test]
+    fn an_edit_behind_something_unreadable_waits_instead_of_going_round() {
+        let (mut server, mut a) = (MemoryServer::default(), Replica::new(KEY));
+        let id = a.create("note", text("mine"), 1).unwrap();
+        sync(&mut a, &mut server);
+        // Somebody puts something this device cannot read in the note's place.
+        plant(&mut server, &id, false, "AAAA");
+        a.update(&id, text("mine, edited"), 2).unwrap();
+        let outcome = sync(&mut a, &mut server);
+        assert_eq!(outcome.unreadable, vec![id.clone()]);
+        assert!(!outcome.more_to_push, "nothing to gain from asking again at once");
+        // The edit is not gone, and other changes still go out.
+        assert_eq!((text_of(&a, &id), a.unsent()), ("mine, edited".to_string(), 1));
+        a.create("note", text("another"), 3).unwrap();
+        assert_eq!(sync(&mut a, &mut server).pushed, 1);
     }
 }

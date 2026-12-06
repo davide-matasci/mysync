@@ -47,11 +47,6 @@ export function setUnsent(app, count) {
 
 export const unsentIn = (app) => Number(localStorage.getItem(UNSENT + app)) || 0
 
-export function clearSession() {
-  mine = undefined
-  localStorage.removeItem(SESSION)
-}
-
 // Each app has a database of its own: the apps are pages of one site, and so
 // share what the browser keeps, but each is a replica of its own.
 const databaseName = ({ server, username }, app) => `${app}:${username}@${new URL(server).host}`

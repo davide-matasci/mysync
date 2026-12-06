@@ -84,15 +84,18 @@ export function maySignOut() {
 /**
  * Signs out of the site in this browser: only the server's address and the
  * username stay. An app that is open closes its records when it sees the
- * session gone, and they are removed then.
+ * session gone, and they are removed then. Done when they are.
  */
-export function signOut(session, link) {
+export async function signOut(session, link) {
   endSession(link)
   saveSession({ server: session.server, username: session.username })
-  for (const app of Object.keys(APPS)) {
+  const removals = Object.keys(APPS).map((app) => {
     setUnsent(app, 0)
-    deleteRecords(session, app).catch(() => {})
-  }
+    return deleteRecords(session, app).catch(() => {})
+  })
+  // Removed before anything signs in again and opens them anew. A page that
+  // will not let go is not waited for long.
+  await Promise.race([Promise.all(removals), new Promise((done) => setTimeout(done, 3000))])
 }
 
 /**
