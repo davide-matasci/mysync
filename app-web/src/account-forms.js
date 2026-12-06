@@ -9,7 +9,7 @@ import { h } from './dom.js'
 import { appMenu } from './menu.js'
 
 /** A field for the six digits an authenticator app shows. */
-export function codeInput() {
+function codeInput() {
   return h('input', { type: 'text', name: 'code', inputmode: 'numeric', autocomplete: 'one-time-code', maxlength: '7', placeholder: '123456', autocapitalize: 'none', spellcheck: 'false' })
 }
 
@@ -131,10 +131,9 @@ export function formDialog(parent, title, fields, action, run) {
 
 /**
  * Asks for the current password and a new one. `link` is the session with
- * the server, `say` tells the user what was done; `changed`, if given, is
- * called in its place.
+ * the server, `say` tells the user what was done.
  */
-export function passwordForm({ link, parent, say, changed }) {
+export function passwordForm({ link, parent, say }) {
   const current = h('input', { type: 'password', name: 'current', autocomplete: 'current-password', required: true })
   const next = h('input', { type: 'password', name: 'new', autocomplete: 'new-password', required: true })
   const repeat = h('input', { type: 'password', name: 'repeat', autocomplete: 'new-password', required: true })
@@ -153,8 +152,7 @@ export function passwordForm({ link, parent, say, changed }) {
       if (error?.status !== 401) throw error
       return (message.textContent = 'The current password is not right.'), false
     }
-    if (changed) changed()
-    else say('Your password is changed. Your other devices will ask for the new one.')
+    say('Your password is changed. Your other devices will ask for the new one.')
   })
   current.focus()
 }

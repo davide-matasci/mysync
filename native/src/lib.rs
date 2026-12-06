@@ -130,7 +130,7 @@ pub struct SavedView {
     pub count: u32,
 }
 
-/// A search in words, and whether it says anything yet.
+/// The account's settings, the same on every device.
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct Settings {
     pub typing_assistance: bool,
@@ -468,7 +468,6 @@ pub fn register_request(server: String, username: String, password: String) -> R
     Ok(client::register_request(&server, &username, &password)?.into())
 }
 
-/// Fails, with the reason, unless the answer is a good one.
 /// What is wrong with a password about to be set; nothing when it will do.
 #[uniffi::export]
 pub fn new_password_problem(password: String, repeat: String) -> Option<String> {

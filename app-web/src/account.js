@@ -67,7 +67,7 @@ export async function twoStepDisable(link, code) {
 }
 
 /** Tells the server the session is over. */
-export const endSession = (link) => send(link.logout_request())
+const endSession = (link) => send(link.logout_request())
 
 // Signing out is of the whole site: every app's records go with it.
 const APPS = { mysync: 'notes', myvault: 'logins' }

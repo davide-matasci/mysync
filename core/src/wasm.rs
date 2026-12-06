@@ -1,6 +1,6 @@
 //! The interface the browser app uses. Structured values cross the boundary
-//! as JSON text, which keeps this layer thin and the same shape as the
-//! bindings for native apps will have.
+//! as JSON text, which keeps this layer thin. The iOS apps use the same core
+//! through `native/src/lib.rs`.
 
 use crate::client;
 use crate::crypto;
@@ -100,21 +100,10 @@ impl SignIn {
     pub fn session(&self, login: &str) -> JsResult<String> {
         sent(self.0.session(&answer(login)?))
     }
-
-    /// The sign-in with the key put away, for an app that locks to keep.
-    pub fn locked(&self, login: &str) -> JsResult<String> {
-        sent(self.0.locked(&answer(login)?))
-    }
 }
 
-/// Opens a locked sign-in with the password; the answer is the session.
-#[wasm_bindgen]
-pub fn unlock(locked_json: &str, password: &str) -> JsResult<String> {
-    let locked: client::Locked = serde_json::from_str(locked_json)?;
-    sent(locked.unlock(password))
-}
-
-/// The request that signs a locked sign-in out.
+/// The request that ends a sign-in the web vault kept while it still locked
+/// itself. Used once, by a browser that still holds one.
 #[wasm_bindgen]
 pub fn locked_logout_request(locked_json: &str) -> JsResult<String> {
     let locked: client::Locked = serde_json::from_str(locked_json)?;

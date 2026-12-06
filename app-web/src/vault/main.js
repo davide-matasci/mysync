@@ -271,7 +271,7 @@ async function openVault(session) {
     const before = JSON.stringify(typed())
     editing.changed = () => JSON.stringify(typed()) !== before
     // Writes what is in the form. `forced` is for when the form is about to
-    // go without the user's say (the vault locks, the page closes): then a
+    // go without the user's say (the page closes, the site is signed out): then a
     // key for one-time codes that cannot be read is kept in the notes
     // instead of holding everything else back.
     editing.save = (forced = false) => {

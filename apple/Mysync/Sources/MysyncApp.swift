@@ -67,8 +67,9 @@ final class AppModel: ObservableObject {
         problem = ""
     }
 
-    /// Nothing of the account stays on this device, unsent changes included:
-    /// the screen asks first when there are any.
+    /// This app's notes leave the device, unsent changes included: the screen
+    /// asks first when there are any. The vault app finds the session gone
+    /// when it is next opened; its records stay, unreadable without the key.
     func signOut() {
         guard let notes else { return }
         (server, username) = (notes.info.server, notes.info.username)

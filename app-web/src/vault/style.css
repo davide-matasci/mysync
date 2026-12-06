@@ -32,5 +32,4 @@ form.edit .make input[type='checkbox'] { accent-color: var(--accent); }
 form.edit .actions { display: flex; gap: 0.5rem; justify-content: flex-end; }
 
 .preview .rows { margin-top: 0.6rem; }
-.signin .who { color: var(--muted); font-size: 0.9rem; margin: 0; }
 .signin .link { align-self: flex-start; font-size: 0.9rem; }

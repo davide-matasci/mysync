@@ -42,7 +42,9 @@ project file is written by hand (no generator): it names three folders, so a
 new Swift file needs no change to it.
 
 - `Sources/` is the notes app, `Vault/` the vault.
-- `Shared/` is in both: the sign-in screen, the Keychain and the record store.
+- `Shared/` is in both: the sign-in screen, the account screen (password,
+  two-step sign-in, signing out), the Keychain, the record store and the
+  colours.
 
 Build the package first, then open `Mysync/Mysync.xcodeproj`, choose the
 scheme (Mysync or Myvault) and run it on a simulator, or:
@@ -65,12 +67,16 @@ out of one signs the other out. The app that was signed out from afar keeps
 its records on the device, unsent changes included; without the key nobody
 can read them, and signing in again brings them back.
 
+Both apps open the same account screen from their settings: changing the
+password, two-step sign-in and signing out are there and nowhere else. Each
+app syncs once more when it leaves the screen.
+
 The vault has a lock of its own: it opens with Face ID, Touch ID or the
 device's passcode, and locks again when the app has been out of sight for a
 minute. The lock is a door, not a second key: the key is in the Keychain
 either way, because the notes app needs it without asking. A device with no
-passcode cannot lock the vault. What is copied leaves the clipboard after a
-minute and is not handed to other devices.
+passcode cannot lock the vault. A password or code copied from a login
+leaves the clipboard after a minute and is not handed to other devices.
 
 ### On your own iPhone, with a free Apple account
 
