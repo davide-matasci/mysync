@@ -1,25 +1,13 @@
 import init from './core/mysync_core.js'
 import { createAccount, registrationOpen, signIn } from './account.js'
 import { api, serverUrl } from './api.js'
+import { h } from './dom.js'
 import { createEditor } from './editor.js'
 import { Notes, cleanTag } from './notes.js'
+import { createSearchBuilder, describe, isBlank, matches, parseQuery } from './search.js'
 import { clearSession, deleteRecords, loadSession, openRecords, saveSession } from './storage.js'
 
 const root = document.getElementById('app')
-
-/** Builds an element: h('button.primary', { onclick }, 'Save'). */
-function h(spec, props = {}, ...children) {
-  const [tag, ...classes] = spec.split('.')
-  const element = document.createElement(tag || 'div')
-  if (classes.length) element.className = classes.join(' ')
-  for (const [name, value] of Object.entries(props)) {
-    if (name.startsWith('on')) element.addEventListener(name.slice(2), value)
-    else if (value === true) element.setAttribute(name, '')
-    else if (value !== false && value != null) element.setAttribute(name, value)
-  }
-  element.append(...children.flat().filter((child) => child != null && child !== false))
-  return element
-}
 
 const show = (...content) => root.replaceChildren(...content)
 
@@ -125,15 +113,29 @@ async function openNotes(session) {
   }
 
   let openId = null
-  let filter = ''
+  // The sidebar shows all notes, the notes with a tag, or those of a saved view;
+  // while a search is being put together, it shows what that search finds.
   let tagFilter = null
+  let viewId = null
+  let searching = false
+  let editingView = null
   let saveTimer = null
 
   const status = h('button.status', { type: 'button', title: 'Sync now', onclick: () => notes.syncNow() })
   const list = h('ul.notes')
   const tagBar = h('ul.tagbar')
   const backlinks = h('div.backlinks.hidden')
-  const search = h('input.search', { type: 'search', placeholder: 'Search', 'aria-label': 'Search notes', oninput: () => { filter = search.value.toLowerCase(); renderList() } })
+  const builder = createSearchBuilder({ tags: () => notes.tags().map(({ tag }) => tag), onChange: () => { renderList(); renderSearch() } })
+  const viewName = h('input', { type: 'text', placeholder: 'Name of the view', 'aria-label': 'Name of the view', autocomplete: 'off', maxlength: '60', oninput: () => renderSearch(), onkeydown: (event) => { if (event.key === 'Enter') saveView() } })
+  const saveViewButton = h('button.primary', { type: 'button', onclick: () => saveView() }, 'Save as view')
+  const deleteViewButton = h('button.danger', { type: 'button', onclick: () => deleteView() }, 'Delete view')
+  const searchTitle = h('strong')
+  const searchBox = h('section.searchbox.hidden', { 'aria-label': 'Search' },
+    h('div.searchbox-head', {}, searchTitle, h('span.spacer'), h('button.q-remove', { type: 'button', 'aria-label': 'Close the search', title: 'Close the search', onclick: () => closeSearch() }, '×')),
+    builder.element,
+    h('div.searchbox-save', {}, viewName, saveViewButton),
+    deleteViewButton,
+  )
   const banner = h('div.banner.hidden')
   const toast = h('div.toast.hidden', { role: 'status' })
   const editorHost = h('div.editor')
@@ -191,7 +193,8 @@ async function openNotes(session) {
   )
   const shell = h('div.shell', {},
     h('aside.sidebar', {},
-      h('header.bar', {}, search, h('button.primary', { type: 'button', 'aria-label': 'New note', onclick: () => newNote() }, 'New')),
+      h('header.bar', {}, h('button.grow', { type: 'button', onclick: () => openSearch(null) }, 'New search'), h('button.primary.grow', { type: 'button', onclick: () => newNote() }, 'New note')),
+      searchBox,
       tagBar,
       list,
       h('footer.bar', {}, status, h('span.spacer'), h('button.link', { type: 'button', onclick: () => showSettings() }, 'Settings')),
@@ -320,19 +323,68 @@ async function openNotes(session) {
     renderTagMenu()
   }
 
+  function openSearch(view) {
+    searching = true
+    editingView = view?.id ?? null
+    builder.open(view ? parseQuery(view.query) : null)
+    viewName.value = view?.name ?? ''
+    renderSearch()
+    renderList()
+    builder.focus()
+  }
+
+  function closeSearch() {
+    searching = false
+    editingView = null
+    renderSearch()
+    renderList()
+  }
+
+  function renderSearch() {
+    searchBox.classList.toggle('hidden', !searching)
+    searchTitle.textContent = editingView ? 'Edit view' : 'Search'
+    saveViewButton.textContent = editingView ? 'Save view' : 'Save as view'
+    saveViewButton.disabled = !viewName.value.trim() || isBlank(builder.query)
+    deleteViewButton.classList.toggle('hidden', !editingView)
+  }
+
+  function saveView() {
+    const name = viewName.value.trim()
+    if (!name || isBlank(builder.query)) return
+    viewId = notes.saveView(editingView, name, JSON.stringify(builder.query))
+    tagFilter = null
+    closeSearch()
+  }
+
+  function deleteView() {
+    const view = notes.views().find(({ id }) => id === editingView)
+    if (!view || !confirm(`Delete the view “${view.name}”?\n\nThe notes it shows are not touched.`)) return
+    notes.remove(view.id)
+    if (viewId === view.id) viewId = null
+    closeSearch()
+  }
+
   function renderList() {
     const all = notes.list()
     const tags = notes.tags()
+    const views = notes.views().map((view) => ({ ...view, parsed: parseQuery(view.query) })).filter((view) => view.parsed)
     if (tagFilter && !tags.some(({ tag }) => tag === tagFilter)) tagFilter = null
-    tagBar.classList.toggle('hidden', !tags.length)
-    const row = (label, count, selected, choose) =>
-      h('li', { class: selected ? 'selected' : '' }, h('button', { type: 'button', onclick: () => { choose(); renderList() } }, h('span.name', {}, label), h('span.count', {}, String(count))))
-    tagBar.replaceChildren(
-      row('All notes', all.length, !tagFilter, () => { tagFilter = null }),
-      ...tags.map(({ tag, count }) => row(`#${tag}`, count, tag === tagFilter, () => { tagFilter = tag === tagFilter ? null : tag })),
-    )
-    const matches = (note) => `${note.ownTitle}\n${note.text}\n${note.tags.join(' ')}`.toLowerCase().includes(filter)
-    const shown = all.filter((note) => (!tagFilter || note.tags.includes(tagFilter)) && (!filter || matches(note)))
+    if (viewId && !views.some(({ id }) => id === viewId)) viewId = null
+    const view = views.find(({ id }) => id === viewId)
+    const row = (label, count, selected, choose, extra) =>
+      h('li', { class: selected && !searching ? 'selected' : '' },
+        h('button', { type: 'button', title: extra?.title, onclick: () => { searching = false; editingView = null; choose(); renderSearch(); renderList() } }, h('span.name', {}, label), h('span.count', {}, String(count))),
+        extra?.edit && h('button.edit', { type: 'button', 'aria-label': `Edit the view ${label}`, onclick: extra.edit }, 'Edit'),
+      )
+    tagBar.replaceChildren(...[
+      row('All notes', all.length, !tagFilter && !viewId, () => { tagFilter = viewId = null }),
+      views.length > 0 && h('li.label', {}, 'Views'),
+      ...views.map((each) =>
+        row(each.name, all.filter((note) => matches(each.parsed, note)).length, each.id === viewId, () => { tagFilter = null; viewId = each.id === viewId ? null : each.id }, { title: describe(each.parsed), edit: () => openSearch(each) })),
+      views.length > 0 && tags.length > 0 && h('li.label', {}, 'Tags'),
+      ...tags.map(({ tag, count }) => row(`#${tag}`, count, tag === tagFilter, () => { viewId = null; tagFilter = tag === tagFilter ? null : tag })),
+    ].filter(Boolean))
+    const shown = all.filter((note) => (searching ? matches(builder.query, note) : view ? matches(view.parsed, note) : !tagFilter || note.tags.includes(tagFilter)))
     list.replaceChildren(
       ...shown.map((note) =>
         h('li', { class: note.id === openId ? 'selected' : '' },
@@ -397,9 +449,8 @@ async function openNotes(session) {
 
   function newNote() {
     save()
-    search.value = filter = ''
     const id = notes.create('')
-    if (tagFilter) notes.patch(id, { tags: [tagFilter] })
+    if (tagFilter && !searching) notes.patch(id, { tags: [tagFilter] })
     select(id)
     titleInput.focus()
   }

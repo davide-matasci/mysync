@@ -82,6 +82,23 @@ export class Notes extends EventTarget {
     this.changed()
   }
 
+  /** The saved searches, by name. Each is an encrypted item, synced like a note. */
+  views() {
+    return JSON.parse(this.replica.list())
+      .filter((item) => item.content.type === 'view')
+      .map((item) => ({ id: item.id, name: String(item.content.fields.name ?? ''), query: String(item.content.fields.query ?? '') }))
+      .sort((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id))
+  }
+
+  /** Saves a search under a name; `id` names the view to change. `query` is JSON text. */
+  saveView(id, name, query) {
+    const fields = JSON.stringify({ name, query })
+    if (id && this.replica.get(id)) this.replica.update(id, fields, Date.now())
+    else id = this.replica.create('view', fields, Date.now())
+    this.changed()
+    return id
+  }
+
   /** Every tag in use, with the number of notes that carry it. */
   tags() {
     const counts = new Map()
