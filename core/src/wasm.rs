@@ -271,6 +271,11 @@ impl Replica {
         Ok(self.0.set_setting(name, serde_json::from_str(value_json)?, now as i64)?)
     }
 
+    /// A zip with one Markdown file per note; nothing in it is encrypted.
+    pub fn export_zip(&self) -> Vec<u8> {
+        self.0.export_zip()
+    }
+
     pub fn linking_to(&self, id: &str) -> JsResult<String> {
         to_json(&self.0.linking_to(id))
     }

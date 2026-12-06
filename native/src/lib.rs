@@ -469,6 +469,12 @@ impl Replica {
         Ok(lock(&self.0).set_setting("typingAssistance", on.into(), now)?)
     }
 
+    /// A zip with one Markdown file per note that is not in the bin, readable
+    /// without mysync. Nothing in it is encrypted.
+    pub fn export_zip(&self) -> Vec<u8> {
+        lock(&self.0).export_zip()
+    }
+
     /// The notes whose text links to this note.
     pub fn linking_to(&self, id: String) -> Vec<Note> {
         all(lock(&self.0).linking_to(&id))

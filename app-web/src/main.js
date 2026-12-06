@@ -6,7 +6,6 @@ import { h } from './dom.js'
 import { createEditor } from './editor.js'
 import { Notes, cleanTag, describeQuery } from './notes.js'
 import { createSearchBuilder } from './search.js'
-import { exportZip } from './export.js'
 import { backupText, readStandardNotes, CHECK_TAG } from './import.js'
 import { clearSession, deleteRecords, loadSession, openRecords, saveSession } from './storage.js'
 
@@ -358,7 +357,8 @@ async function openNotes(session) {
   function exportNotes() {
     save()
     const all = notes.list()
-    const link = h('a', { href: URL.createObjectURL(exportZip(all)), download: `mysync-notes-${new Date().toISOString().slice(0, 10)}.zip` })
+    const zip = new Blob([notes.replica.export_zip()], { type: 'application/zip' })
+    const link = h('a', { href: URL.createObjectURL(zip), download: `mysync-notes-${new Date().toISOString().slice(0, 10)}.zip` })
     link.click()
     setTimeout(() => URL.revokeObjectURL(link.href), 60000)
     say(`Exported ${all.length === 1 ? '1 note' : `${all.length} notes`}. The file is not encrypted: keep it somewhere safe.`)

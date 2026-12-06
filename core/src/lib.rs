@@ -6,6 +6,7 @@
 
 pub mod client;
 pub mod crypto;
+pub mod export;
 pub mod merge;
 pub mod notes;
 pub mod protocol;
