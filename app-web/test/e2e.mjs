@@ -393,6 +393,35 @@ try {
   await sync(b.page)
   await eventually(async () => assert.equal((await noteTexts(b.page)).length, 1), 'B drops the deleted note')
 
+  // A Standard Notes backup is imported once, with its tags, dates and links.
+  const backup = JSON.stringify({ items: [
+    { uuid: 'sn-1', content_type: 'Note', created_at: '2020-05-06T07:08:09.000Z', updated_at: '2021-01-01T00:00:00.000Z', content: { title: 'Old diary', text: 'Dear diary', references: [] } },
+    { uuid: 'sn-2', content_type: 'Note', created_at: '2022-05-06T07:08:09.000Z', updated_at: '2022-06-01T00:00:00.000Z', content: { title: 'Index', noteType: 'super', references: [{ uuid: 'sn-1', content_type: 'Note' }], text: JSON.stringify({ root: { children: [{ type: 'paragraph', children: [{ type: 'text', text: 'See ', format: 0 }, { type: 'snbubble', itemUuid: 'sn-1' }] }] } }) } },
+    { uuid: 'sn-3', content_type: 'Note', created_at: '2022-05-06T07:08:09.000Z', updated_at: '2022-06-01T00:00:00.000Z', content: { title: 'Binned', text: 'x', trashed: true, references: [] } },
+    { uuid: 'sn-t', content_type: 'Tag', content: { title: 'Journal', references: [{ uuid: 'sn-1', content_type: 'Note' }] } },
+  ] })
+  const chooseBackup = async () => {
+    await a.page.getByRole('button', { name: 'Settings' }).click()
+    await a.page.getByLabel('Backup file').setInputFiles({ name: 'Standard Notes Backup and Import File.txt', mimeType: 'text/plain', buffer: Buffer.from(backup) })
+  }
+  await chooseBackup()
+  await a.page.getByText('2 notes with 1 tag in this backup.').waitFor()
+  await a.page.getByText('1 note in the trash will be skipped.').waitFor()
+  if (shots) await a.page.screenshot({ path: join(shots, '14-import.png') })
+  await a.page.getByRole('button', { name: 'Import 2 notes' }).click()
+  await a.page.getByText('Imported 2 notes.').waitFor()
+  const imported = await a.page.evaluate(() => window.mysync.notes.list().map((n) => ({ id: n.id, title: n.title, text: n.text, tags: n.tags, updatedAt: n.updatedAt })))
+  const diary = imported.find((n) => n.title === 'Old diary')
+  assert.deepEqual([diary.text, diary.tags, diary.updatedAt], ['Dear diary', ['journal'], Date.parse('2021-01-01T00:00:00.000Z')])
+  assert.equal(imported.find((n) => n.title === 'Index').text, `See [[${diary.id}]]\n`)
+  await saved(a.page)
+  await sync(b.page)
+  await eventually(async () => assert.equal((await noteTexts(b.page)).length, 3), 'B gets the imported notes')
+  await chooseBackup()
+  await a.page.getByRole('button', { name: 'Nothing new to import' }).waitFor()
+  await a.page.getByRole('button', { name: 'Close' }).click()
+  assert.equal((await noteTexts(a.page)).length, 3)
+
   // Phone-sized screen: list and note are separate views.
   await b.page.setViewportSize({ width: 390, height: 780 })
   if (shots) await b.page.screenshot({ path: join(shots, '4-phone.png') })

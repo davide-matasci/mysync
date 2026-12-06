@@ -8,7 +8,7 @@
 // value, and a group without any, is left out rather than matching nothing.
 
 import { h } from './dom.js'
-import { cleanTag } from './notes.js'
+import { cleanTag } from './tags.js'
 
 export const FIELDS = [['any', 'Anywhere'], ['title', 'Title'], ['content', 'Content'], ['tag', 'Tag']]
 

@@ -5,6 +5,7 @@ import { h } from './dom.js'
 import { createEditor } from './editor.js'
 import { Notes, cleanTag } from './notes.js'
 import { createSearchBuilder, describe, isBlank, matches, parseQuery } from './search.js'
+import { backupText, readStandardNotes, CHECK_TAG } from './import.js'
 import { clearSession, deleteRecords, loadSession, openRecords, saveSession } from './storage.js'
 
 const root = document.getElementById('app')
@@ -289,12 +290,17 @@ async function openNotes(session) {
   function showSettings() {
     const dialog = h('dialog.settings')
     const close = () => dialog.remove()
+    const importPicker = h('input.hidden', { type: 'file', 'aria-label': 'Backup file', accept: '.txt,.json,.zip,application/zip,application/json,text/plain', onchange: () => { const [file] = importPicker.files; close(); if (file) showImport(file) } })
+    dialog.append(importPicker)
     const assistance = h('input', { type: 'checkbox', onchange: () => { notes.setSetting('typingAssistance', assistance.checked); applySettings() } })
     assistance.checked = notes.settings().typingAssistance
     dialog.append(
       h('header.bar', {}, h('strong', {}, 'Settings'), h('span.spacer'), h('button', { type: 'button', onclick: close }, 'Close')),
       h('div.body', {},
         h('label.option', {}, assistance, h('span', {}, h('strong', {}, 'Spelling and autocorrect'), h('span.hint', {}, 'Let the browser check spelling, correct and capitalise while you type. Applies to all your devices.'))),
+        h('hr'),
+        h('div.option', {}, h('span', {}, h('strong', {}, 'Import from Standard Notes'), h('span.hint', {}, 'Choose a decrypted backup: the zip, or the “Standard Notes Backup and Import File.txt” inside it.'))),
+        h('button', { type: 'button', onclick: () => importPicker.click() }, 'Choose a backup…'),
         h('hr'),
         h('p.hint', {}, 'Signed in as ', h('strong', {}, session.username), ' on ', new URL(session.server).host),
         h('button', { type: 'button', onclick: () => { close(); signOut() } }, 'Sign out'),
@@ -303,6 +309,45 @@ async function openNotes(session) {
     shell.append(dialog)
     dialog.addEventListener('close', close)
     dialog.showModal()
+  }
+
+  /** Reads a backup, says what is in it, and imports it once that is confirmed. */
+  async function showImport(file) {
+    const dialog = h('dialog.settings')
+    const close = () => dialog.remove()
+    const body = h('div.body', {}, h('p.hint', {}, 'Reading the backup…'))
+    dialog.append(h('header.bar', {}, h('strong', {}, 'Import from Standard Notes'), h('span.spacer'), h('button', { type: 'button', onclick: close }, 'Close')), body)
+    shell.append(dialog)
+    dialog.addEventListener('close', close)
+    dialog.showModal()
+    let found
+    try {
+      found = readStandardNotes(await backupText(file))
+    } catch (error) {
+      body.replaceChildren(h('p.message', {}, error?.message || String(error)))
+      return
+    }
+    const { counts } = found
+    const have = new Set(notes.sources())
+    const fresh = found.notes.filter((note) => !have.has(note.source)).length
+    const line = (n, one, many) => `${n} ${n === 1 ? one : many}`
+    body.replaceChildren(
+      h('p', {}, h('strong', {}, line(counts.notes, 'note', 'notes')), ` with ${line(counts.tags, 'tag', 'tags')} in this backup.`),
+      h('ul.import-facts', {},
+        fresh < counts.notes && h('li', {}, `${line(counts.notes - fresh, 'is', 'are')} already here from an earlier import and will be left alone.`),
+        counts.converted > 0 && h('li', {}, `${line(counts.converted, 'note', 'notes')} from the block editor will be turned into Markdown.`),
+        counts.toCheck > 0 && h('li', {}, `${line(counts.toCheck, 'note is', 'notes are')} in a format that is not Markdown (rich text, spreadsheet, tasks…). They come over as they are, tagged #${CHECK_TAG}.`),
+        counts.trashed > 0 && h('li', {}, `${line(counts.trashed, 'note', 'notes')} in the trash will be skipped.`),
+        counts.files > 0 && h('li', {}, `${line(counts.files, 'file', 'files')} cannot be imported; mysync has no attachments.`),
+      ),
+      h('p.hint', {}, 'Titles, tags, dates and links between notes are kept. Nothing is changed in Standard Notes.'),
+      h('button.primary', { type: 'button', disabled: !fresh, onclick: () => {
+        save()
+        const added = notes.importNotes(found.notes)
+        close()
+        say(`Imported ${line(added, 'note', 'notes')}.`)
+      } }, fresh ? `Import ${line(fresh, 'note', 'notes')}` : 'Nothing new to import'),
+    )
   }
 
   function removeTag(tag) {
