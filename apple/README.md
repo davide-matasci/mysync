@@ -36,19 +36,19 @@ MYSYNC_TEST_SERVER=http://127.0.0.1:3199 swift test
 
 ## The iOS apps
 
-`Mysync/` holds two apps in one Xcode project: **Mysync**, the notes, and
-**Myvault**, the password vault. Both are SwiftUI, iOS 16 or later. The
-project file is written by hand (no generator): it names three folders, so a
-new Swift file needs no change to it.
+`Mysync/` holds three apps in one Xcode project: **Mysync**, the notes,
+**Myvault**, the password vault, and **Mytasks**, the tasks. All are SwiftUI,
+iOS 16 or later. The project file is written by hand (no generator): it names
+four folders, so a new Swift file needs no change to it.
 
-- `Sources/` is the notes app, `Vault/` the vault.
-- `Shared/` is in both: the replica on this device and its sync
+- `Sources/` is the notes app, `Vault/` the vault, `Tasks/` the tasks.
+- `Shared/` is in all three: the replica on this device and its sync
   (`SyncedModel`, under each app's own model), the sign-in screen, the account screen (password,
   two-step sign-in, signing out), the Keychain, the record store and the
   colours.
 
 Build the package first, then open `Mysync/Mysync.xcodeproj`, choose the
-scheme (Mysync or Myvault) and run it on a simulator, or:
+scheme (Mysync, Myvault or Mytasks) and run it on a simulator, or:
 
 ```sh
 xcodebuild build -project apple/Mysync/Mysync.xcodeproj -scheme Myvault \
@@ -62,13 +62,13 @@ Xcode sign it (the default when you press Run), or leave out
 
 Each app keeps the encrypted records in one SQLite file per account, under
 its own Application Support, and syncs on its own. The session (token and
-key) is one for both: it is in a Keychain group they share
-(`Mysync.entitlements`), so signing in to one signs the other in, and signing
-out of one signs the other out. The app that was signed out from afar keeps
+key) is one for all: it is in a Keychain group they share
+(`Mysync.entitlements`), so signing in to one signs the others in, and signing
+out of one signs the others out. The app that was signed out from afar keeps
 its records on the device, unsent changes included; without the key nobody
 can read them, and signing in again brings them back.
 
-Both apps open the same account screen from their settings: changing the
+All the apps open the same account screen from their settings: changing the
 password, two-step sign-in, signing out and signing the other devices out
 are there and nowhere else. Each
 app syncs once more when it leaves the screen.
@@ -79,6 +79,10 @@ minute. The lock is a door, not a second key: the key is in the Keychain
 either way, because the notes app needs it without asking. A device with no
 passcode cannot lock the vault. A password or code copied from a login
 leaves the clipboard after a minute and is not handed to other devices.
+
+The tasks app opens on what is due today. A tick can be taken back for a few
+seconds, also for a task that repeats. It does not alert: what is due shows
+when the app is opened.
 
 ### On your own iPhone, with a free Apple account
 
@@ -93,14 +97,15 @@ after 7 days; running it again from Xcode renews it and keeps the notes.
    Leave "Automatically manage signing" ticked and choose your Personal Team.
    If Xcode says the bundle identifier is not available, change
    `xyz.matasci.mysync` to something of your own, such as
-   `xyz.matasci.mysync.dev`. Do the same for the target **Myvault**, with the
-   same team: the two share a sign-in only when one team signs both.
+   `xyz.matasci.mysync.dev`. Do the same for the targets **Myvault** and
+   **Mytasks**, with the same team: the apps share a sign-in only when one
+   team signs them all.
 4. Connect the iPhone by cable, unlock it and tap **Trust**.
 5. On the iPhone: Settings → Privacy & Security → **Developer Mode** → on. It
    restarts. (The switch appears only after the phone has been connected to
    Xcode once.)
 6. In Xcode choose the iPhone in the bar at the top and press **Run** (⌘R). The
-   first build for a new phone takes a few minutes. To put the other app on
+   first build for a new phone takes a few minutes. To put another app on
    the phone, choose its scheme next to the iPhone in that bar and run again.
 7. The first time, the iPhone refuses to open the app. Settings → General →
    **VPN & Device Management** → your Apple ID → **Trust**, then open it again.

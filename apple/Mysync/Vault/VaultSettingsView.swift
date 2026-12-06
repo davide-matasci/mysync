@@ -48,14 +48,14 @@ struct VaultSettingsView: View {
                         AccountView(
                             account: vault.account,
                             info: vault.info,
-                            warning: signOutWarning(unsent: vault.unsent, kept: "logins", other: "mysync notes"),
+                            warning: signOutWarning(unsent: vault.unsent, kept: "logins"),
                             signOut: signOut
                         )
                     } label: {
                         Label("Account", systemImage: "person.crop.circle")
                     }
                 } footer: {
-                    Text("Password, two-step sign-in and signing out, for mysync and myvault alike.\n\nThe vault locks when the app has been out of sight for a minute, and opens with Face ID, Touch ID or this device’s passcode. A device without a passcode cannot lock it.")
+                    Text("Password, two-step sign-in and signing out, for mysync, myvault and mytasks alike.\n\nThe vault locks when the app has been out of sight for a minute, and opens with Face ID, Touch ID or this device’s passcode. A device without a passcode cannot lock it.")
                 }
             }
             .navigationTitle("Settings")

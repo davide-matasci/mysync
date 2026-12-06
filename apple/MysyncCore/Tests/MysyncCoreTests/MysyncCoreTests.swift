@@ -96,6 +96,28 @@ final class MysyncCoreTests: XCTestCase {
         let history = try session.history(replica: restarted, id: id, response: answer)
         XCTAssertEqual(history.compactMap { $0.note?.text }, ["two", "one"])
 
+        // A task that comes round every week, ticked off on both devices
+        // before they sync: one task, due at the later of the two days.
+        let home = try restarted.saveTaskList(id: nil, name: "Home", now: now())
+        let weekly = TaskRepeat(every: 1, unit: .week, afterDone: false)
+        let bins = try restarted.saveTask(
+            id: nil, typed: TypedTask(title: "Bins", notes: "", list: home, due: "2026-03-02", repeats: weekly), now: now()
+        )
+        try await sync(session, restarted)
+        try await sync(Session(info: laptop), onLaptop)
+        XCTAssertEqual(onLaptop.taskLists(), [TaskList(id: home, name: "Home", openCount: 1)])
+        try restarted.completeTask(id: bins, now: now(), today: "2026-03-02")
+        try onLaptop.completeTask(id: bins, now: now(), today: "2026-03-10")
+        try await sync(session, restarted)
+        let ticked = try await sync(Session(info: laptop), onLaptop)
+        XCTAssertTrue(ticked.conflicts.isEmpty)
+        let task = try XCTUnwrap(onLaptop.task(id: bins))
+        XCTAssertEqual(task.due, "2026-03-16")
+        XCTAssertEqual(task.lastDone, "2026-03-10")
+        XCTAssertEqual(task.repeatText, "Every week")
+        XCTAssertEqual(try onLaptop.tasksUpcoming(today: "2026-03-10").map(\.id), [bins])
+        XCTAssertEqual(onLaptop.notes().count, 1, "a task is not a note")
+
         // Signed out, the device is told so, and keeps its notes.
         try check(response: await send(session.logoutRequest()))
         do {

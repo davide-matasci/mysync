@@ -60,14 +60,14 @@ struct SettingsView: View {
                         AccountView(
                             account: notes.account,
                             info: notes.info,
-                            warning: signOutWarning(unsent: notes.unsent, kept: "notes", other: "myvault"),
+                            warning: signOutWarning(unsent: notes.unsent, kept: "notes"),
                             signOut: signOut
                         )
                     } label: {
                         Label("Account", systemImage: "person.crop.circle")
                     }
                 } footer: {
-                    Text("Password, two-step sign-in and signing out, for mysync and myvault alike.")
+                    Text("Password, two-step sign-in and signing out, for mysync, myvault and mytasks alike.")
                 }
             }
             .navigationTitle("Settings")

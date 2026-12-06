@@ -14,7 +14,7 @@ shapes everything else: **an edit is never silently lost.**
 | `server/` | Rust. Accounts and an append-only store of encrypted items (SQLite), in one binary. Runs on your own machine. |
 | `app-web/` | The browser apps: thin JavaScript interfaces over `core`. The notes app, with a Markdown editor (CodeMirror), the password vault (`app-web/src/vault`) and the tasks (`app-web/src/tasks`). Static files, hosted anywhere (GitHub Pages, for one). |
 | `native/` | Rust. The core's interface for Swift, from which `scripts/build-apple.sh` makes the Swift package. |
-| `apple/` | The Swift package and the two iOS apps, notes and password vault; see `apple/README.md`. |
+| `apple/` | The Swift package and the three iOS apps, notes, password vault and tasks; see `apple/README.md`. |
 
 ## How it works
 
@@ -97,7 +97,7 @@ the notes: same server, same password, same encryption. The notes apps do not
 show logins and the vault does not show notes.
 
 **Tasks.** `tasks/` is a third web app, over what the core knows about
-tasks (`core/src/tasks.rs`); there is no iOS app for them yet. It shows what
+tasks (`core/src/tasks.rs`); the iOS app **Mytasks** is the same on a phone. It shows what
 is due today or overdue, what is coming, and each list; a tick can be taken
 back while its message is on the screen. A task has a title, notes, a list and a day it is
 due; one without a list is in the inbox. A task can repeat every so many

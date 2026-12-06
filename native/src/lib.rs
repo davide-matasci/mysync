@@ -9,7 +9,7 @@
 //! records [`Replica::drain_persist`] hands it, and it carries each
 //! [`Request`] to the server and brings the [`Response`] back.
 
-use mysync_core::{client, crypto, import, notes, tables, vault};
+use mysync_core::{client, crypto, import, notes, tables, tasks, vault};
 use std::sync::{Arc, Mutex, MutexGuard};
 
 uniffi::setup_scaffolding!();
@@ -191,6 +191,8 @@ pub struct SyncOutcome {
     pub note_notice: String,
     /// The same for the password vault.
     pub login_notice: String,
+    /// The same for the tasks.
+    pub task_notice: String,
 }
 
 impl From<mysync_core::SyncOutcome> for SyncOutcome {
@@ -206,6 +208,7 @@ impl From<mysync_core::SyncOutcome> for SyncOutcome {
             more: outcome.more,
             note_notice: outcome.note_notice,
             login_notice: outcome.login_notice,
+            task_notice: outcome.task_notice,
         }
     }
 }
@@ -367,6 +370,136 @@ pub struct LoginVersion {
     pub login: Option<Login>,
     /// What this version changed, in words; never the password itself.
     pub what: String,
+}
+
+/// What a task's rhythm is counted in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum RepeatUnit {
+    Day,
+    Week,
+    Month,
+    Year,
+}
+
+/// How a task comes round again.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Record)]
+pub struct TaskRepeat {
+    /// Every so many days, weeks, months or years: 1 to 999.
+    pub every: u32,
+    pub unit: RepeatUnit,
+    /// Counted from the day it was last done, and not from the day it was due.
+    pub after_done: bool,
+}
+
+impl From<tasks::Repeat> for TaskRepeat {
+    fn from(repeat: tasks::Repeat) -> TaskRepeat {
+        let unit = match repeat.unit {
+            tasks::Unit::Day => RepeatUnit::Day,
+            tasks::Unit::Week => RepeatUnit::Week,
+            tasks::Unit::Month => RepeatUnit::Month,
+            tasks::Unit::Year => RepeatUnit::Year,
+        };
+        TaskRepeat { every: repeat.every, unit, after_done: repeat.after_done }
+    }
+}
+
+impl From<TaskRepeat> for tasks::Repeat {
+    fn from(repeat: TaskRepeat) -> tasks::Repeat {
+        let unit = match repeat.unit {
+            RepeatUnit::Day => tasks::Unit::Day,
+            RepeatUnit::Week => tasks::Unit::Week,
+            RepeatUnit::Month => tasks::Unit::Month,
+            RepeatUnit::Year => tasks::Unit::Year,
+        };
+        tasks::Repeat { every: repeat.every, unit, after_done: repeat.after_done }
+    }
+}
+
+/// One task. (Not `Task`: that is Swift's own word.) A day is written `2026-03-31`.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct TaskItem {
+    pub id: String,
+    pub title: String,
+    pub notes: String,
+    /// The id of its list; empty in the inbox.
+    pub list: String,
+    /// The day it is due, if it has one.
+    pub due: Option<String>,
+    /// How it comes round again, if it does. (Not `repeat`: that is Swift's own word too.)
+    pub repeats: Option<TaskRepeat>,
+    /// The same in words; empty when it does not repeat.
+    pub repeat_text: String,
+    /// When it was ticked off, in milliseconds since 1970. A repeating task
+    /// is never done: ticking it off moves it to its next time.
+    pub done_at: Option<i64>,
+    /// The day a repeating task was last ticked off.
+    pub last_done: Option<String>,
+    pub created_at: i64,
+    pub updated_at: i64,
+    /// Set on a conflict copy: the id of the task it collided with.
+    pub conflict_of: Option<String>,
+    /// Not yet on the server.
+    pub unsent: bool,
+    /// Set while the task is in the bin: when it was put there.
+    pub trashed_at: Option<i64>,
+}
+
+impl From<tasks::Task> for TaskItem {
+    fn from(task: tasks::Task) -> TaskItem {
+        TaskItem {
+            id: task.id,
+            title: task.title,
+            notes: task.notes,
+            list: task.list,
+            due: task.due,
+            repeats: task.repeat.map(TaskRepeat::from),
+            repeat_text: task.repeat_text,
+            done_at: task.done_at,
+            last_done: task.last_done,
+            created_at: task.created_at,
+            updated_at: task.updated_at,
+            conflict_of: task.conflict_of,
+            unsent: task.unsent,
+            trashed_at: task.trashed_at,
+        }
+    }
+}
+
+fn all_tasks(tasks: Vec<tasks::Task>) -> Vec<TaskItem> {
+    tasks.into_iter().map(TaskItem::from).collect()
+}
+
+/// A list of tasks.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct TaskList {
+    pub id: String,
+    pub name: String,
+    /// How many tasks in it are still to do.
+    pub open_count: u32,
+}
+
+/// What a person fills in for a task.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct TypedTask {
+    pub title: String,
+    pub notes: String,
+    /// The id of a list; empty for the inbox.
+    pub list: String,
+    /// A day, or empty for none.
+    pub due: String,
+    pub repeats: Option<TaskRepeat>,
+}
+
+impl From<TypedTask> for tasks::Typed {
+    fn from(typed: TypedTask) -> tasks::Typed {
+        tasks::Typed {
+            title: typed.title,
+            notes: typed.notes,
+            list: typed.list,
+            due: typed.due,
+            repeat: typed.repeats.map(tasks::Repeat::from),
+        }
+    }
 }
 
 /// A one-time code, and how long it is still good for.
@@ -747,6 +880,91 @@ impl Replica {
     /// managers read. Nothing in it is encrypted.
     pub fn export_logins_csv(&self) -> String {
         lock(&self.0).export_logins_csv()
+    }
+
+    // ---- The tasks ----
+
+    pub fn task(&self, id: String) -> Option<TaskItem> {
+        lock(&self.0).task(&id).map(TaskItem::from)
+    }
+
+    /// The lists, by name. The inbox is not one of them: it is always there.
+    pub fn task_lists(&self) -> Vec<TaskList> {
+        let lists = lock(&self.0).task_lists();
+        lists.into_iter().map(|list| TaskList { id: list.id, name: list.name, open_count: list.open as u32 }).collect()
+    }
+
+    /// What is still to do in a list, the soonest first; the inbox is `""`.
+    pub fn tasks_in(&self, list: String) -> Vec<TaskItem> {
+        all_tasks(lock(&self.0).tasks_in(&list))
+    }
+
+    /// What was ticked off in a list, the most recent first.
+    pub fn tasks_done_in(&self, list: String) -> Vec<TaskItem> {
+        all_tasks(lock(&self.0).tasks_done_in(&list))
+    }
+
+    /// Everything due on `today`, where the user is, or before.
+    pub fn tasks_due(&self, today: String) -> Result<Vec<TaskItem>> {
+        Ok(all_tasks(lock(&self.0).tasks_due(&today)?))
+    }
+
+    /// Everything due after `today`, the soonest first.
+    pub fn tasks_upcoming(&self, today: String) -> Result<Vec<TaskItem>> {
+        Ok(all_tasks(lock(&self.0).tasks_upcoming(&today)?))
+    }
+
+    /// The tasks in the bin, the most recently binned first.
+    pub fn task_bin(&self) -> Vec<TaskItem> {
+        all_tasks(lock(&self.0).task_bin())
+    }
+
+    /// Stores what was filled in: a new task when `id` is missing, otherwise
+    /// that task changed. Gives back the task's id.
+    pub fn save_task(&self, id: Option<String>, typed: TypedTask, now: i64) -> Result<String> {
+        Ok(lock(&self.0).save_task(id.as_deref(), &typed.into(), now)?)
+    }
+
+    /// Ticks a task off. One that repeats is due again instead, at its next
+    /// time after `today`.
+    pub fn complete_task(&self, id: String, now: i64, today: String) -> Result<()> {
+        Ok(lock(&self.0).complete_task(&id, now, &today)?)
+    }
+
+    /// Takes a tick back: the task is to do again, due and last done as `before` was.
+    pub fn untick_task(&self, before: TaskItem, now: i64) -> Result<()> {
+        let (due, last_done) = (before.due.unwrap_or_default(), before.last_done.unwrap_or_default());
+        Ok(lock(&self.0).untick_task(&before.id, &due, &last_done, now)?)
+    }
+
+    /// Makes a task that was ticked off one to do again.
+    pub fn reopen_task(&self, id: String, now: i64) -> Result<()> {
+        Ok(lock(&self.0).reopen_task(&id, now)?)
+    }
+
+    /// Deleting: the task goes to the bin and stays there.
+    pub fn trash_task(&self, id: String, now: i64) -> Result<()> {
+        Ok(lock(&self.0).trash_task(&id, now)?)
+    }
+
+    pub fn restore_task(&self, id: String, now: i64) -> Result<()> {
+        Ok(lock(&self.0).restore_task(&id, now)?)
+    }
+
+    /// Deletes the tasks in the bin for good; says how many.
+    pub fn empty_task_bin(&self, now: i64) -> Result<u32> {
+        Ok(lock(&self.0).empty_task_bin(now)? as u32)
+    }
+
+    /// Makes a list when `id` is missing, otherwise gives that one another
+    /// name. Gives back the list's id.
+    pub fn save_task_list(&self, id: Option<String>, name: String, now: i64) -> Result<String> {
+        Ok(lock(&self.0).save_task_list(id.as_deref(), &name, now)?)
+    }
+
+    /// Deletes a list; its tasks go to the bin. Says how many.
+    pub fn delete_task_list(&self, id: String, now: i64) -> Result<u32> {
+        Ok(lock(&self.0).delete_task_list(&id, now)? as u32)
     }
 
     /// A new note; gives back its id. `now` is milliseconds since 1970.
