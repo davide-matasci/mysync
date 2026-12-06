@@ -3,11 +3,12 @@ import SwiftUI
 
 struct NoteListView: View {
     @ObservedObject var notes: NotesModel
+    @State private var open: [String] = []
 
     var body: some View {
-        NavigationStack {
+        NavigationStack(path: $open) {
             List(notes.notes, id: \.id) { note in
-                NoteRow(note: note)
+                NavigationLink(value: note.id) { NoteRow(note: note) }
             }
             .listStyle(.plain)
             .overlay {
@@ -16,26 +17,41 @@ struct NoteListView: View {
                         .foregroundStyle(.secondary)
                 }
             }
-            .safeAreaInset(edge: .bottom) {
-                if let status {
-                    Text(status)
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
-                        .padding(8)
-                        .frame(maxWidth: .infinity)
-                        .background(.bar)
+            .safeAreaInset(edge: .bottom) { SyncStatus(notes: notes) }
+            .navigationTitle("Notes")
+            .navigationDestination(for: String.self) { id in
+                NoteEditorView(notes: notes, id: id)
+            }
+            .toolbar {
+                ToolbarItem(placement: .primaryAction) {
+                    Button {
+                        if let id = notes.create() { open = [id] }
+                    } label: {
+                        Label("New note", systemImage: "square.and.pencil")
+                    }
                 }
             }
-            .navigationTitle("Notes")
         }
-        .task { await notes.sync() }
+        .alert("Sync", isPresented: Binding(get: { notes.notice != nil }, set: { if !$0 { notes.notice = nil } })) {
+            Button("OK") {}
+        } message: {
+            Text(notes.notice ?? "")
+        }
     }
+}
 
-    private var status: String? {
-        switch notes.connection {
-        case .offline: return "Offline"
-        case let .problem(text): return text
-        case .ok: return nil
+/// The sync in a few words, at the bottom of a screen; gone when all is saved.
+struct SyncStatus: View {
+    @ObservedObject var notes: NotesModel
+
+    var body: some View {
+        if let status = notes.status {
+            Text(status)
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+                .padding(8)
+                .frame(maxWidth: .infinity)
+                .background(.bar)
         }
     }
 }
@@ -49,6 +65,11 @@ private struct NoteRow: View {
                 .font(.headline)
                 .foregroundStyle(note.untitled ? .secondary : .primary)
                 .lineLimit(1)
+            if note.conflictOf != nil {
+                Text("Conflict copy")
+                    .font(.caption.bold())
+                    .foregroundStyle(.orange)
+            }
             if !note.preview.isEmpty {
                 Text(note.preview)
                     .font(.subheadline)

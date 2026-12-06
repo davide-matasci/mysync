@@ -43,6 +43,9 @@ struct SignInView: View {
                 }
             }
             .navigationTitle("mysync")
+            .onAppear {
+                if server.isEmpty { (server, username) = (app.server, app.username) }
+            }
         }
     }
 

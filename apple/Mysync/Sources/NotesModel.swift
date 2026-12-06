@@ -1,3 +1,4 @@
+import Combine
 import Foundation
 import MysyncCore
 
@@ -11,6 +12,9 @@ final class NotesModel: ObservableObject {
         case problem(String)
     }
 
+    private static let editSyncDelay = 1.5
+    private static let idleSyncInterval = 20.0
+
     let info: SessionInfo
     private let replica: Replica
     private let session: Session
@@ -18,41 +22,145 @@ final class NotesModel: ObservableObject {
 
     /// Every note that is not in the bin, the most recently changed first.
     @Published private(set) var notes: [Note] = []
+    /// Number of changes not yet confirmed by the server.
+    @Published private(set) var unsent: UInt32 = 0
     @Published private(set) var syncing = false
     @Published private(set) var connection = Connection.ok
+    /// Something a sync did that the user should hear about.
+    @Published var notice: String?
+
+    /// The ids of the notes a sync brought a newer version of.
+    let changedBySync = PassthroughSubject<[String], Never>()
+    /// The server no longer knows this session: sign in again.
+    var sessionEnded: () -> Void = {}
+
+    private var again = false
+    private var pending: Task<Void, Never>?
+    private var ticker: Task<Void, Never>?
 
     init(info: SessionInfo) throws {
         self.info = info
         store = try RecordStore(server: info.server, username: info.username)
         replica = try Replica(masterKey: info.masterKey, records: try store.all())
         session = Session(info: info)
-        notes = replica.notes()
+        refresh()
     }
 
-    func sync() async {
-        if syncing { return }
+    func note(_ id: String) -> Note? {
+        replica.note(id: id)
+    }
+
+    /// A new, empty note; gives back its id.
+    func create() -> String? {
+        var id: String?
+        change { id = try replica.createNote(title: "", text: "", tags: [], now: now()) }
+        return id
+    }
+
+    /// Changes a note's title or its text; what is left out stays as it is.
+    func edit(_ id: String, title: String? = nil, text: String? = nil) {
+        change { _ = try replica.editNote(id: id, title: title, text: text, tags: nil, now: now()) }
+    }
+
+    /// Every change goes to disk before anything else happens with it.
+    private func change(_ make: () throws -> Void) {
+        do {
+            try make()
+            try store.save(replica)
+        } catch {
+            connection = .problem("Changes cannot be saved on this device (\(words(error))).")
+        }
+        refresh()
+        syncSoon(after: Self.editSyncDelay)
+    }
+
+    private func refresh() {
+        notes = replica.notes()
+        unsent = replica.unsent()
+    }
+
+    // ------------------------------------------------------------------ sync
+
+    /// Syncs now and every 20 seconds, for as long as the app is in front.
+    func start() {
+        ticker?.cancel()
+        ticker = Task { [weak self] in
+            while !Task.isCancelled {
+                self?.syncSoon(after: 0)
+                try? await Task.sleep(nanoseconds: UInt64(Self.idleSyncInterval * 1e9))
+            }
+        }
+    }
+
+    func stop() {
+        ticker?.cancel()
+        pending?.cancel()
+    }
+
+    func syncSoon(after seconds: Double) {
+        pending?.cancel()
+        pending = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: UInt64(seconds * 1e9))
+            if Task.isCancelled { return }
+            // On its own, so that a later syncSoon cannot cut a sync short.
+            Task { await self?.sync() }
+        }
+    }
+
+    private func sync() async {
+        if syncing {
+            again = true
+            return
+        }
         syncing = true
-        defer { syncing = false }
         let (replica, session, store) = (replica, session, store)
         do {
             // Sealing and opening notes is work: not for the main thread.
-            try await Task.detached {
-                var more = true
-                while more {
-                    let request = try session.syncRequest(replica: replica)
-                    let answer = await send(request)
-                    // After a failure nothing is lost: every change stays unsent.
-                    let outcome = try session.finishSync(replica: replica, response: answer)
-                    try store.save(replica)
-                    more = outcome.moreToPush
-                }
+            let outcome = try await Task.detached {
+                let request = try session.syncRequest(replica: replica)
+                let answer = await send(request)
+                // After a failure nothing is lost: every change stays unsent.
+                let outcome = try session.finishSync(replica: replica, response: answer)
+                try store.save(replica)
+                return outcome
             }.value
             connection = .ok
-        } catch let MysyncError.Failed(_, message, unreachable, _, _) {
+            if outcome.moreToPush { again = true }
+            refresh()
+            if !outcome.changed.isEmpty { changedBySync.send(outcome.changed) }
+            if !outcome.conflicts.isEmpty {
+                notice = "A note was changed on two devices at once. Both versions were kept; look for “Conflict copy”."
+            } else if !outcome.unreadable.isEmpty {
+                notice = "Some notes on the server could not be read with this account’s key."
+            } else if outcome.serverRolledBack {
+                notice = "The server had lost recent changes; this device is sending them again."
+            }
+        } catch let MysyncError.Failed(status, message, unreachable, _, _) {
+            if status == 401 {
+                // The notes stay on this device, unsent changes included.
+                syncing = false
+                stop()
+                sessionEnded()
+                return
+            }
             connection = unreachable ? .offline : .problem(message)
         } catch {
             connection = .problem(error.localizedDescription)
         }
-        notes = replica.notes()
+        syncing = false
+        if again {
+            again = false
+            syncSoon(after: 0)
+        }
+    }
+
+    /// The sync in a few words, as the web app says it; nothing when all is saved.
+    var status: String? {
+        let changes = "\(unsent) change\(unsent == 1 ? "" : "s")"
+        switch connection {
+        case let .problem(text): return text
+        case .offline: return "Offline — \(changes) waiting"
+        case .ok: return unsent == 0 ? nil : syncing ? "Saving…" : "\(changes) to send"
+        }
     }
 }
