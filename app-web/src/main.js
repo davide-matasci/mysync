@@ -1,9 +1,9 @@
 import init, { read_backup } from './core/mysync_core.js'
-import { createAccount, maySignOut, signIn, signOut as signOutOfSite, signedOutByServer, twoStepOn } from './account.js'
-import { formDialog as dialogIn, passwordForm, signInForm, twoStepForm } from './account-forms.js'
+import { createAccount, signIn, signedOutByServer } from './account.js'
+import { formDialog as dialogIn, signInForm } from './account-forms.js'
 import { core } from './api.js'
 import { h } from './dom.js'
-import { appMenu } from './menu.js'
+import { accountSetting, appMenu } from './menu.js'
 import { createEditor } from './editor.js'
 import { Notes, cleanTag, describeQuery } from './notes.js'
 import { createSearchBuilder } from './search.js'
@@ -241,14 +241,6 @@ async function openNotes(session) {
     const close = () => dialog.remove()
     const importPicker = h('input.hidden', { type: 'file', 'aria-label': 'Backup file', accept: '.txt,.json,.zip,application/zip,application/json,text/plain', onchange: () => { const [file] = importPicker.files; close(); if (file) showImport(file) } })
     dialog.append(importPicker)
-    const twoStepHint = h('span.hint', {}, 'Signing in also asks for a code from an authenticator app on your phone.')
-    const twoStepButton = h('button', { type: 'button', disabled: true }, 'Checking…')
-    twoStepOn(notes.link).then((on) => {
-      twoStepHint.textContent = on ? 'On. Signing in asks for a code from your authenticator app.' : twoStepHint.textContent
-      twoStepButton.textContent = on ? 'Turn off…' : 'Turn on…'
-      twoStepButton.disabled = false
-      twoStepButton.onclick = () => { close(); showTwoStep(on) }
-    }).catch((error) => { twoStepButton.textContent = 'Unavailable'; twoStepHint.textContent = error?.message || String(error) })
     const assistance = h('input', { type: 'checkbox', onchange: () => { notes.setSetting('typingAssistance', assistance.checked); applySettings() } })
     assistance.checked = notes.settings().typingAssistance
     dialog.append(
@@ -261,14 +253,9 @@ async function openNotes(session) {
         h('div.option', {}, h('span', {}, h('strong', {}, 'Export all notes'), h('span.hint', {}, 'A zip with one Markdown file per note, readable without mysync. Keep one somewhere that is not this browser or your server.'))),
         h('button', { type: 'button', onclick: () => { close(); exportNotes() } }, 'Export…'),
         h('hr'),
-        h('div.option', {}, h('span', {}, h('strong', {}, 'Password'), h('span.hint', {}, 'Changing it signs your other devices out; they sign in again with the new one.'))),
-        h('button', { type: 'button', onclick: () => { close(); showPassword() } }, 'Change password…'),
-        h('hr'),
-        h('div.option', {}, h('span', {}, h('strong', {}, 'Two-step sign-in'), twoStepHint)),
-        twoStepButton,
+        accountSetting(session),
         h('hr'),
         h('p.hint', {}, 'Signed in as ', h('strong', {}, session.username), ' on ', new URL(session.server).host),
-        h('button', { type: 'button', onclick: () => { close(); signOut() } }, 'Sign out'),
       ),
     )
     shell.append(dialog)
@@ -286,9 +273,6 @@ async function openNotes(session) {
     say(`Exported ${all.length === 1 ? '1 note' : `${all.length} notes`}. The file is not encrypted: keep it somewhere safe.`)
   }
 
-  // The account's own forms are the account page's too (account-forms.js).
-  const showPassword = () => passwordForm({ link: notes.link, parent: shell, say })
-  const showTwoStep = (on) => twoStepForm({ link: notes.link, parent: shell, say, on })
   const formDialog = (...form) => dialogIn(shell, ...form)
 
   /** Reads a backup, says what is in it, and imports it once that is confirmed. */
@@ -680,18 +664,6 @@ async function openNotes(session) {
     toast.classList.remove('hidden')
     clearTimeout(toastTimer)
     toastTimer = setTimeout(() => toast.classList.add('hidden'), 8000)
-  }
-
-  async function signOut() {
-    save()
-    setUnsent('mysync', notes.unsent)
-    if (!maySignOut()) return
-    notes.stop()
-    releaseTab()
-    await notes.writes
-    records.close()
-    await signOutOfSite(session, notes.link, 'mysync')
-    await showSignIn(session)
   }
 
   notes.addEventListener('change', () => { renderList(); renderStatus(); renderBanner(); setUnsent('mysync', notes.unsent) })

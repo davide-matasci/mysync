@@ -1,6 +1,6 @@
 // Bundles the web apps into dist/, one site ready for any static host: the
 // notes in notes/, the password vault in vault/ and the account page in
-// account/; the address alone leads to the notes. The Rust core must have
+// account/; the address alone leads to the account page. The Rust core must have
 // been compiled to src/core first (scripts/build-web.sh does both).
 //
 // MYSYNC_SERVER, if set, is the server address the sign-in screens start with.
