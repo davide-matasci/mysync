@@ -1,5 +1,5 @@
 import init, { read_backup } from './core/mysync_core.js'
-import { createAccount, maySignOut, signIn, signOut as signOutOfSite, signedOutByServer } from './account.js'
+import { createAccount, signIn, signedOutByServer } from './account.js'
 import { formDialog as dialogIn, signInForm } from './account-forms.js'
 import { core } from './api.js'
 import { h } from './dom.js'
@@ -256,7 +256,6 @@ async function openNotes(session) {
         accountSetting(session),
         h('hr'),
         h('p.hint', {}, 'Signed in as ', h('strong', {}, session.username), ' on ', new URL(session.server).host),
-        h('button', { type: 'button', onclick: () => { close(); signOut() } }, 'Sign out'),
       ),
     )
     shell.append(dialog)
@@ -665,18 +664,6 @@ async function openNotes(session) {
     toast.classList.remove('hidden')
     clearTimeout(toastTimer)
     toastTimer = setTimeout(() => toast.classList.add('hidden'), 8000)
-  }
-
-  async function signOut() {
-    save()
-    setUnsent('mysync', notes.unsent)
-    if (!maySignOut()) return
-    notes.stop()
-    releaseTab()
-    await notes.writes
-    records.close()
-    await signOutOfSite(session, notes.link, 'mysync')
-    await showSignIn(session)
   }
 
   notes.addEventListener('change', () => { renderList(); renderStatus(); renderBanner(); setUnsent('mysync', notes.unsent) })

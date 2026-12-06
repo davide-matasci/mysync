@@ -83,16 +83,15 @@ export function maySignOut() {
 
 /**
  * Signs out of the site in this browser: only the server's address and the
- * username stay. `own` is the app that asks, which has closed its records;
- * another app that is open closes its own when it sees the session gone.
+ * username stay. An app that is open closes its records when it sees the
+ * session gone, and they are removed then.
  */
-export async function signOut(session, link, own) {
+export function signOut(session, link) {
   endSession(link)
   saveSession({ server: session.server, username: session.username })
   for (const app of Object.keys(APPS)) {
     setUnsent(app, 0)
-    const gone = deleteRecords(session, app).catch(() => {})
-    if (app === own) await gone
+    deleteRecords(session, app).catch(() => {})
   }
 }
 

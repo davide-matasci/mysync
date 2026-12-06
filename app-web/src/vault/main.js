@@ -1,5 +1,5 @@
 import init, { locked_logout_request } from '../core/mysync_core.js'
-import { maySignOut, signIn, signOut as signOutOfSite, signedOutByServer } from '../account.js'
+import { signIn, signedOutByServer } from '../account.js'
 import { signInForm } from '../account-forms.js'
 import { send } from '../api.js'
 import { h } from '../dom.js'
@@ -433,7 +433,6 @@ async function openVault(session) {
         h('p.hint', {}, 'The vault opens with the site\'s sign-in, the same as your notes: sign out when you leave a browser that is not yours.'),
         h('hr'),
         h('p.hint', {}, 'Signed in as ', h('strong', {}, session.username), ' on ', new URL(session.server).host),
-        h('button', { type: 'button', onclick: () => { close(); signOut() } }, 'Sign out'),
       ),
     )
     shell.append(dialog)
@@ -497,15 +496,6 @@ async function openVault(session) {
     releaseTab()
     await vault.writes
     records.close()
-  }
-
-  async function signOut() {
-    if (editing) stopEditing()
-    setUnsent('myvault', vault.unsent)
-    if (!maySignOut()) return
-    await shut()
-    await signOutOfSite(session, vault.link, 'myvault')
-    location.reload()
   }
 
   vault.addEventListener('change', () => { renderList(); renderStatus(); setUnsent('myvault', vault.unsent) })

@@ -260,10 +260,12 @@ try {
   assert.equal((await fetch(`${vaultOrigin}${manifest.icons[1].src}`)).status, 200)
 
   // Signing out leaves nothing of the account's data in the browser.
-  await b.page.getByRole('button', { name: 'Settings' }).click()
-  await b.page.getByRole('button', { name: 'Sign out' }).click()
+  const leaving = await b.context.newPage()
+  await leaving.goto(`${site}/account/`)
+  await leaving.getByRole('button', { name: 'Sign out' }).click()
+  await leaving.close()
   await b.page.getByRole('button', { name: 'Sign in' }).waitFor()
-  assert.deepEqual(await b.page.evaluate(async () => [(await indexedDB.databases()).length, Object.keys(JSON.parse(localStorage.getItem('mysync.session'))).sort()]), [0, ['server', 'username']])
+  await eventually(async () => assert.deepEqual(await b.page.evaluate(async () => [(await indexedDB.databases()).length, Object.keys(JSON.parse(localStorage.getItem('mysync.session'))).sort()]), [0, ['server', 'username']]), 'nothing of the account is left')
 
   console.log('vault e2e: all checks passed')
 } finally {

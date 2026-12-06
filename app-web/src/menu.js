@@ -20,11 +20,11 @@ export function accountHref(account) {
 
 /**
  * The one place for the account in an app's settings: the way to the
- * account page, where the password and two-step sign-in are.
+ * account page, where the password, two-step sign-in and signing out are.
  */
 export function accountSetting(account) {
   return [
-    h('div.option', {}, h('span', {}, h('strong', {}, 'Account'), h('span.hint', {}, 'Password and two-step sign-in, for your notes and your passwords alike.'))),
+    h('div.option', {}, h('span', {}, h('strong', {}, 'Account'), h('span.hint', {}, 'Password, two-step sign-in and signing out, for your notes and your passwords alike.'))),
     h('a.button', { href: accountHref(account) }, 'Open the account page'),
   ]
 }
