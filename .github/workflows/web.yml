@@ -25,13 +25,10 @@ env:
   WASM_BINDGEN_VERSION: 0.2.130
 
 jobs:
-  deploy:
-    name: Build and publish
+  build:
+    name: Build
     runs-on: ubuntu-latest
     timeout-minutes: 20
-    environment:
-      name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
     steps:
       - uses: actions/checkout@v4
       - run: rustup toolchain install stable --profile minimal --target wasm32-unknown-unknown && rustup default stable
@@ -55,5 +52,17 @@ jobs:
       - uses: actions/upload-pages-artifact@v3
         with:
           path: app-web/dist
+
+  # A job of its own, so that when Pages has a bad moment it can be re-run
+  # without building (and uploading) a second time.
+  deploy:
+    name: Publish
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
       - id: deployment
         uses: actions/deploy-pages@v4
