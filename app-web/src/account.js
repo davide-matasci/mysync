@@ -1,7 +1,8 @@
 // Accounts: the steps are the core's (client.rs); this carries them out.
 
-import { SignIn, check, register_request, registration_open, registration_request, unlock } from './core/mysync_core.js'
+import { SignIn, check, register_request, registration_open, registration_request } from './core/mysync_core.js'
 import { core, send } from './api.js'
+import { deleteRecords, loadSession, saveSession, setUnsent, unsentIn } from './storage.js'
 
 // Stretching the password takes a second or two and blocks the page while it
 // runs; this lets a "working" message appear first.
@@ -21,28 +22,6 @@ export async function signIn(server, username, password, code = '') {
   } finally {
     steps.free()
   }
-}
-
-/**
- * Signing in for an app that locks: the session to work with now, and the
- * same sign-in with the key put away, to keep (`locked`).
- */
-export async function signInLocked(server, username, password, code = '') {
-  const steps = new SignIn(server, username)
-  try {
-    const params = await send(steps.params_request())
-    await nextFrame()
-    const login = await send(core(() => steps.login_request(password, code, params)))
-    return { session: JSON.parse(core(() => steps.session(login))), locked: JSON.parse(core(() => steps.locked(login))) }
-  } finally {
-    steps.free()
-  }
-}
-
-/** Opens a locked sign-in with the password; no server is asked. */
-export async function unlockSession(locked, password) {
-  await nextFrame()
-  return JSON.parse(core(() => unlock(JSON.stringify(locked), password)))
 }
 
 export async function createAccount(server, username, password) {
@@ -89,3 +68,39 @@ export async function twoStepDisable(link, code) {
 
 /** Tells the server the session is over. */
 export const endSession = (link) => send(link.logout_request())
+
+// Signing out is of the whole site: every app's records go with it.
+const APPS = { mysync: 'notes', myvault: 'logins' }
+
+/** Asks before signing out when changes would be lost with it; false when the answer is no. */
+export function maySignOut() {
+  const lost = Object.entries(APPS)
+    .map(([app, what]) => [unsentIn(app), what])
+    .filter(([count]) => count)
+    .map(([count, what]) => `${count} change${count === 1 ? '' : 's'} to your ${what}`)
+  return !lost.length || confirm(`Not yet on the server, and lost if you sign out now: ${lost.join(' and ')}.\n\nSign out anyway?`)
+}
+
+/**
+ * Signs out of the site in this browser: only the server's address and the
+ * username stay. `own` is the app that asks, which has closed its records;
+ * another app that is open closes its own when it sees the session gone.
+ */
+export async function signOut(session, link, own) {
+  endSession(link)
+  saveSession({ server: session.server, username: session.username })
+  for (const app of Object.keys(APPS)) {
+    setUnsent(app, 0)
+    const gone = deleteRecords(session, app).catch(() => {})
+    if (app === own) await gone
+  }
+}
+
+/**
+ * The server ended the session, as it does when the password is changed
+ * elsewhere. Everything stays in this browser, unsent changes included, and
+ * syncs again after signing in.
+ */
+export function signedOutByServer(session) {
+  if (loadSession()?.token === session.token) saveSession({ server: session.server, username: session.username })
+}

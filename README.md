@@ -82,18 +82,20 @@ vault at `vault/`, the account page at `account/`; the address alone leads to
 the notes. It must be served over HTTPS, or from localhost. The three show
 one menu (Notes, Passwords, Account; `app-web/src/menu.js`).
 
-**Password vault.** `vault/` is a second web app. It keeps
-logins (username, password, website, the key for one-time codes, notes) in
-the same account as the notes: same server, same password, same encryption.
-The notes apps do not show logins and the vault does not show notes. Unlike
-the notes app, the vault keeps no key in the browser: it asks for the
-password whenever it is opened and locks after five minutes without use.
+**Password vault.** `vault/` is a second web app. It keeps logins (username,
+password, website, the key for one-time codes, notes) in the same account as
+the notes: same server, same password, same encryption. The notes apps do not
+show logins and the vault does not show notes.
 
 **Account page.** `account/` is the place to create an account, change its
 password and turn two-step sign-in on or off, for the notes and the vault
-alike. It keeps nothing in the browser; closing the page signs it out.
-Changing the password there signs every device out; the notes web app can
-also change it, and stays signed in.
+alike.
+
+**One sign-in.** The three are pages of one site and share its sign-in:
+signing in to one signs in to all, in every open tab, and so does signing
+out, which first says what has not reached the server yet. The vault opens
+with that sign-in and does not lock, so sign out of a browser that is not
+yours. The iOS vault locks as before.
 
 **Publishing.** On every change to `main`, the `Web app` workflow publishes
 the built site as this repository's GitHub Pages site (see the top of

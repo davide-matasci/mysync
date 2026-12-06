@@ -93,11 +93,6 @@ const signIn = async (page) => {
   await page.getByRole('button', { name: 'Sign in' }).click()
   await page.locator('.sidebar').waitFor()
 }
-const unlock = async (page, with_ = password) => {
-  await page.getByText('Locked.').waitFor()
-  await page.getByLabel('Password').fill(with_)
-  await page.getByRole('button', { name: 'Unlock' }).click()
-}
 // Waits until the server has everything this device changed.
 const saved = async (page, app = 'myvault', store = 'vault') => {
   await page.evaluate(async ([app, store]) => {
@@ -135,10 +130,9 @@ try {
   await shot(a.page, '1-sign-in')
   await signIn(a.page)
   await a.page.getByText('No logins yet.').waitFor()
-  // What the browser keeps cannot open anything: the key is not in it.
-  const masterKey = await notes.page.evaluate(() => JSON.parse(localStorage.getItem('mysync.session')).masterKey)
+  // The password is not kept; the sign-in is the site's, as the notes app keeps it.
   const kept = await a.page.evaluate(() => JSON.stringify({ ...localStorage, ...sessionStorage }))
-  assert.ok(masterKey && !kept.includes(masterKey) && !kept.includes(password), 'neither the key nor the password is kept')
+  assert.ok(!kept.includes(password) && !kept.includes('myvault.locked'), 'the password is not kept')
 
   // A new login, with a made-up password and a key for one-time codes.
   await a.page.getByRole('button', { name: 'New login' }).first().click()
@@ -176,13 +170,10 @@ try {
   assert.equal(await notes.page.locator('.notes .title').count(), 1)
   assert.equal(await a.page.evaluate(() => window.myvault.vault.list().length), 1, 'the note is in the vault’s replica too, unseen')
 
-  // Locking: a wrong password does not open it, the right one does, with no server asked.
-  await a.page.getByRole('button', { name: 'Lock', exact: true }).click()
-  await unlock(a.page, 'wrong horse battery')
-  await a.page.getByText('Wrong password.').waitFor()
-  await shot(a.page, '4-locked')
-  await unlock(a.page)
+  // Opened again, the vault is there with no password asked.
+  await a.page.reload()
   await a.page.locator('.notes .title', { hasText: 'Bank' }).waitFor()
+  await shot(a.page, '4-reopened')
 
   // A second device gets the login and changes its password; the first has the history.
   const b = await device('B', vaultOrigin)
@@ -235,13 +226,12 @@ try {
   assert.ok(exported.startsWith('folder,favorite,type,name,') && exported.includes(`www.bank.example/login,ann,${made.includes(',') || made.includes('"') ? '"' : ''}`) && exported.includes('"p,w"'), 'the export has the logins')
   await saved(a.page)
 
-  // With no connection the vault still opens, unlocks and takes a new login.
+  // With no connection the vault still opens and takes a new login.
   await a.page.evaluate(() => navigator.serviceWorker.ready)
   await eventually(async () => assert.ok(await a.page.evaluate(() => !!navigator.serviceWorker.controller)), 'the copy of the app is ready')
   webDown = true
   await a.context.setOffline(true)
   await a.page.reload()
-  await unlock(a.page)
   await a.page.locator('.notes .title', { hasText: 'Bank' }).waitFor()
   await a.page.getByRole('button', { name: 'New login' }).first().click()
   await field(a.page, 'name').fill('Made offline')
@@ -249,19 +239,12 @@ try {
   await a.page.getByRole('button', { name: 'Save', exact: true }).click()
   await a.page.locator('.status', { hasText: 'Offline — 1 change waiting' }).waitFor()
 
-  // Left alone, the vault locks itself; what was being typed is kept.
-  await a.page.getByRole('button', { name: 'New login' }).first().click()
-  await field(a.page, 'name').fill('Half typed')
-  await a.page.evaluate(() => { window.myvault.idle.since = 0 })
-  await a.page.getByText('Locked after 5 minutes without use.').waitFor({ timeout: 15000 })
-  await unlock(a.page)
-  await a.page.locator('.notes .title', { hasText: 'Half typed' }).waitFor()
-  assert.deepEqual(await titles(a.page), ['Bank', 'Half typed', 'Made offline', 'Mail', 'Shop'])
+  assert.deepEqual(await titles(a.page), ['Bank', 'Made offline', 'Mail', 'Shop'])
   webDown = false
   await a.context.setOffline(false)
   await saved(a.page)
   await sync(b.page)
-  await eventually(async () => assert.equal((await logins(b.page)).length, 5), 'everything reaches B')
+  await eventually(async () => assert.equal((await logins(b.page)).length, 4), 'everything reaches B')
 
   if (shots) {
     // On a phone: the list, then the login alone.
@@ -280,7 +263,7 @@ try {
   await b.page.getByRole('button', { name: 'Settings' }).click()
   await b.page.getByRole('button', { name: 'Sign out' }).click()
   await b.page.getByRole('button', { name: 'Sign in' }).waitFor()
-  assert.deepEqual(await b.page.evaluate(async () => [(await indexedDB.databases()).length, Object.keys(JSON.parse(localStorage.getItem('myvault.locked'))).sort()]), [0, ['server', 'username']])
+  assert.deepEqual(await b.page.evaluate(async () => [(await indexedDB.databases()).length, Object.keys(JSON.parse(localStorage.getItem('mysync.session'))).sort()]), [0, ['server', 'username']])
 
   console.log('vault e2e: all checks passed')
 } finally {

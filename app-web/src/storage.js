@@ -1,5 +1,8 @@
 // What this browser remembers: the session, and the encrypted records the
 // core asks to have stored.
+//
+// The session is the whole site's: the notes, the vault and the account page
+// are pages of one site, and signing in to one signs in to all.
 
 const SESSION = 'mysync.session'
 
@@ -11,11 +14,41 @@ export function loadSession() {
   }
 }
 
+// The sign-in this page goes by, to tell its own changes from another page's.
+let mine = loadSession()?.token
+
 export function saveSession(session) {
+  mine = session?.token
   localStorage.setItem(SESSION, JSON.stringify(session))
 }
 
+/**
+ * Calls `changed` when another page of the site signs in or out; a page
+ * hears nothing of what it stores itself.
+ */
+export function watchSession(changed) {
+  addEventListener('storage', (event) => {
+    if (event.key !== SESSION && event.key !== null) return
+    if (loadSession()?.token !== mine) changed()
+  })
+}
+
+// How many changes each app has that the server has not got yet, so that
+// signing out anywhere on the site can say what would be lost.
+const UNSENT = 'mysync.unsent.'
+const unsentKnown = {}
+
+export function setUnsent(app, count) {
+  if (unsentKnown[app] === count) return
+  unsentKnown[app] = count
+  if (count) localStorage.setItem(UNSENT + app, String(count))
+  else localStorage.removeItem(UNSENT + app)
+}
+
+export const unsentIn = (app) => Number(localStorage.getItem(UNSENT + app)) || 0
+
 export function clearSession() {
+  mine = undefined
   localStorage.removeItem(SESSION)
 }
 
