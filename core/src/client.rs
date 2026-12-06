@@ -151,6 +151,21 @@ pub fn registration_open(response: &Response) -> bool {
     response.read::<Value>().is_ok_and(|info| info.get("registration_open") == Some(&Value::Bool(true)))
 }
 
+/// The fewest characters a password may have.
+const PASSWORD_CHARS: usize = 10;
+
+/// What is wrong with a password about to be set, in words fit to show;
+/// `None` when it will do. `repeat` is the password typed a second time.
+pub fn new_password_problem(password: &str, repeat: &str) -> Option<String> {
+    if password != repeat {
+        Some("The two passwords are not the same.".into())
+    } else if password.chars().count() < PASSWORD_CHARS {
+        Some(format!("Use at least {PASSWORD_CHARS} characters; this password protects everything."))
+    } else {
+        None
+    }
+}
+
 /// Creates an account; signing in comes after, as on any other device.
 /// Stretching the password takes a second or two.
 pub fn register_request(server: &str, username: &str, password: &str) -> Result<Request> {
@@ -237,6 +252,36 @@ pub struct Version {
     pub at: i64,
     pub deleted: bool,
     pub note: Option<Note>,
+    /// What this version changed, compared with the one before it, in words.
+    pub what: String,
+}
+
+/// What a version changed. `older` is the version before it: `None` when
+/// there is none, `Some(None)` when that one has no note to compare with.
+fn what_changed(deleted: bool, note: Option<&Note>, older: Option<Option<&Note>>) -> String {
+    let Some(note) = note else {
+        return if deleted { "Deleted" } else { "Cannot be read" }.into();
+    };
+    let older = match older {
+        None => return "Created".into(),
+        Some(None) => return "Restored".into(),
+        Some(Some(older)) => older,
+    };
+    let mut parts = Vec::new();
+    if note.own_title != older.own_title {
+        parts.push("title");
+    }
+    if note.text != older.text {
+        parts.push("text");
+    }
+    if note.tags != older.tags {
+        parts.push("tags");
+    }
+    if parts.is_empty() {
+        "No visible change".into()
+    } else {
+        format!("Changed {}", parts.join(", "))
+    }
 }
 
 impl Session {
@@ -278,7 +323,7 @@ impl Session {
     /// Newest first, as the server gives them.
     pub fn history(&self, replica: &Replica, id: &str, response: &Response) -> Result<Vec<Version>> {
         let revisions: Vec<Revision> = response.read()?;
-        Ok(revisions
+        let mut versions: Vec<Version> = revisions
             .into_iter()
             .map(|revision| Version {
                 rev: revision.rev,
@@ -288,8 +333,14 @@ impl Session {
                     .then(|| replica.decrypt(id, &revision.blob).ok())
                     .flatten()
                     .map(|content| Note::read(id, &content, false)),
+                what: String::new(),
             })
-            .collect())
+            .collect();
+        for at in 0..versions.len() {
+            let older = versions.get(at + 1).map(|older| older.note.as_ref());
+            versions[at].what = what_changed(versions[at].deleted, versions[at].note.as_ref(), older);
+        }
+        Ok(versions)
     }
 
     /// First step of a new password: the account's current parameters.

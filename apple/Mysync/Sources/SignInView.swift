@@ -7,7 +7,11 @@ struct SignInView: View {
     @State private var server = ""
     @State private var username = ""
     @State private var password = ""
+    @State private var again = ""
     @State private var code = ""
+    /// Whether the server takes new accounts; the offer shows only then.
+    @State private var registrationIsOpen = false
+    @State private var registering = false
     @State private var askForCode = false
     @State private var busy = false
     @State private var message = ""
@@ -17,47 +21,117 @@ struct SignInView: View {
         NavigationStack {
             Form {
                 Section {
+                    VStack(spacing: 8) {
+                        Image(systemName: "lock.doc.fill")
+                            .font(.system(size: 52))
+                            .foregroundStyle(Color.mysync)
+                        Text("mysync").font(.largeTitle.bold())
+                        Text("Your notes, encrypted on this device.")
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                    }
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 12)
+                    .listRowBackground(Color.clear)
+                }
+                Section {
                     TextField("Server", text: $server, prompt: Text("sync.example.org"))
                         .keyboardType(.URL)
                         .textContentType(.URL)
                     TextField("Username", text: $username)
                         .textContentType(.username)
                     SecureField("Password", text: $password)
-                        .textContentType(.password)
-                    if askForCode {
+                        .textContentType(registering ? .newPassword : .password)
+                    if registering {
+                        SecureField("Repeat password", text: $again)
+                            .textContentType(.newPassword)
+                    }
+                    if askForCode && !registering {
                         TextField("Code from your authenticator app", text: $code)
                             .keyboardType(.numberPad)
                             .textContentType(.oneTimeCode)
                             .focused($codeFocused)
                     }
                 } footer: {
-                    Text(message.isEmpty ? app.problem : message)
+                    VStack(alignment: .leading, spacing: 8) {
+                        if registering {
+                            Text("Your password encrypts your notes on this device before they are sent. Nobody can reset it for you: if you forget it, your notes cannot be recovered.")
+                        }
+                        let said = message.isEmpty ? app.problem : message
+                        if !said.isEmpty { Text(said).foregroundStyle(.primary) }
+                    }
                 }
                 .textInputAutocapitalization(.never)
                 .autocorrectionDisabled()
-                .onSubmit { if !busy { signIn() } }
+                .onSubmit { if !busy && ready { signIn() } }
 
                 Section {
-                    Button("Sign in", action: signIn)
-                        .disabled(busy || server.isEmpty || username.isEmpty || password.isEmpty)
+                    Button(action: signIn) {
+                        HStack {
+                            if busy { ProgressView().tint(.white) }
+                            Text(registering ? "Create account" : "Sign in").fontWeight(.semibold)
+                        }
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 6)
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .disabled(busy || !ready)
+                    .listRowInsets(EdgeInsets())
+                    .listRowBackground(Color.clear)
+                    .listRowSeparator(.hidden)
+                    if registrationIsOpen {
+                        Button(registering ? "I already have an account" : "Create an account") {
+                            withAnimation { registering.toggle() }
+                            message = ""
+                        }
+                        .font(.subheadline)
+                        .frame(maxWidth: .infinity)
+                        .listRowBackground(Color.clear)
+                        .disabled(busy)
+                    }
                 }
             }
-            .navigationTitle("mysync")
+            .navigationBarHidden(true)
             .onAppear {
                 if server.isEmpty { (server, username) = (app.server, app.username) }
+            }
+            // Offer to create an account only where the server accepts one.
+            .task(id: server) {
+                // Not at every letter of the address.
+                try? await Task.sleep(nanoseconds: 600_000_000)
+                if Task.isCancelled || server.isEmpty { return }
+                let open = registrationOpen(response: await send(registrationRequest(server: server)))
+                if Task.isCancelled { return }
+                withAnimation {
+                    registrationIsOpen = open
+                    if !open { registering = false }
+                }
             }
         }
     }
 
+    private var ready: Bool {
+        !server.isEmpty && !username.isEmpty && !password.isEmpty && (!registering || !again.isEmpty)
+    }
+
     private func signIn() {
+        // What a password must be is the core's to say.
+        if registering, let problem = newPasswordProblem(password: password, repeat: again) {
+            message = problem
+            return
+        }
         busy = true
-        message = "Signing in…"
-        let (server, username, password, code) = (server, username, password, code)
+        message = registering ? "Creating your keys…" : "Signing in…"
+        let (server, username, password, code, registering) = (server, username, password, registering ? "" : code, registering)
         Task {
             defer { busy = false }
             do {
                 // Stretching the password takes a second or two: not on the main thread.
                 let info = try await Task.detached {
+                    if registering {
+                        // Signing in comes after, as on any other device.
+                        try check(response: await send(try registerRequest(server: server, username: username, password: password)))
+                    }
                     let steps = SignIn(server: serverUrl(text: server), username: username)
                     let params = await send(steps.paramsRequest())
                     let login = await send(try steps.loginRequest(password: password, code: code, params: params))

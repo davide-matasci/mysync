@@ -1,29 +1,43 @@
 import MysyncCore
 import SwiftUI
 
-/// One note: its title and its text, the Markdown shown as it is.
+/// One note: its title, its tags and its text, the Markdown shown as it is.
 struct NoteEditorView: View {
     @ObservedObject var notes: NotesModel
     let id: String
+    /// Opens another note, on top of this one.
+    var open: (String) -> Void = { _ in }
 
     // What the fields show. The replica is what counts: every keystroke is
     // written to it, and so to disk, in the same call that changes these.
     @State private var title = ""
     @State private var text = ""
+    @State private var tags: [String] = []
+    @State private var conflict = false
+    @State private var showingHistory = false
+    @State private var linkedFrom: [Note] = []
+    @State private var addingTag = false
+    @State private var newTag = ""
+    @FocusState private var tagFocused: Bool
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
         VStack(spacing: 0) {
+            if conflict { conflictBanner }
             TextField("Title", text: Binding(get: { title }, set: { new in
                 if new == title { return }
                 title = new
                 notes.edit(id, title: new)
-            }))
+            }), axis: .vertical)
+            .autocorrectionDisabled(!notes.settings.typingAssistance)
+            .textInputAutocapitalization(notes.settings.typingAssistance ? .sentences : .never)
             .font(.title2.bold())
             .padding(.horizontal)
-            .padding(.vertical, 8)
+            .padding(.top, 8)
+            tagRow
+            if !linkedFrom.isEmpty { backlinks }
             Divider()
-            MarkdownTextView(text: text) { new in
+            MarkdownTextView(text: text, links: links, assistance: notes.settings.typingAssistance) { new in
                 text = new
                 notes.edit(id, text: new)
             }
@@ -31,7 +45,10 @@ struct NoteEditorView: View {
         .navigationBarTitleDisplayMode(.inline)
         .safeAreaInset(edge: .bottom) { SyncStatus(notes: notes) }
         .toolbar {
-            ToolbarItem(placement: .primaryAction) {
+            ToolbarItemGroup(placement: .primaryAction) {
+                Button { showingHistory = true } label: {
+                    Label("History", systemImage: "clock.arrow.circlepath")
+                }
                 Button(role: .destructive) {
                     notes.trash(id)
                     dismiss()
@@ -40,6 +57,9 @@ struct NoteEditorView: View {
                 }
             }
         }
+        .sheet(isPresented: $showingHistory) {
+            HistoryView(notes: notes, id: id, restored: load)
+        }
         .onAppear(perform: load)
         .onReceive(notes.changedBySync) { ids in
             if ids.contains(id) { load() }
@@ -47,7 +67,120 @@ struct NoteEditorView: View {
         .onReceive(notes.$notes) { _ in
             // Deleted, here or on another device.
             if notes.note(id)?.trashedAt != nil || notes.note(id) == nil { dismiss() }
+            linkedFrom = notes.linkingTo(id)
         }
+    }
+
+    /// The notes that link to this one; a tap opens them.
+    private var backlinks: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 6) {
+                Text("Linked from").font(.footnote).foregroundStyle(.secondary)
+                ForEach(linkedFrom, id: \.id) { other in
+                    Button { open(other.id) } label: { TagChip(text: other.title, systemImage: "arrow.turn.up.left") }
+                        .buttonStyle(.plain)
+                }
+            }
+            .padding(.horizontal)
+            .padding(.bottom, 10)
+        }
+    }
+
+    /// How the editor reaches the other notes.
+    private var links: NoteLinks {
+        NoteLinks(
+            targets: { notes.notes.filter { $0.id != id }.map { ($0.id, $0.untitled && !$0.preview.isEmpty ? String($0.preview.prefix(40)) : $0.title) } },
+            title: { notes.note($0)?.title },
+            create: { notes.create(title: $0) },
+            open: { other in
+                if let note = notes.note(other), note.trashedAt == nil {
+                    open(other)
+                } else {
+                    notes.say("The note this link pointed to has been deleted.")
+                }
+            }
+        )
+    }
+
+    /// The note's tags, each removable, and a way to add one.
+    private var tagRow: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 6) {
+                ForEach(tags, id: \.self) { tag in
+                    Menu {
+                        Button(role: .destructive) { setTags(tags.filter { $0 != tag }) } label: {
+                            Label("Remove tag", systemImage: "minus.circle")
+                        }
+                    } label: {
+                        TagChip(text: "#\(tag)")
+                    }
+                }
+                if addingTag {
+                    TextField("tag", text: $newTag)
+                        .focused($tagFocused)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                        .submitLabel(.done)
+                        .font(.footnote.weight(.medium))
+                        .frame(minWidth: 70)
+                        .fixedSize()
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 5)
+                        .overlay(Capsule().strokeBorder(Color.mysync.opacity(0.5)))
+                        .onSubmit { addTag(newTag) }
+                    // Tags already in use that fit what is typed so far.
+                    ForEach(suggestions, id: \.self) { tag in
+                        Button { addTag(tag) } label: { TagChip(text: "#\(tag)", systemImage: "plus") }
+                            .buttonStyle(.plain)
+                            .opacity(0.75)
+                    }
+                } else {
+                    Button {
+                        addingTag = true
+                        tagFocused = true
+                    } label: {
+                        TagChip(text: tags.isEmpty ? "Add tag" : "Tag", systemImage: "plus")
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .padding(.horizontal)
+            .padding(.vertical, 10)
+        }
+        .onChange(of: tagFocused) { focused in
+            if !focused { addTag(newTag) }
+        }
+    }
+
+    private var suggestions: [String] {
+        let typed = cleanTag(text: newTag)
+        return notes.tags.map(\.tag).filter { !tags.contains($0) && (typed.isEmpty || $0.hasPrefix(typed)) }.prefix(6).map { $0 }
+    }
+
+    private var conflictBanner: some View {
+        Label {
+            Text("**Conflict copy.** This note was changed on two devices at once and the changes could not be combined. This is the version from this device; the other note has the other one. Copy over what you want to keep, then delete this copy.")
+                .font(.footnote)
+        } icon: {
+            Image(systemName: "arrow.triangle.branch")
+        }
+        .padding(12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .foregroundStyle(.orange)
+        .background(Color.orange.opacity(0.12))
+    }
+
+    /// Adds what was typed, in the form the core gives every tag.
+    private func addTag(_ typed: String) {
+        let tag = cleanTag(text: typed)
+        newTag = ""
+        addingTag = false
+        if !tag.isEmpty && !tags.contains(tag) { setTags(tags + [tag]) }
+    }
+
+    private func setTags(_ new: [String]) {
+        notes.setTags(id, new)
+        tags = notes.note(id)?.tags ?? new
     }
 
     /// Shows the note as the replica has it; after a sync that is this
@@ -56,5 +189,8 @@ struct NoteEditorView: View {
         guard let note = notes.note(id) else { return }
         title = note.ownTitle
         text = note.text
+        tags = note.tags
+        conflict = note.conflictOf != nil
+        linkedFrom = notes.linkingTo(id)
     }
 }

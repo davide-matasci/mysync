@@ -6,6 +6,8 @@
 
 pub mod client;
 pub mod crypto;
+pub mod export;
+pub mod import;
 pub mod merge;
 pub mod notes;
 pub mod protocol;
@@ -30,6 +32,9 @@ pub enum Error {
     NoSyncInProgress,
     #[error("no secure random numbers available")]
     Random,
+    /// Why a file cannot be imported, in words fit to show.
+    #[error("{0}")]
+    Import(String),
 }
 
 pub type Result<T> = std::result::Result<T, Error>;

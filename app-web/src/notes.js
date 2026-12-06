@@ -13,11 +13,6 @@ export const describeQuery = (query) => JSON.parse(describe_query(JSON.stringify
 const EDIT_SYNC_DELAY = 1500
 const IDLE_SYNC_INTERVAL = 20000
 
-export const DEFAULT_SETTINGS = {
-  /** Let the browser check spelling, autocorrect and capitalise while typing. */
-  typingAssistance: true,
-}
-
 export class Notes extends EventTarget {
   /** @param {{ session: object, records: object, stored: Array }} options */
   constructor({ session, records, stored }) {
@@ -115,24 +110,13 @@ export class Notes extends EventTarget {
     if (this.replica.update(id, JSON.stringify(fields), Date.now())) this.changed()
   }
 
-  /**
-   * The account's settings: one encrypted item, synced like a note. Should
-   * two devices each have created one, the older is the one that counts.
-   */
-  settingsItem() {
-    const items = JSON.parse(this.replica.list()).filter((item) => item.content.type === 'settings')
-    items.sort((a, b) => a.content.created_at - b.content.created_at || a.id.localeCompare(b.id))
-    return items[0] ?? null
-  }
-
+  /** The account's settings, the same on every device: `{ typingAssistance }`. */
   settings() {
-    return { ...DEFAULT_SETTINGS, ...this.settingsItem()?.content.fields }
+    return JSON.parse(this.replica.settings())
   }
 
   setSetting(name, value) {
-    const item = this.settingsItem()
-    if (item) this.replica.update(item.id, JSON.stringify({ ...item.content.fields, [name]: value }), Date.now())
-    else this.replica.create('settings', JSON.stringify({ [name]: value }), Date.now())
+    this.replica.set_setting(name, JSON.stringify(value), Date.now())
     this.changed()
   }
 
@@ -153,30 +137,19 @@ export class Notes extends EventTarget {
     return id
   }
 
-  /** Where the imported notes came from, one entry each. */
-  sources() {
-    return JSON.parse(this.replica.list()).filter((item) => item.content.type === 'note' && item.content.fields.source).map((item) => item.content.fields.source)
+  /** What importing a backup the core has read would do: `{ headline, facts, fresh, action }`. */
+  importSummary(backup) {
+    return JSON.parse(this.replica.import_summary(backup))
   }
 
   /**
-   * Takes in notes read from another app's export (see import.js). A note
-   * imported before is left alone, so the same file can be imported twice.
-   * Returns how many were added.
+   * Takes in the notes of a backup. A note imported before is left alone, so
+   * the same file can be imported twice. Returns how many were added.
    */
-  importNotes(incoming) {
-    const have = new Map()
-    for (const item of JSON.parse(this.replica.list())) {
-      if (item.content.type === 'note' && item.content.fields.source) have.set(item.content.fields.source, item.id)
-    }
-    // First an empty note each, so that every link has an id to point to.
-    const fresh = incoming.filter((note) => !have.has(note.source))
-    for (const note of fresh) have.set(note.source, this.replica.create('note', '{}', note.createdAt))
-    for (const note of fresh) {
-      const fields = { title: note.title, text: note.text((source) => have.get(source) ?? null), tags: note.tags, source: note.source }
-      this.replica.update(have.get(note.source), JSON.stringify(fields), Math.max(note.updatedAt, note.createdAt))
-    }
-    if (fresh.length) this.changed()
-    return fresh.length
+  importNotes(backup) {
+    const added = this.replica.import_notes(backup)
+    if (added) this.changed()
+    return added
   }
 
   /** Every tag in use, with the number of notes that carry it. */
