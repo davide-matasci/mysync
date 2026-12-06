@@ -13,6 +13,8 @@ use std::collections::BTreeMap;
 const PREVIEW_CHARS: usize = 120;
 const TAG_CHARS: usize = 40;
 const QUERY_DEPTH: usize = 8;
+/// The field a note in the bin carries: when it was put there.
+const TRASHED: &str = "trashed";
 
 /// Tidies a tag as typed: lower case, no leading #, no commas or spaces.
 pub fn clean_tag(text: &str) -> String {
@@ -51,6 +53,8 @@ pub struct Note {
     pub conflict_of: Option<String>,
     /// Not yet on the server.
     pub unsent: bool,
+    /// Set while the note is in the bin: when it was put there.
+    pub trashed_at: Option<i64>,
 }
 
 impl Note {
@@ -86,6 +90,7 @@ impl Note {
             updated_at: content.updated_at,
             conflict_of: content.conflict_of.clone(),
             unsent,
+            trashed_at: content.fields.get(TRASHED).and_then(Value::as_i64),
         }
     }
 
@@ -248,12 +253,54 @@ pub struct View {
 }
 
 impl Replica {
-    /// Every note, the most recently changed first.
+    fn every_note(&self) -> impl Iterator<Item = Note> {
+        self.list().into_iter().filter(|item| item.content.kind == "note").map(|item| Note::of(&item))
+    }
+
+    /// Every note that is not in the bin, the most recently changed first.
+    /// Searches, views, tags and links are about these only.
     pub fn notes(&self) -> Vec<Note> {
-        let mut notes: Vec<Note> =
-            self.list().iter().filter(|item| item.content.kind == "note").map(Note::of).collect();
+        let mut notes: Vec<Note> = self.every_note().filter(|note| note.trashed_at.is_none()).collect();
         notes.sort_by_key(|note| std::cmp::Reverse(note.updated_at));
         notes
+    }
+
+    /// The notes in the bin, the most recently binned first.
+    pub fn bin(&self) -> Vec<Note> {
+        let mut notes: Vec<Note> = self.every_note().filter(|note| note.trashed_at.is_some()).collect();
+        notes.sort_by_key(|note| std::cmp::Reverse(note.trashed_at));
+        notes
+    }
+
+    /// Deleting a note puts it in the bin, on every device; it stays there
+    /// until it is restored or the bin is emptied. A note with nothing in it
+    /// is not worth keeping and goes at once.
+    pub fn trash(&mut self, id: &str, now: i64) -> crate::Result<()> {
+        let item = self.get(id).ok_or_else(|| crate::Error::NotFound(id.into()))?;
+        let note = Note::of(&item);
+        if note.untitled && note.text.trim().is_empty() {
+            return self.delete(id, now);
+        }
+        let mut fields = item.content.fields;
+        fields.insert(TRASHED.into(), now.into());
+        self.update(id, fields, now).map(|_| ())
+    }
+
+    /// Takes a note back out of the bin.
+    pub fn restore(&mut self, id: &str, now: i64) -> crate::Result<()> {
+        let mut fields = self.get(id).ok_or_else(|| crate::Error::NotFound(id.into()))?.content.fields;
+        fields.remove(TRASHED);
+        self.update(id, fields, now).map(|_| ())
+    }
+
+    /// Deletes what is in the bin for good; the only way a note with
+    /// something in it is ever deleted. Returns how many went.
+    pub fn empty_bin(&mut self, now: i64) -> crate::Result<usize> {
+        let bin = self.bin();
+        for note in &bin {
+            self.delete(&note.id, now)?;
+        }
+        Ok(bin.len())
     }
 
     pub fn note(&self, id: &str) -> Option<Note> {
@@ -410,6 +457,37 @@ mod tests {
             serde_json::to_value(tidy).unwrap(),
             json!({ "kind": "group", "op": "and", "not": false, "items": [{ "kind": "cond", "field": "any", "not": false, "value": "x" }] })
         );
+    }
+
+    #[test]
+    fn deleting_goes_through_the_bin() {
+        let mut replica = replica();
+        let kept = add(&mut replica, "note", json!({ "title": "Kept", "text": "x", "tags": ["t"] }), 1);
+        let binned =
+            add(&mut replica, "note", json!({ "title": "Binned", "text": format!("[[{kept}]]"), "tags": ["t"] }), 2);
+        let blank = add(&mut replica, "note", json!({ "title": " ", "text": "\n" }), 3);
+        add(&mut replica, "view", json!({ "name": "v", "query": "{}" }), 4);
+
+        replica.trash(&binned, 10).unwrap();
+        replica.trash(&blank, 11).unwrap();
+        // The blank one is simply gone; the other is in the bin and nowhere else.
+        assert!(replica.note(&blank).is_none());
+        assert_eq!(replica.notes().iter().map(|note| note.id.as_str()).collect::<Vec<_>>(), [kept.as_str()]);
+        assert_eq!(replica.bin().iter().map(|note| note.id.as_str()).collect::<Vec<_>>(), [binned.as_str()]);
+        assert_eq!(replica.note(&binned).unwrap().trashed_at, Some(10));
+        assert_eq!(replica.tags(), [TagCount { tag: "t".into(), count: 1 }]);
+        assert!(replica.linking_to(&kept).is_empty());
+
+        replica.restore(&binned, 20).unwrap();
+        assert!(replica.bin().is_empty());
+        assert_eq!(replica.note(&binned).unwrap().trashed_at, None);
+        assert_eq!(replica.linking_to(&kept).len(), 1);
+
+        replica.trash(&binned, 30).unwrap();
+        assert_eq!(replica.empty_bin(40).unwrap(), 1);
+        assert!(replica.note(&binned).is_none());
+        // Only notes were ever in it.
+        assert_eq!((replica.notes().len(), replica.views().len()), (1, 1));
     }
 
     #[test]

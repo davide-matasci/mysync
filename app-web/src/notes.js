@@ -39,7 +39,30 @@ export class Notes extends EventTarget {
     this.stopped = false
   }
 
-  /** Every note, the most recently changed first. */
+  /** The notes in the bin, the most recently binned first. */
+  bin() {
+    return JSON.parse(this.replica.bin())
+  }
+
+  /** Deleting a note: it goes to the bin, where it stays until restored or the bin is emptied. */
+  trash(id) {
+    this.replica.trash(id, Date.now())
+    this.changed()
+  }
+
+  restore(id) {
+    this.replica.restore(id, Date.now())
+    this.changed()
+  }
+
+  /** Deletes what is in the bin for good. Returns how many notes went. */
+  emptyBin() {
+    const gone = this.replica.empty_bin(Date.now())
+    this.changed()
+    return gone
+  }
+
+  /** Every note that is not in the bin, the most recently changed first. */
   list() {
     return JSON.parse(this.replica.notes())
   }
@@ -141,6 +164,7 @@ export class Notes extends EventTarget {
     return JSON.parse(this.replica.tags())
   }
 
+  /** Deletes an item for good; notes go through `trash` instead. */
   remove(id) {
     this.replica.delete(id, Date.now())
     this.changed()

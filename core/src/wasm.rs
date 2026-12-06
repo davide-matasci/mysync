@@ -189,6 +189,22 @@ impl Replica {
         to_json(&self.0.notes())
     }
 
+    pub fn bin(&self) -> JsResult<String> {
+        to_json(&self.0.bin())
+    }
+
+    pub fn trash(&mut self, id: &str, now: f64) -> JsResult<()> {
+        Ok(self.0.trash(id, now as i64)?)
+    }
+
+    pub fn restore(&mut self, id: &str, now: f64) -> JsResult<()> {
+        Ok(self.0.restore(id, now as i64)?)
+    }
+
+    pub fn empty_bin(&mut self, now: f64) -> JsResult<u32> {
+        Ok(self.0.empty_bin(now as i64)? as u32)
+    }
+
     pub fn note(&self, id: &str) -> JsResult<Option<String>> {
         self.0.note(id).map(|note| to_json(&note)).transpose()
     }
