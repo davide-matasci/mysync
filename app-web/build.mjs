@@ -43,4 +43,6 @@ const page = (await readFile('src/index.html', 'utf8'))
   .replace('href="style.css"', `href="${built('src/style.css')}"`)
   .replace('src="app.js"', `src="${built('src/main.js')}"`)
 await writeFile('dist/index.html', page)
+// What the running app compares itself with, to notice that a newer one is out.
+await writeFile('dist/version.json', JSON.stringify({ build: `${built('src/main.js')} ${built('src/style.css')}` }))
 await cp('src/icon.svg', 'dist/icon.svg')

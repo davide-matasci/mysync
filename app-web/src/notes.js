@@ -283,6 +283,7 @@ function toNote(item) {
     /** The beginning of the text, on one line, for the list. */
     preview: text.replace(/\s+/g, ' ').trim().slice(0, 120),
     tags: Array.isArray(tags) ? tags.filter((tag) => typeof tag === 'string') : [],
+    createdAt: item.content.created_at,
     updatedAt: item.content.updated_at,
     conflictOf: item.content.conflict_of ?? null,
     unsent: item.dirty,
