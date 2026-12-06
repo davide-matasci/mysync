@@ -1,5 +1,7 @@
 name: CI
 
+# Every change reaches main through a pull request; this is the check a pull
+# request has to pass. It runs once more on main after the merge.
 on:
   pull_request:
   push:
@@ -7,7 +9,7 @@ on:
 
 concurrency:
   group: ci-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
   WASM_BINDGEN_VERSION: 0.2.130

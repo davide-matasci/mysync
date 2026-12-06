@@ -81,6 +81,13 @@ starts with. The `Web app` workflow publishes `app-web/dist` to GitHub Pages
 on every change to `main` (see the top of `.github/workflows/web.yml` for the
 one-time setup). The app must be served over HTTPS, or from localhost.
 
+## Changes
+
+`main` only takes pull requests. The `CI` workflow tests each one (`Test`),
+and the `Server` workflow builds the static binary for those that touch the
+server (`Build`). Merging is what publishes: the web app to GitHub Pages, the
+server as a new release.
+
 ## Tests
 
 ```sh
