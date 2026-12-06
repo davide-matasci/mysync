@@ -325,6 +325,9 @@ async function openTasks(session) {
     dialog.append(
       h('header.bar', {}, h('strong', {}, 'Settings'), h('span.spacer'), h('button', { type: 'button', onclick: close }, 'Close')),
       h('div.body', {},
+        h('div.option', {}, h('span', {}, h('strong', {}, 'Export all tasks'), h('span.hint', {}, 'A .json file with every list and task, done ones included, readable without mysync. Keep one somewhere that is not this browser or your server.'))),
+        h('button', { type: 'button', onclick: () => { close(); exportTasks() } }, 'Export…'),
+        h('hr'),
         accountSetting(),
         h('hr'),
         h('p.hint', {}, 'Signed in as ', h('strong', {}, session.username), ' on ', new URL(session.server).host),
@@ -333,6 +336,16 @@ async function openTasks(session) {
     shell.append(dialog)
     dialog.addEventListener('close', close)
     dialog.showModal()
+  }
+
+  function exportTasks() {
+    const json = tasks.exportJson()
+    const { inbox, lists } = JSON.parse(json)
+    const n = lists.reduce((sum, list) => sum + list.tasks.length, inbox.length)
+    const link = h('a', { href: URL.createObjectURL(new Blob([json], { type: 'application/json' })), download: `mytasks-${new Date().toISOString().slice(0, 10)}.json` })
+    link.click()
+    setTimeout(() => URL.revokeObjectURL(link.href), 60000)
+    say(`Exported ${howMany(n)}. The file is not encrypted: keep it somewhere safe.`)
   }
 
   let toastTimer = null

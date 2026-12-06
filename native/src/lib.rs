@@ -885,6 +885,12 @@ impl Replica {
 
     // ---- The tasks ----
 
+    /// Every task that is not in the bin, done or not, as JSON: the inbox,
+    /// then each list with its tasks. Nothing in it is encrypted.
+    pub fn export_tasks_json(&self) -> String {
+        lock(&self.0).export_tasks_json()
+    }
+
     pub fn task(&self, id: String) -> Option<TaskItem> {
         lock(&self.0).task(&id).map(TaskItem::from)
     }

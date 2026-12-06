@@ -114,6 +114,11 @@ export class Tasks extends Synced {
     return saved
   }
 
+  /** Every task that is not in the bin, done or not, as JSON. Nothing in it is encrypted. */
+  exportJson() {
+    return this.replica.export_tasks_json()
+  }
+
   /** Deletes a list; its tasks go to the bin. Returns how many. */
   deleteList(id) {
     const binned = this.replica.delete_task_list(id, Date.now())

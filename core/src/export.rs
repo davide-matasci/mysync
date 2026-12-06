@@ -108,6 +108,11 @@ impl Replica {
     }
 }
 
+/// Milliseconds since 1970 as `2024-06-06T07:08:10.000Z`.
+pub(crate) fn iso(at: i64) -> String {
+    Moment::of(at).iso()
+}
+
 /// A point in time as a calendar says it, in UTC.
 struct Moment {
     year: i64,

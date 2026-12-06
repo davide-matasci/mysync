@@ -271,6 +271,19 @@ try {
     await shot(a.page, '7-phone-lists')
   }
 
+  // All tasks leave as one JSON file, readable without mysync.
+  await b.page.getByRole('button', { name: 'Settings' }).click()
+  await shot(b.page, '8-settings')
+  const [download] = await Promise.all([b.page.waitForEvent('download'), b.page.getByRole('button', { name: 'Export…' }).click()])
+  assert.match(download.suggestedFilename(), /^mytasks-\d{4}-\d\d-\d\d\.json$/)
+  const exported = JSON.parse(readFileSync(await download.path(), 'utf8'))
+  assert.deepEqual([exported.format, exported.version, exported.lists], ['mytasks', 1, []])
+  const inbox = Object.fromEntries(exported.inbox.map((task) => [task.title, task]))
+  assert.deepEqual(Object.keys(inbox).sort(), await b.page.evaluate(() => [...window.mytasks.tasks.tasksIn(''), ...window.mytasks.tasks.doneIn('')].map((task) => task.title).sort()))
+  assert.equal(inbox['Made offline'].done, null)
+  assert.match(inbox['Made offline'].created, /^\d{4}-\d\d-\d\dT[\d:.]+Z$/)
+  await b.page.locator('.toast', { hasText: `Exported ${exported.inbox.length} tasks. The file is not encrypted` }).waitFor()
+
   // Installable: the page names a manifest, and the manifest an icon.
   const manifest = await (await fetch(`${tasksOrigin}manifest.webmanifest`)).json()
   assert.equal(manifest.name, 'mytasks')
