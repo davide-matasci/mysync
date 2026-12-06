@@ -462,6 +462,20 @@ try {
   // Phone-sized screen: list and note are separate views.
   await b.page.setViewportSize({ width: 390, height: 780 })
   if (shots) await b.page.screenshot({ path: join(shots, '4-phone.png') })
+  // A long line in the list is cut short; it does not widen the page past the screen.
+  const phone = await b.page.evaluate(() => {
+    const shell = document.querySelector('.shell')
+    const open = shell.dataset.open
+    shell.dataset.open = 'list'
+    const title = document.querySelector('.notes li .title')
+    const text = title.textContent
+    title.textContent = 'long '.repeat(200)
+    const widths = [document.querySelector('.sidebar').offsetWidth, document.documentElement.scrollWidth]
+    title.textContent = text
+    shell.dataset.open = open
+    return widths
+  })
+  assert.deepEqual(phone, [390, 390])
 
   // A new password signs the other device out; it signs in again with the new one.
   const newPassword = 'a brand new passphrase'
