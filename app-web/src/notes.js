@@ -137,30 +137,19 @@ export class Notes extends EventTarget {
     return id
   }
 
-  /** Where the imported notes came from, one entry each. */
-  sources() {
-    return JSON.parse(this.replica.list()).filter((item) => item.content.type === 'note' && item.content.fields.source).map((item) => item.content.fields.source)
+  /** What importing a backup the core has read would do: `{ headline, facts, fresh, action }`. */
+  importSummary(backup) {
+    return JSON.parse(this.replica.import_summary(backup))
   }
 
   /**
-   * Takes in notes read from another app's export (see import.js). A note
-   * imported before is left alone, so the same file can be imported twice.
-   * Returns how many were added.
+   * Takes in the notes of a backup. A note imported before is left alone, so
+   * the same file can be imported twice. Returns how many were added.
    */
-  importNotes(incoming) {
-    const have = new Map()
-    for (const item of JSON.parse(this.replica.list())) {
-      if (item.content.type === 'note' && item.content.fields.source) have.set(item.content.fields.source, item.id)
-    }
-    // First an empty note each, so that every link has an id to point to.
-    const fresh = incoming.filter((note) => !have.has(note.source))
-    for (const note of fresh) have.set(note.source, this.replica.create('note', '{}', note.createdAt))
-    for (const note of fresh) {
-      const fields = { title: note.title, text: note.text((source) => have.get(source) ?? null), tags: note.tags, source: note.source }
-      this.replica.update(have.get(note.source), JSON.stringify(fields), Math.max(note.updatedAt, note.createdAt))
-    }
-    if (fresh.length) this.changed()
-    return fresh.length
+  importNotes(backup) {
+    const added = this.replica.import_notes(backup)
+    if (added) this.changed()
+    return added
   }
 
   /** Every tag in use, with the number of notes that carry it. */

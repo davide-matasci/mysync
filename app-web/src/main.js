@@ -1,12 +1,11 @@
-import init, { new_password_problem } from './core/mysync_core.js'
+import init, { new_password_problem, read_backup } from './core/mysync_core.js'
 import qrcode from 'qrcode-generator'
 import { changePassword, createAccount, registrationOpen, signIn, endSession, twoStepDisable, twoStepEnable, twoStepOn, twoStepSetup } from './account.js'
-import { serverUrl } from './api.js'
+import { core, serverUrl } from './api.js'
 import { h } from './dom.js'
 import { createEditor } from './editor.js'
 import { Notes, cleanTag, describeQuery } from './notes.js'
 import { createSearchBuilder } from './search.js'
-import { backupText, readStandardNotes, CHECK_TAG } from './import.js'
 import { clearSession, deleteRecords, loadSession, openRecords, saveSession } from './storage.js'
 
 const root = document.getElementById('app')
@@ -475,33 +474,27 @@ async function openNotes(session) {
     shell.append(dialog)
     dialog.addEventListener('close', close)
     dialog.showModal()
-    let found
+    let backup, summary
     try {
-      found = readStandardNotes(await backupText(file), cleanTag)
+      const bytes = new Uint8Array(await file.arrayBuffer())
+      // What the file holds and what would come of it is the core's to say.
+      backup = core(() => read_backup(bytes, Date.now()))
+      summary = notes.importSummary(backup)
     } catch (error) {
       body.replaceChildren(h('p.message', {}, error?.message || String(error)))
       return
     }
-    const { counts } = found
-    const have = new Set(notes.sources())
-    const fresh = found.notes.filter((note) => !have.has(note.source)).length
-    const line = (n, one, many) => `${n} ${n === 1 ? one : many}`
     body.replaceChildren(
-      h('p', {}, h('strong', {}, line(counts.notes, 'note', 'notes')), ` with ${line(counts.tags, 'tag', 'tags')} in this backup.`),
-      h('ul.import-facts', {},
-        fresh < counts.notes && h('li', {}, `${line(counts.notes - fresh, 'is', 'are')} already here from an earlier import and will be left alone.`),
-        counts.converted > 0 && h('li', {}, `${line(counts.converted, 'note', 'notes')} from the block editor will be turned into Markdown.`),
-        counts.toCheck > 0 && h('li', {}, `${line(counts.toCheck, 'note is', 'notes are')} in a format that is not Markdown (rich text, spreadsheet, tasks…). They come over as they are, tagged #${CHECK_TAG}.`),
-        counts.trashed > 0 && h('li', {}, `${line(counts.trashed, 'note', 'notes')} in the trash will be skipped.`),
-        counts.files > 0 && h('li', {}, `${line(counts.files, 'file', 'files')} cannot be imported; mysync has no attachments.`),
-      ),
+      h('p', {}, summary.headline),
+      h('ul.import-facts', {}, summary.facts.map((fact) => h('li', {}, fact))),
       h('p.hint', {}, 'Titles, tags, dates and links between notes are kept. Nothing is changed in Standard Notes.'),
-      h('button.primary', { type: 'button', disabled: !fresh, onclick: () => {
+      h('button.primary', { type: 'button', disabled: !summary.fresh, onclick: () => {
         save()
-        const added = notes.importNotes(found.notes)
+        const added = notes.importNotes(backup)
+        backup.free()
         close()
-        say(`Imported ${line(added, 'note', 'notes')}.`)
-      } }, fresh ? `Import ${line(fresh, 'note', 'notes')}` : 'Nothing new to import'),
+        say(`Imported ${added === 1 ? '1 note' : `${added} notes`}.`)
+      } }, summary.action),
     )
   }
 

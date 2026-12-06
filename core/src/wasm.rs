@@ -61,6 +61,16 @@ pub fn new_password_problem(password: &str, repeat: &str) -> Option<String> {
     client::new_password_problem(password, repeat)
 }
 
+/// What a Standard Notes backup holds, read but not yet imported.
+#[wasm_bindgen]
+pub struct Backup(crate::import::Backup);
+
+/// Reads the backup file the user chose: the text file or the zip around it.
+#[wasm_bindgen]
+pub fn read_backup(file: &[u8], now: f64) -> JsResult<Backup> {
+    crate::import::read_backup(file, now as i64).map(Backup).map_err(|error| fail(error.into()))
+}
+
 /// Fails, with the reason, unless the answer is a good one.
 #[wasm_bindgen]
 pub fn check(response: &str) -> JsResult<()> {
@@ -269,6 +279,16 @@ impl Replica {
 
     pub fn set_setting(&mut self, name: &str, value_json: &str, now: f64) -> JsResult<()> {
         Ok(self.0.set_setting(name, serde_json::from_str(value_json)?, now as i64)?)
+    }
+
+    /// What importing the backup would do, in words: `{ headline, facts, fresh, action }`.
+    pub fn import_summary(&self, backup: &Backup) -> JsResult<String> {
+        to_json(&self.0.import_summary(&backup.0))
+    }
+
+    /// Brings in the notes of the backup that are not here yet; says how many.
+    pub fn import_notes(&mut self, backup: &Backup) -> JsResult<u32> {
+        Ok(self.0.import_notes(&backup.0)? as u32)
     }
 
     /// A zip with one Markdown file per note; nothing in it is encrypted.

@@ -9,7 +9,7 @@
 //! records [`Replica::drain_persist`] hands it, and it carries each
 //! [`Request`] to the server and brings the [`Response`] back.
 
-use mysync_core::{client, crypto, notes, tables};
+use mysync_core::{client, crypto, import, notes, tables};
 use std::sync::{Arc, Mutex, MutexGuard};
 
 uniffi::setup_scaffolding!();
@@ -138,6 +138,17 @@ pub struct SavedView {
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct Settings {
     pub typing_assistance: bool,
+}
+
+/// What importing a backup would do, in words fit to show before it is confirmed.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct ImportSummary {
+    pub headline: String,
+    pub facts: Vec<String>,
+    /// How many notes are not here yet.
+    pub fresh: u32,
+    /// What the button that imports says.
+    pub action: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
@@ -357,6 +368,17 @@ pub fn new_password_problem(password: String, repeat: String) -> Option<String> 
     client::new_password_problem(&password, &repeat)
 }
 
+/// What a Standard Notes backup holds, read but not yet imported.
+#[derive(uniffi::Object)]
+pub struct Backup(import::Backup);
+
+/// Reads the backup file the user chose: the text file or the zip around it.
+/// `now` dates a note that has no date of its own.
+#[uniffi::export]
+pub fn read_backup(file: Vec<u8>, now: i64) -> Result<Arc<Backup>> {
+    Ok(Arc::new(Backup(import::read_backup(&file, now)?)))
+}
+
 #[uniffi::export]
 pub fn check(response: Response) -> Result<()> {
     client::Response::from(response).ok().map(|_| ()).map_err(MysyncError::from)
@@ -467,6 +489,24 @@ impl Replica {
     /// Whether the device may check spelling, correct and capitalise while typing.
     pub fn set_typing_assistance(&self, on: bool, now: i64) -> Result<()> {
         Ok(lock(&self.0).set_setting("typingAssistance", on.into(), now)?)
+    }
+
+    /// What importing the backup would do, in words.
+    pub fn import_summary(&self, backup: &Backup) -> ImportSummary {
+        let summary = lock(&self.0).import_summary(&backup.0);
+        ImportSummary {
+            headline: summary.headline,
+            facts: summary.facts,
+            fresh: summary.fresh as u32,
+            action: summary.action,
+        }
+    }
+
+    /// Brings in the notes of the backup that are not here yet, with their
+    /// titles, tags, dates and links; a note imported before is left alone.
+    /// Says how many came.
+    pub fn import_notes(&self, backup: &Backup) -> Result<u32> {
+        Ok(lock(&self.0).import_notes(&backup.0)? as u32)
     }
 
     /// A zip with one Markdown file per note that is not in the bin, readable
