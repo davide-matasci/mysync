@@ -4,3 +4,6 @@ node_modules
 /app-web/src/core
 *.sqlite
 *.sqlite-*
+/apple/MysyncCore/MysyncCoreFFI.xcframework
+/apple/MysyncCore/Sources/MysyncCore/Generated.swift
+/apple/MysyncCore/.build
