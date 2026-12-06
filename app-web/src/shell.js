@@ -13,6 +13,9 @@ export const show = (...content) => root.replaceChildren(...content)
 
 // What to say on the screen that follows a reload.
 const noticeKey = (app) => `${app}.notice`
+// The name the user reads. The notes app is "mynotes"; what it stores in the
+// browser keeps the name it has always had, "mysync", so nothing is orphaned.
+const shown = (app) => (app === 'mysync' ? 'mynotes' : app)
 
 function takeNotice(app) {
   const notice = sessionStorage.getItem(noticeKey(app)) || ''
@@ -39,7 +42,7 @@ export function startApp({ app, open, signIn, before = () => {} }) {
     else await signIn(session, takeNotice(app))
   }
   start().catch((error) => {
-    show(h('div.signin', {}, h('h1', {}, app), h('p.message', {}, `The app could not start: ${error?.message || error}`)))
+    show(h('div.signin', {}, h('h1', {}, shown(app)), h('p.message', {}, `The app could not start: ${error?.message || error}`)))
   })
 }
 
@@ -79,7 +82,7 @@ export function statusButton(model) {
 
 /** Another tab took the account over: this one stops and says so. */
 export function showTakenOver(app) {
-  show(h('div.signin', {}, h('h1', {}, app), h('p', {}, `${app} was opened in another tab, which has taken over.`), h('button.primary', { type: 'button', onclick: () => location.reload() }, 'Use it here')))
+  show(h('div.signin', {}, h('h1', {}, shown(app)), h('p', {}, `${shown(app)} was opened in another tab, which has taken over.`), h('button.primary', { type: 'button', onclick: () => location.reload() }, 'Use it here')))
 }
 
 /**

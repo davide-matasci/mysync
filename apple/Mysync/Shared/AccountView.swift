@@ -122,7 +122,7 @@ struct AccountView: View {
                         .foregroundStyle(.red)
                 }
             } footer: {
-                Text("Signed in as \(info.username) on \(URL(string: info.server)?.host ?? info.server). The mysync, myvault and mytasks apps on this device share this sign-in.")
+                Text("Signed in as \(info.username) on \(URL(string: info.server)?.host ?? info.server). The mynotes, myvault and mytasks apps on this device share this sign-in.")
             }
         }
         .navigationTitle("Account")
