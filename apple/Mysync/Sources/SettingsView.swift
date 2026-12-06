@@ -99,7 +99,7 @@ struct SettingsView: View {
                             .foregroundStyle(.red)
                     }
                 } footer: {
-                    Text("Signed in as \(notes.info.username) on \(URL(string: notes.info.server)?.host ?? notes.info.server)")
+                    Text("Signed in as \(notes.info.username) on \(URL(string: notes.info.server)?.host ?? notes.info.server). The myvault app on this device shares this sign-in: signing out here signs it out too.")
                 }
             }
             .navigationTitle("Settings")

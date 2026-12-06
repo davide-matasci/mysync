@@ -13,7 +13,10 @@ struct MysyncApp: App {
                     NoteListView(notes: notes, signOut: app.signOut)
                         .transition(.opacity)
                 } else {
-                    SignInView(app: app)
+                    SignInView(
+                        systemImage: "lock.doc.fill", name: "mysync", tagline: "Your notes, encrypted on this device.",
+                        problem: app.problem, lastServer: app.server, lastUsername: app.username, signedIn: app.signedIn
+                    )
                         .transition(.opacity)
                 }
             }
@@ -22,7 +25,12 @@ struct MysyncApp: App {
         }
         // Sync when the app comes to the front, and for as long as it stays there.
         .onChange(of: phase) { phase in
-            if phase == .active { app.notes?.start() } else { app.notes?.stop() }
+            if phase == .active {
+                app.cameToFront()
+                app.notes?.start()
+            } else {
+                app.notes?.stop()
+            }
         }
     }
 }
@@ -68,6 +76,25 @@ final class AppModel: ObservableObject {
         self.notes = nil
     }
 
+    /// The vault app shares the session: it may have signed in or out since
+    /// this app was last in front.
+    func cameToFront() {
+        let kept = Keychain.load()
+        if let notes {
+            if let kept, kept.token == notes.info.token, kept.username == notes.info.username, kept.server == notes.info.server { return }
+            // Signed out over there, or signed in anew. The notes stay on
+            // this device, unsent changes included; without the key nobody
+            // can read them.
+            notes.stop()
+            (server, username) = (notes.info.server, notes.info.username)
+            problem = "Please sign in again."
+            self.notes = nil
+        }
+        guard let kept, !kept.token.isEmpty else { return }
+        (server, username) = (kept.server, kept.username)
+        if (try? open(kept)) != nil { problem = "" }
+    }
+
     private func open(_ info: SessionInfo) throws {
         let notes = try NotesModel(info: info)
         notes.sessionEnded = { [weak self] in self?.sessionEnded(info) }
@@ -83,10 +110,4 @@ final class AppModel: ObservableObject {
         problem = "Please sign in again."
         notes = nil
     }
-}
-
-/// An error in words fit to show; the core's own are already that.
-func words(_ error: Error) -> String {
-    if case let MysyncError.Failed(_, message, _, _, _) = error { return message }
-    return error.localizedDescription
 }
