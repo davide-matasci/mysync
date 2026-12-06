@@ -12,7 +12,7 @@ shapes everything else: **an edit is never silently lost.**
 | --- | --- |
 | `core/` | Rust. The data model, the encryption and the sync rules. Used unchanged by the browser (as WebAssembly), by the server's tests, and later by native apps. |
 | `server/` | Rust. Accounts and an append-only store of encrypted items (SQLite), in one binary. Runs on your own machine. |
-| `app-web/` | The browser app: a thin JavaScript interface over `core`, with a Markdown editor (CodeMirror). Static files, hosted anywhere (GitHub Pages, for one). |
+| `app-web/` | The browser apps: thin JavaScript interfaces over `core`. The notes app, with a Markdown editor (CodeMirror), and the password vault (`app-web/src/vault`). Static files, hosted anywhere (GitHub Pages, for one). |
 
 ## How it works
 
@@ -64,8 +64,9 @@ MYSYNC_DATA=./mysync.sqlite target/release/mysync
 Settings are environment variables; `mysync --help` lists them. By default
 only the first account can be created; after that, registration is closed.
 Put the server behind a reverse proxy that provides HTTPS. Set
-`MYSYNC_ORIGINS` to the address the web app is served from, so that no other
-site's pages can talk to the API from a browser.
+`MYSYNC_ORIGINS` to the address the web app is served from (the notes app's
+and the vault's, with a comma between them), so that no other site's pages
+can talk to the API from a browser.
 
 The `Server` workflow builds a static Linux binary on every change to `main`
 and publishes it under Releases.
@@ -73,19 +74,30 @@ and publishes it under Releases.
 **Web app.** Static files:
 
 ```sh
-MYSYNC_SERVER=https://sync.example.org sh scripts/build-web.sh   # -> app-web/dist
+MYSYNC_SERVER=https://sync.example.org sh scripts/build-web.sh   # -> app-web/dist and app-web/dist-vault
 ```
 
-`MYSYNC_SERVER` is optional; it is the server address the sign-in screen
-starts with. The `Web app` workflow publishes `app-web/dist` to GitHub Pages
-on every change to `main` (see the top of `.github/workflows/web.yml` for the
-one-time setup). The app must be served over HTTPS, or from localhost.
+`MYSYNC_SERVER` is optional; it is the server address the sign-in screens
+start with. An app must be served over HTTPS, or from localhost.
+
+**Password vault.** `app-web/dist-vault` is a second web app, built by the
+same command and hosted the same way at an address of its own. It keeps
+logins (username, password, website, the key for one-time codes, notes) in
+the same account as the notes: same server, same password, same encryption.
+The notes apps do not show logins and the vault does not show notes. Unlike
+the notes app, the vault keeps no key in the browser: it asks for the
+password whenever it is opened and locks after five minutes without use.
+
+**Publishing.** On every change to `main`, the `Web app` workflow pushes
+each app's built files to a repository of its own, whose GitHub Pages site
+serves them (see the top of `.github/workflows/web.yml` for the one-time
+setup).
 
 ## Changes
 
 `main` only takes pull requests. The `CI` workflow tests each one (`Test`),
 and the `Server` workflow builds the static binary for those that touch the
-server (`Build`). Merging is what publishes: the web app to GitHub Pages, the
+server (`Build`). Merging is what publishes: the web apps to GitHub Pages, the
 server as a new release.
 
 ## Tests
@@ -93,6 +105,7 @@ server as a new release.
 ```sh
 cargo test                            # core rules, server, randomised multi-device runs
 node app-web/test/e2e.mjs             # two browsers, web app and server on separate origins
+node app-web/test/vault-e2e.mjs       # the password vault, beside the notes app
 ```
 
 `server/tests/no_data_loss.rs` drives three devices through hundreds of random

@@ -14,7 +14,7 @@ const PREVIEW_CHARS: usize = 120;
 const TAG_CHARS: usize = 40;
 const QUERY_DEPTH: usize = 8;
 /// The field a note in the bin carries: when it was put there.
-const TRASHED: &str = "trashed";
+pub(crate) const TRASHED: &str = "trashed";
 
 /// Tidies a tag as typed: lower case, no leading #, no commas or spaces.
 pub fn clean_tag(text: &str) -> String {

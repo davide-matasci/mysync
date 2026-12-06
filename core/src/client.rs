@@ -8,6 +8,7 @@
 use crate::crypto::{self, KdfParams};
 use crate::notes::Note;
 use crate::protocol::{LoginRequest, LoginResponse, PasswordRequest, RegisterRequest, Revision, SyncResponse};
+use crate::vault::{self, Login};
 use crate::{Replica, SyncOutcome};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -186,11 +187,12 @@ pub struct SignIn {
     server: String,
     username: String,
     wrap_key: Option<crypto::Key>,
+    kdf: Option<crypto::KdfParams>,
 }
 
 impl SignIn {
     pub fn new(server: &str, username: &str) -> SignIn {
-        SignIn { server: server_url(server), username: tidy_username(username), wrap_key: None }
+        SignIn { server: server_url(server), username: tidy_username(username), wrap_key: None, kdf: None }
     }
 
     pub fn params_request(&self) -> Request {
@@ -201,8 +203,10 @@ impl SignIn {
     /// missing, the answer is a failure with `code_required`. Stretching the
     /// password takes a second or two.
     pub fn login_request(&mut self, password: &str, code: &str, params: &Response) -> Result<Request> {
-        let keys = crypto::derive_password_keys(password, &params.read()?)?;
+        let kdf: crypto::KdfParams = params.read()?;
+        let keys = crypto::derive_password_keys(password, &kdf)?;
         self.wrap_key = Some(keys.wrap_key);
+        self.kdf = Some(kdf);
         let code = code.trim();
         let login = LoginRequest {
             username: self.username.clone(),
@@ -222,6 +226,55 @@ impl SignIn {
             token: login.token,
             master_key: crypto::encode(&master_key),
         })
+    }
+}
+
+impl SignIn {
+    /// The same sign-in with the key put away, for an app that locks: what
+    /// it keeps between runs in place of the session.
+    pub fn locked(&self, login: &Response) -> Result<Locked> {
+        let login: LoginResponse = login.read()?;
+        let kdf = self.kdf.clone().ok_or(crate::Error::Invalid("not signing in".into()))?;
+        Ok(Locked {
+            server: self.server.clone(),
+            username: self.username.clone(),
+            token: login.token,
+            kdf,
+            wrapped_master_key: login.wrapped_master_key,
+        })
+    }
+}
+
+/// A device that is signed in and locked: everything a session has except
+/// the key, which only the password gives back. Nothing here can read a
+/// note or a login, so an app that locks may keep it where it keeps the rest.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Locked {
+    pub server: String,
+    pub username: String,
+    pub token: String,
+    pub kdf: crypto::KdfParams,
+    pub wrapped_master_key: String,
+}
+
+impl Locked {
+    /// Unlocks with the password, without asking the server. Stretching the
+    /// password takes a second or two. A wrong password fails.
+    pub fn unlock(&self, password: &str) -> Result<Session> {
+        let keys = crypto::derive_password_keys(password, &self.kdf)?;
+        let master_key = crypto::unwrap_master_key(&keys.wrap_key, &self.wrapped_master_key)?;
+        Ok(Session {
+            server: self.server.clone(),
+            username: self.username.clone(),
+            token: self.token.clone(),
+            master_key: crypto::encode(&master_key),
+        })
+    }
+
+    /// Tells the server the session is over, for signing out while locked.
+    pub fn logout_request(&self) -> Request {
+        Request { method: "POST", token: Some(self.token.clone()), ..Request::get(&self.server, "/v1/logout") }
     }
 }
 
@@ -253,6 +306,16 @@ pub struct Version {
     pub deleted: bool,
     pub note: Option<Note>,
     /// What this version changed, compared with the one before it, in words.
+    pub what: String,
+}
+
+/// One version of a login the server has; as [`Version`] is for a note.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct LoginVersion {
+    pub rev: u64,
+    pub at: i64,
+    pub deleted: bool,
+    pub login: Option<Login>,
     pub what: String,
 }
 
@@ -343,6 +406,30 @@ impl Session {
         Ok(versions)
     }
 
+    /// Every version of a login the server has, newest first; the request is
+    /// the one for a note's history.
+    pub fn login_history(&self, replica: &Replica, id: &str, response: &Response) -> Result<Vec<LoginVersion>> {
+        let revisions: Vec<Revision> = response.read()?;
+        let mut versions: Vec<LoginVersion> = revisions
+            .into_iter()
+            .map(|revision| LoginVersion {
+                rev: revision.rev,
+                at: revision.created_at,
+                deleted: revision.deleted,
+                login: (!revision.deleted)
+                    .then(|| replica.decrypt(id, &revision.blob).ok())
+                    .flatten()
+                    .map(|content| Login::read(id, &content, false)),
+                what: String::new(),
+            })
+            .collect();
+        for at in 0..versions.len() {
+            let older = versions.get(at + 1).map(|older| older.login.as_ref());
+            versions[at].what = vault::what_changed(versions[at].deleted, versions[at].login.as_ref(), older);
+        }
+        Ok(versions)
+    }
+
     /// First step of a new password: the account's current parameters.
     pub fn password_params_request(&self) -> Request {
         params_request(&self.server, &self.username)
@@ -416,6 +503,24 @@ mod tests {
             token: "t".into(),
             master_key: crypto::encode(&[7; 32]),
         }
+    }
+
+    #[test]
+    fn a_locked_sign_in_opens_with_the_password_only() {
+        let kdf = KdfParams::generate().unwrap();
+        let master_key = crypto::generate_key().unwrap();
+        let keys = crypto::derive_password_keys("correct horse", &kdf).unwrap();
+        let wrapped = crypto::wrap_master_key(&keys.wrap_key, &master_key).unwrap();
+        let mut steps = SignIn::new("sync.example.org", "Ann");
+        assert!(steps.locked(&answer(200, "{}")).is_err(), "not before the password was given");
+        steps.login_request("correct horse", "", &answer(200, &serde_json::to_string(&kdf).unwrap())).unwrap();
+        let login = answer(200, &json!({ "token": "t", "wrapped_master_key": wrapped }).to_string());
+        let locked = steps.locked(&login).unwrap();
+        let kept = serde_json::to_string(&locked).unwrap();
+        assert!(!kept.contains(&crypto::encode(&master_key)), "the key is not in what is kept");
+        let locked: Locked = serde_json::from_str(&kept).unwrap();
+        assert_eq!(locked.unlock("correct horse").unwrap(), steps.session(&login).unwrap());
+        assert_eq!(locked.unlock("wrong horse").unwrap_err().message, "Wrong password or damaged data.");
     }
 
     #[test]

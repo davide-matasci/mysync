@@ -1,0 +1,36 @@
+@import '../style.css';
+
+textarea { font: inherit; color: inherit; border: 1px solid var(--line); background: var(--bg); border-radius: 8px; padding: 0.5rem 0.7rem; min-width: 0; resize: vertical; }
+.sidebar .bar input[type='search'] { flex: 1; padding: 0.4rem 0.7rem; }
+.sidebar footer .link { text-decoration: none; }
+
+.login { flex: 1; min-height: 0; overflow-y: auto; }
+.login > * { width: 100%; max-width: 40rem; margin: 0 auto; padding: 1rem; }
+.login h2 { margin: 0 auto; padding-bottom: 0.2rem; font-size: 1.6rem; letter-spacing: -0.01em; overflow-wrap: anywhere; }
+.login .when { margin: 0 auto; padding-top: 0; font-size: 0.85rem; color: var(--muted); }
+.rows { display: flex; flex-direction: column; gap: 0.6rem; }
+.row { display: flex; align-items: center; gap: 0.5rem; border: 1px solid var(--line); border-radius: 10px; padding: 0.55rem 0.75rem; background: var(--panel); }
+.row .cell { display: flex; flex-direction: column; flex: 1; min-width: 0; }
+.row .label { font-size: 0.75rem; font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase; color: var(--muted); }
+.row .value { overflow-wrap: anywhere; white-space: pre-wrap; }
+.row .value.secret-text, .row .value.code { font-family: var(--mono); align-self: stretch; letter-spacing: 0.03em; user-select: all; }
+.row .value.code { font-size: 1.25rem; letter-spacing: 0.08em; }
+.row a { color: var(--accent); }
+.row button { flex-shrink: 0; padding: 0.3rem 0.7rem; font-size: 0.85rem; background: var(--bg); }
+.row .left { font-size: 0.8rem; color: var(--muted); font-variant-numeric: tabular-nums; min-width: 2.2rem; text-align: right; }
+
+form.edit { display: flex; flex-direction: column; gap: 0.8rem; }
+form.edit label { display: flex; flex-direction: column; gap: 0.25rem; font-size: 0.9rem; color: var(--muted); }
+form.edit input, form.edit textarea { font-size: 1rem; color: var(--text); }
+form.edit .secret-input { font-family: var(--mono); }
+form.edit .with-button { display: flex; gap: 0.5rem; }
+form.edit .with-button input { flex: 1; }
+form.edit .make { display: flex; flex-wrap: wrap; align-items: center; gap: 0.4rem 0.9rem; font-size: 0.85rem; color: var(--muted); }
+form.edit .make label { flex-direction: row; align-items: center; gap: 0.3rem; font-size: inherit; }
+form.edit .make input[type='number'] { width: 4.2rem; padding: 0.2rem 0.4rem; font-size: 0.9rem; }
+form.edit .make input[type='checkbox'] { accent-color: var(--accent); }
+form.edit .actions { display: flex; gap: 0.5rem; justify-content: flex-end; }
+
+.preview .rows { margin-top: 0.6rem; }
+.signin .who { color: var(--muted); font-size: 0.9rem; margin: 0; }
+.signin .link { align-self: flex-start; font-size: 0.9rem; }

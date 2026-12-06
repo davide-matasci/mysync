@@ -13,6 +13,7 @@ pub mod notes;
 pub mod protocol;
 pub mod replica;
 pub mod tables;
+pub mod vault;
 #[cfg(target_arch = "wasm32")]
 mod wasm;
 
@@ -35,6 +36,9 @@ pub enum Error {
     /// Why a file cannot be imported, in words fit to show.
     #[error("{0}")]
     Import(String),
+    /// Why something that was typed is not taken, in words fit to show.
+    #[error("{0}")]
+    Refused(String),
 }
 
 pub type Result<T> = std::result::Result<T, Error>;

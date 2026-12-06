@@ -18,10 +18,10 @@ As root on myos:
 
 ```sh
 A=/data/alpine
-R=https://raw.githubusercontent.com/davide-matasci/mysync/main/server/deploy
+R=https://raw.githubusercontent.com/my2791/mysync/main/server/deploy
 mkdir -p $A/opt/mysync $A/var/lib/mysync
 cd $A/opt/mysync
-curl -fLO https://github.com/davide-matasci/mysync/releases/latest/download/mysync-linux-x86_64
+curl -fLO https://github.com/my2791/mysync/releases/latest/download/mysync-linux-x86_64
 mv mysync-linux-x86_64 mysync && chmod +x mysync
 curl -fLO $R/run.sh && curl -fLO $R/update.sh
 cat > $A/var/lib/mysync/env <<'EOF'

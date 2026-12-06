@@ -7,6 +7,7 @@ import { createEditor } from './editor.js'
 import { Notes, cleanTag, describeQuery } from './notes.js'
 import { createSearchBuilder } from './search.js'
 import { clearSession, deleteRecords, loadSession, openRecords, saveSession } from './storage.js'
+import { claimTab, releaseTab } from './tab.js'
 
 const root = document.getElementById('app')
 
@@ -108,20 +109,6 @@ async function showSignIn(last, notice = '') {
 function codeInput() {
   return h('input', { type: 'text', name: 'code', inputmode: 'numeric', autocomplete: 'one-time-code', maxlength: '7', placeholder: '123456', autocapitalize: 'none', spellcheck: 'false' })
 }
-
-/** Only one tab works on the notes at a time; the newest one takes over. */
-function claimTab(session, onLost) {
-  if (!navigator.locks) return
-  const mine = ++tabClaim
-  navigator.locks
-    .request(`mysync:${session.username}@${session.server}`, { steal: true }, () => new Promise(() => {}))
-    // Signing in again in this same tab takes the lock from its own earlier
-    // claim; only a claim that is still this tab's latest has lost to another tab.
-    .catch(() => mine === tabClaim && onLost())
-}
-let tabClaim = 0
-/** This tab no longer works on the notes (signed out); losing the lock means nothing now. */
-const releaseTab = () => { tabClaim += 1 }
 
 async function openNotes(session) {
   // Asks the browser not to clear the notes kept here when it runs short of space.

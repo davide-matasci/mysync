@@ -7,6 +7,7 @@ use crate::crypto;
 use crate::merge::Fields;
 use crate::notes::{self, Query};
 use crate::tables;
+use crate::vault;
 use serde::Serialize;
 use serde_json::json;
 use wasm_bindgen::prelude::*;
@@ -99,6 +100,46 @@ impl SignIn {
     pub fn session(&self, login: &str) -> JsResult<String> {
         sent(self.0.session(&answer(login)?))
     }
+
+    /// The sign-in with the key put away, for an app that locks to keep.
+    pub fn locked(&self, login: &str) -> JsResult<String> {
+        sent(self.0.locked(&answer(login)?))
+    }
+}
+
+/// Opens a locked sign-in with the password; the answer is the session.
+#[wasm_bindgen]
+pub fn unlock(locked_json: &str, password: &str) -> JsResult<String> {
+    let locked: client::Locked = serde_json::from_str(locked_json)?;
+    sent(locked.unlock(password))
+}
+
+/// The request that signs a locked sign-in out.
+#[wasm_bindgen]
+pub fn locked_logout_request(locked_json: &str) -> JsResult<String> {
+    let locked: client::Locked = serde_json::from_str(locked_json)?;
+    to_json(&locked.logout_request())
+}
+
+/// A random password; `options_json` is `{ length, upper, digits, symbols }`.
+#[wasm_bindgen]
+pub fn generate_password(options_json: &str) -> JsResult<String> {
+    Ok(vault::generate_password(&serde_json::from_str(options_json)?)?)
+}
+
+/// The one-time code for a login's key right now: `{ code, secondsLeft, period }`.
+#[wasm_bindgen]
+pub fn totp_code(key: &str, now: f64) -> JsResult<Option<String>> {
+    vault::totp_code(key, now as i64).map(|code| to_json(&code)).transpose()
+}
+
+/// The logins of another password manager's file, read but not yet imported.
+#[wasm_bindgen]
+pub struct LoginFile(vault::LoginFile);
+
+#[wasm_bindgen]
+pub fn read_logins(file: &[u8]) -> JsResult<LoginFile> {
+    vault::read_logins(file).map(LoginFile).map_err(|error| fail(error.into()))
 }
 
 #[wasm_bindgen]
@@ -129,6 +170,11 @@ impl Session {
 
     pub fn history(&self, replica: &Replica, id: &str, response: &str) -> JsResult<String> {
         sent(self.0.history(&replica.0, id, &answer(response)?))
+    }
+
+    /// Every version of a login the server has; the request is `history_request`.
+    pub fn login_history(&self, replica: &Replica, id: &str, response: &str) -> JsResult<String> {
+        sent(self.0.login_history(&replica.0, id, &answer(response)?))
     }
 
     pub fn password_params_request(&self) -> JsResult<String> {
@@ -294,6 +340,64 @@ impl Replica {
     /// A zip with one Markdown file per note; nothing in it is encrypted.
     pub fn export_zip(&self) -> Vec<u8> {
         self.0.export_zip()
+    }
+
+    pub fn logins(&self) -> JsResult<String> {
+        to_json(&self.0.logins())
+    }
+
+    pub fn login_bin(&self) -> JsResult<String> {
+        to_json(&self.0.login_bin())
+    }
+
+    pub fn login(&self, id: &str) -> JsResult<Option<String>> {
+        self.0.login(id).map(|login| to_json(&login)).transpose()
+    }
+
+    /// The logins a search finds.
+    pub fn find_logins(&self, text: &str) -> JsResult<String> {
+        to_json(&self.0.find_logins(text))
+    }
+
+    /// Writes a login, a new one when `id` is empty; `typed_json` is
+    /// `{ name, username, password, url, totp, notes }`. Says which login it is.
+    pub fn save_login(&mut self, id: &str, typed_json: &str, now: f64) -> JsResult<String> {
+        let typed = serde_json::from_str(typed_json)?;
+        self.0.save_login((!id.is_empty()).then_some(id), &typed, now as i64).map_err(|error| fail(error.into()))
+    }
+
+    pub fn trash_login(&mut self, id: &str, now: f64) -> JsResult<()> {
+        Ok(self.0.trash_login(id, now as i64)?)
+    }
+
+    pub fn restore_login(&mut self, id: &str, now: f64) -> JsResult<()> {
+        Ok(self.0.restore_login(id, now as i64)?)
+    }
+
+    pub fn empty_login_bin(&mut self, now: f64) -> JsResult<u32> {
+        Ok(self.0.empty_login_bin(now as i64)? as u32)
+    }
+
+    /// Puts a login back the way a version from its history had it;
+    /// `version_json` is that version's `login`.
+    pub fn revert_login(&mut self, id: &str, version_json: &str, now: f64) -> JsResult<()> {
+        let typed = serde_json::from_str(version_json)?;
+        self.0.save_login(Some(id), &typed, now as i64).map(|_| ()).map_err(|error| fail(error.into()))
+    }
+
+    /// What importing the file would do, in words: `{ headline, facts, fresh, action }`.
+    pub fn login_import_summary(&self, file: &LoginFile) -> JsResult<String> {
+        to_json(&self.0.login_import_summary(&file.0))
+    }
+
+    /// Brings in the logins of the file that are not here yet; says how many.
+    pub fn import_logins(&mut self, file: &LoginFile, now: f64) -> JsResult<u32> {
+        Ok(self.0.import_logins(&file.0, now as i64)? as u32)
+    }
+
+    /// Every login as a CSV file; nothing in it is encrypted.
+    pub fn export_logins_csv(&self) -> String {
+        self.0.export_logins_csv()
     }
 
     pub fn linking_to(&self, id: &str) -> JsResult<String> {
