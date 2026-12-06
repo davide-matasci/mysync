@@ -5,6 +5,8 @@ import SwiftUI
 struct NoteEditorView: View {
     @ObservedObject var notes: NotesModel
     let id: String
+    /// Takes this note off the screen: it was deleted, here or elsewhere.
+    var close: () -> Void = {}
     /// Opens another note, on top of this one.
     var open: (String) -> Void = { _ in }
 
@@ -19,7 +21,6 @@ struct NoteEditorView: View {
     @State private var addingTag = false
     @State private var newTag = ""
     @FocusState private var tagFocused: Bool
-    @Environment(\.dismiss) private var dismiss
 
     var body: some View {
         VStack(spacing: 0) {
@@ -42,6 +43,9 @@ struct NoteEditorView: View {
                 notes.edit(id, text: new)
             }
         }
+        // Lines stay short enough to read on a wide screen.
+        .frame(maxWidth: 780)
+        .frame(maxWidth: .infinity)
         .navigationBarTitleDisplayMode(.inline)
         .safeAreaInset(edge: .bottom) { SyncStatus(notes: notes) }
         .toolbar {
@@ -51,7 +55,7 @@ struct NoteEditorView: View {
                 }
                 Button(role: .destructive) {
                     notes.trash(id)
-                    dismiss()
+                    close()
                 } label: {
                     Label("Delete", systemImage: "trash")
                 }
@@ -66,7 +70,7 @@ struct NoteEditorView: View {
         }
         .onReceive(notes.$notes) { _ in
             // Deleted, here or on another device.
-            if notes.note(id)?.trashedAt != nil || notes.note(id) == nil { dismiss() }
+            if notes.note(id)?.trashedAt != nil || notes.note(id) == nil { close() }
             linkedFrom = notes.linkingTo(id)
         }
     }
