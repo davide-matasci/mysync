@@ -6,6 +6,7 @@ import SQLite3
 /// encrypted, in one SQLite file per account.
 final class RecordStore: @unchecked Sendable {
     private var db: OpaquePointer?
+    private let file: URL
     /// One batch at a time, in the order the core drained them.
     private let lock = NSLock()
     /// Drained from the core and not yet on disk: kept if a write fails, so
@@ -17,7 +18,7 @@ final class RecordStore: @unchecked Sendable {
         let host = URL(string: server)?.host ?? server
         let port = URL(string: server)?.port.map { "_\($0)" } ?? ""
         let name = "\(username)@\(host)\(port)".replacingOccurrences(of: "/", with: "_").replacingOccurrences(of: ":", with: "_")
-        let file = folder.appendingPathComponent("\(name).sqlite")
+        file = folder.appendingPathComponent("\(name).sqlite")
         guard sqlite3_open_v2(file.path, &db, SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE | SQLITE_OPEN_FULLMUTEX, nil) == SQLITE_OK else {
             throw failure()
         }
@@ -68,6 +69,19 @@ final class RecordStore: @unchecked Sendable {
         } catch {
             sqlite3_exec(db, "ROLLBACK", nil, nil, nil)
             throw error
+        }
+    }
+
+    /// Signing out: removes this account's notes from the device. A write
+    /// that comes after fails; it does not bring the file back.
+    func erase() {
+        lock.lock()
+        defer { lock.unlock() }
+        sqlite3_close_v2(db)
+        db = nil
+        waiting = []
+        for suffix in ["", "-wal", "-shm"] {
+            try? FileManager.default.removeItem(atPath: file.path + suffix)
         }
     }
 

@@ -3,6 +3,8 @@ import SwiftUI
 
 struct NoteListView: View {
     @ObservedObject var notes: NotesModel
+    let signOut: () -> Void
+    @State private var confirmingSignOut = false
     @State private var open: [String] = []
     @State private var showBin = false
 
@@ -28,6 +30,18 @@ struct NoteListView: View {
             }
             .toolbar {
                 ToolbarItem(placement: .navigationBarLeading) {
+                    Menu {
+                        Section(notes.info.username) {
+                            Button("Sign out", role: .destructive) {
+                                // Nothing unsent, nothing to lose: no question.
+                                if notes.unsent == 0 { signOut() } else { confirmingSignOut = true }
+                            }
+                        }
+                    } label: {
+                        Label("Account", systemImage: "person.crop.circle")
+                    }
+                }
+                ToolbarItem(placement: .navigationBarLeading) {
                     if !notes.bin.isEmpty {
                         Button("Bin (\(notes.bin.count))") { showBin = true }
                     }
@@ -42,6 +56,12 @@ struct NoteListView: View {
             }
         }
         .sheet(isPresented: $showBin) { BinView(notes: notes) }
+        .alert("Sign out?", isPresented: $confirmingSignOut) {
+            Button("Sign out anyway", role: .destructive, action: signOut)
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("\(notes.unsent) change\(notes.unsent == 1 ? "" : "s") not yet on the server will be lost if you sign out now.")
+        }
         .alert("Sync", isPresented: Binding(get: { notes.notice != nil }, set: { if !$0 { notes.notice = nil } })) {
             Button("OK") {}
         } message: {

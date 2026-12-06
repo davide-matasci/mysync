@@ -171,6 +171,16 @@ final class NotesModel: ObservableObject {
         }
     }
 
+    /// Signing out: ends the session on the server, if it can be reached, and
+    /// removes this account's notes from the device.
+    func signOut() {
+        stop()
+        sessionEnded = {}
+        let request = session.logoutRequest()
+        Task.detached { _ = await send(request) }
+        store.erase()
+    }
+
     /// The sync in a few words, as the web app says it; nothing when all is saved.
     var status: String? {
         let changes = "\(unsent) change\(unsent == 1 ? "" : "s")"

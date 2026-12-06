@@ -9,7 +9,7 @@ struct MysyncApp: App {
     var body: some Scene {
         WindowGroup {
             if let notes = app.notes {
-                NoteListView(notes: notes)
+                NoteListView(notes: notes, signOut: app.signOut)
             } else {
                 SignInView(app: app)
             }
@@ -49,6 +49,17 @@ final class AppModel: ObservableObject {
         try Keychain.save(info)
         try open(info)
         problem = ""
+    }
+
+    /// Nothing of the account stays on this device, unsent changes included:
+    /// the screen asks first when there are any.
+    func signOut() {
+        guard let notes else { return }
+        (server, username) = (notes.info.server, notes.info.username)
+        notes.signOut()
+        Keychain.clear()
+        problem = ""
+        self.notes = nil
     }
 
     private func open(_ info: SessionInfo) throws {

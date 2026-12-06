@@ -39,4 +39,9 @@ enum Keychain {
             ])
         }
     }
+
+    /// Signing out: nothing of the session stays on the device.
+    static func clear() {
+        SecItemDelete(item as CFDictionary)
+    }
 }

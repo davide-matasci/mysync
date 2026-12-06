@@ -52,7 +52,34 @@ Xcode sign it (the default when you press Run), or leave out
 `CODE_SIGNING_ALLOWED=NO`.
 
 The app keeps the session in the Keychain and the encrypted records in one
-SQLite file per account, under Application Support.
+SQLite file per account, under Application Support. Signing out removes
+both.
+
+### On your own iPhone, with a free Apple account
+
+No paid developer account is needed. With a free one the app stops opening
+after 7 days; running it again from Xcode renews it and keeps the notes.
+
+1. `sh scripts/build-apple.sh`, once, and again when `core/` or `native/` change.
+2. Xcode → Settings → Accounts → **+** → Apple Account: sign in with your
+   Apple ID. This makes a free "Personal Team".
+3. Open `apple/Mysync/Mysync.xcodeproj`. Click the blue **Mysync** project at
+   the top of the left column → target **Mysync** → **Signing & Capabilities**.
+   Leave "Automatically manage signing" ticked and choose your Personal Team.
+   If Xcode says the bundle identifier is not available, change
+   `xyz.matasci.mysync` to something of your own, such as
+   `xyz.matasci.mysync.dev`.
+4. Connect the iPhone by cable, unlock it and tap **Trust**.
+5. On the iPhone: Settings → Privacy & Security → **Developer Mode** → on. It
+   restarts. (The switch appears only after the phone has been connected to
+   Xcode once.)
+6. In Xcode choose the iPhone in the bar at the top and press **Run** (⌘R). The
+   first build for a new phone takes a few minutes.
+7. The first time, the iPhone refuses to open the app. Settings → General →
+   **VPN & Device Management** → your Apple ID → **Trust**, then open it again.
+
+Do not commit the team that step 3 writes into `project.pbxproj`
+(`DEVELOPMENT_TEAM`); it is yours alone.
 
 ## Using it in an app
 
