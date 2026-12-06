@@ -39,8 +39,11 @@ const backup = {
   ],
 }
 
+// Stands in for the core's rule, which the app passes in.
+const cleanTag = (text) => text.trim().toLowerCase().replace(/\s+/g, '-')
+
 test('reads notes, tags, dates and links from a backup', () => {
-  const { notes, counts } = readStandardNotes(JSON.stringify(backup))
+  const { notes, counts } = readStandardNotes(JSON.stringify(backup), cleanTag)
   assert.deepEqual(counts, { notes: 3, trashed: 1, converted: 1, toCheck: 1, files: 1, tags: 4 })
   const ids = { 'standardnotes:n-plain': 'ID-PLAIN', 'standardnotes:n-html': 'ID-HTML', 'standardnotes:n-super': 'ID-SUPER' }
   const idOf = (source) => ids[source] ?? null

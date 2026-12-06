@@ -2,18 +2,18 @@
 // "Standard Notes Backup and Import File.txt", or the zip that holds it.
 // Nothing here writes anything; `Notes.importNotes` does that.
 
-import { cleanTag } from './tags.js'
 
 /** Notes that came over as they were, but are not Markdown, get this tag. */
 export const CHECK_TAG = 'import-check'
 
 /**
  * @param {string} json the backup file's text
+ * @param {(text: string) => string} cleanTag how a tag is tidied (the core's rule)
  * @returns {{ notes: Array, counts: object }} where each note is
  *   `{ source, title, tags, createdAt, updatedAt, text(idOf) }`; `text` wants a
  *   function that gives the new id of another imported note, by its `source`.
  */
-export function readStandardNotes(json) {
+export function readStandardNotes(json, cleanTag) {
   let backup
   try {
     backup = JSON.parse(json)

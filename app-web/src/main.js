@@ -4,8 +4,8 @@ import { changePassword, createAccount, registrationOpen, signIn, twoStepDisable
 import { api, serverUrl } from './api.js'
 import { h } from './dom.js'
 import { createEditor } from './editor.js'
-import { Notes, cleanTag } from './notes.js'
-import { createSearchBuilder, describe, isBlank, matches, parseQuery } from './search.js'
+import { Notes, cleanTag, describeQuery } from './notes.js'
+import { createSearchBuilder } from './search.js'
 import { exportZip } from './export.js'
 import { backupText, readStandardNotes, CHECK_TAG } from './import.js'
 import { clearSession, deleteRecords, loadSession, openRecords, saveSession } from './storage.js'
@@ -481,7 +481,7 @@ async function openNotes(session) {
     dialog.showModal()
     let found
     try {
-      found = readStandardNotes(await backupText(file))
+      found = readStandardNotes(await backupText(file), cleanTag)
     } catch (error) {
       body.replaceChildren(h('p.message', {}, error?.message || String(error)))
       return
@@ -530,7 +530,7 @@ async function openNotes(session) {
   function openSearch(view) {
     searching = true
     editingView = view?.id ?? null
-    builder.open(view ? parseQuery(view.query) : null)
+    builder.open(view?.query ?? null)
     viewName.value = view?.name ?? ''
     renderSearch()
     renderList()
@@ -548,13 +548,13 @@ async function openNotes(session) {
     searchBox.classList.toggle('hidden', !searching)
     searchTitle.textContent = editingView ? 'Edit view' : 'Search'
     saveViewButton.textContent = editingView ? 'Save view' : 'Save as view'
-    saveViewButton.disabled = !viewName.value.trim() || isBlank(builder.query)
+    saveViewButton.disabled = !viewName.value.trim() || describeQuery(builder.query).blank
     deleteViewButton.classList.toggle('hidden', !editingView)
   }
 
   function saveView() {
     const name = viewName.value.trim()
-    if (!name || isBlank(builder.query)) return
+    if (!name || describeQuery(builder.query).blank) return
     viewId = notes.saveView(editingView, name, JSON.stringify(builder.query))
     tagFilter = null
     closeSearch()
@@ -575,7 +575,7 @@ async function openNotes(session) {
   function renderList() {
     const all = notes.list()
     const tags = notes.tags()
-    const views = notes.views().map((view) => ({ ...view, parsed: parseQuery(view.query) })).filter((view) => view.parsed)
+    const views = notes.views().filter((view) => view.query)
     if (tagFilter && !tags.some(({ tag }) => tag === tagFilter)) tagFilter = null
     if (viewId && !views.some(({ id }) => id === viewId)) viewId = null
     const view = views.find(({ id }) => id === viewId)
@@ -588,11 +588,12 @@ async function openNotes(session) {
       row('All notes', all.length, !tagFilter && !viewId, () => { tagFilter = viewId = null }),
       views.length > 0 && h('li.label', {}, 'Views'),
       ...views.map((each) =>
-        row(each.name, all.filter((note) => matches(each.parsed, note)).length, each.id === viewId, () => { tagFilter = null; viewId = each.id === viewId ? null : each.id }, { title: describe(each.parsed), edit: () => openSearch(each) })),
+        row(each.name, each.count, each.id === viewId, () => { tagFilter = null; viewId = each.id === viewId ? null : each.id }, { title: each.description, edit: () => openSearch(each) })),
       views.length > 0 && tags.length > 0 && h('li.label', {}, 'Tags'),
       ...tags.map(({ tag, count }) => row(`#${tag}`, count, tag === tagFilter, () => { viewId = null; tagFilter = tag === tagFilter ? null : tag })),
     ].filter(Boolean))
-    const shown = all.filter((note) => (searching ? matches(builder.query, note) : view ? matches(view.parsed, note) : !tagFilter || note.tags.includes(tagFilter)))
+    const found = searching ? notes.matching(builder.query) : view ? notes.matching(view.query) : null
+    const shown = all.filter((note) => (found ? found.has(note.id) : !tagFilter || note.tags.includes(tagFilter)))
     // A long list is drawn a page at a time; the page count starts over when the choice changes.
     const choice = JSON.stringify([searching && builder.query, viewId, tagFilter])
     if (choice !== listChoice) { listChoice = choice; listPages = 1 }

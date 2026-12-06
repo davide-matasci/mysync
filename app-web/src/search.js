@@ -3,75 +3,14 @@
 //   group:     { kind: 'group', op: 'and' | 'or', not, items: [group | condition] }
 //   condition: { kind: 'cond', field: 'any' | 'title' | 'content' | 'tag', not, value }
 //
-// Title and content match when they contain the value, whatever the case; a
-// tag matches when the note carries exactly that tag. A condition without a
-// value, and a group without any, is left out rather than matching nothing.
+// This is only the form; what a search finds is decided in the core (notes.rs).
 
 import { h } from './dom.js'
-import { cleanTag } from './tags.js'
 
 export const FIELDS = [['any', 'Anywhere'], ['title', 'Title'], ['content', 'Content'], ['tag', 'Tag']]
 
 export const newCondition = () => ({ kind: 'cond', field: 'any', not: false, value: '' })
 export const newGroup = () => ({ kind: 'group', op: 'and', not: false, items: [newCondition()] })
-
-/** true or false, or null when the node says nothing. */
-function evaluate(node, note) {
-  let result
-  if (node.kind === 'group') {
-    const parts = node.items.map((item) => evaluate(item, note)).filter((part) => part !== null)
-    if (!parts.length) return null
-    result = node.op === 'or' ? parts.some(Boolean) : parts.every(Boolean)
-  } else {
-    const value = node.value.trim().toLowerCase()
-    if (!value) return null
-    if (node.field === 'tag') result = note.tags.includes(cleanTag(value))
-    else if (node.field === 'title') result = note.ownTitle.toLowerCase().includes(value)
-    else if (node.field === 'content') result = note.text.toLowerCase().includes(value)
-    else result = `${note.ownTitle}\n${note.text}\n${note.tags.join('\n')}`.toLowerCase().includes(value)
-  }
-  return node.not ? !result : result
-}
-
-export const matches = (query, note) => evaluate(query, note) !== false
-
-/** Whether the search has no condition with a value yet. */
-export const isBlank = (query) => (query.kind === 'group' ? query.items.every(isBlank) : !query.value.trim())
-
-/** The search in words: title: milk AND NOT (tag: weekly OR content: oat). */
-export function describe(node, top = true) {
-  if (isBlank(node)) return ''
-  let text
-  if (node.kind === 'group') {
-    const parts = node.items.map((item) => describe(item, false)).filter(Boolean)
-    text = parts.join(node.op === 'or' ? ' OR ' : ' AND ')
-    if (parts.length > 1 && (node.not || !top)) text = `(${text})`
-  } else {
-    const value = node.value.trim()
-    text = node.field === 'any' ? `“${value}”` : `${node.field}: ${node.field === 'tag' ? cleanTag(value) : `“${value}”`}`
-  }
-  return node.not ? `NOT ${text}` : text
-}
-
-/** A stored search, checked; null when it is not one. */
-export function parseQuery(json) {
-  const tidy = (node, depth) => {
-    if (!node || typeof node !== 'object' || depth > 8) return null
-    if (node.kind === 'group' && Array.isArray(node.items)) {
-      return { kind: 'group', op: node.op === 'or' ? 'or' : 'and', not: !!node.not, items: node.items.map((item) => tidy(item, depth + 1)).filter(Boolean) }
-    }
-    if (node.kind === 'cond' && typeof node.value === 'string') {
-      return { kind: 'cond', field: FIELDS.some(([field]) => field === node.field) ? node.field : 'any', not: !!node.not, value: node.value }
-    }
-    return null
-  }
-  try {
-    const query = tidy(JSON.parse(json), 0)
-    return query?.kind === 'group' ? query : null
-  } catch {
-    return null
-  }
-}
 
 /**
  * The form a search is put together in.
