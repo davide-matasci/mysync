@@ -19,7 +19,9 @@ export function clearSession() {
   localStorage.removeItem(SESSION)
 }
 
-const databaseName = ({ server, username }) => `mysync:${username}@${new URL(server).host}`
+// Each app has a database of its own: the apps are pages of one site, and so
+// share what the browser keeps, but each is a replica of its own.
+const databaseName = ({ server, username }, app) => `${app}:${username}@${new URL(server).host}`
 
 function request(req) {
   return new Promise((resolve, reject) => {
@@ -28,8 +30,8 @@ function request(req) {
   })
 }
 
-export async function openRecords(session) {
-  const open = indexedDB.open(databaseName(session), 1)
+export async function openRecords(session, app = 'mysync') {
+  const open = indexedDB.open(databaseName(session, app), 1)
   open.onupgradeneeded = () => open.result.createObjectStore('records')
   const db = await request(open)
   return {
@@ -58,6 +60,6 @@ export async function openRecords(session) {
   }
 }
 
-export function deleteRecords(session) {
-  return request(indexedDB.deleteDatabase(databaseName(session)))
+export function deleteRecords(session, app = 'mysync') {
+  return request(indexedDB.deleteDatabase(databaseName(session, app)))
 }

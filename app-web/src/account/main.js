@@ -1,6 +1,5 @@
 // The account page: where an account is made, and where its password and
-// its two-step sign-in are changed, for the notes and the vault alike. Each
-// app has it, the same one, in its folder account/.
+// its two-step sign-in are changed, for the notes and the vault alike.
 //
 // It keeps nothing in the browser: the sign-in lasts until the page is
 // closed or reloaded, and the server is told when it is over.

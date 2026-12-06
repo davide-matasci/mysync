@@ -1,21 +1,19 @@
-# Publishes the two web apps, each to the GitHub Pages site of a repository of
-# its own: a repository has one site and one address, and this one holds the
-# source of both. The notes app goes to one, the password vault to the other.
-# Each has the account page with it, at account/.
+# Publishes the web apps as one site, to the GitHub Pages site of a repository
+# of its own: the notes at notes/, the password vault at vault/ and the
+# account page at account/.
 #
-# One-time setup for each (NOTES_… for the notes app, VAULT_… for the vault);
-# an app whose repository is not named is not published:
-#   1. Create its repository, with one commit in it (a README will do).
+# One-time setup; nothing is published until the repository is named:
+#   1. Create the site's repository, with one commit in it (a README will do).
 #   2. Make a key pair (ssh-keygen -t ed25519 -N "" -f key). Add key.pub to
 #      that repository (Settings > Deploy keys, with write access) and key to
-#      this one as the secret NOTES_DEPLOY_KEY or VAULT_DEPLOY_KEY. In an
-#      organisation, deploy keys must be allowed (Settings > Deploy keys).
+#      this one as the secret WEB_DEPLOY_KEY. In an organisation, deploy keys
+#      must be allowed (Settings > Deploy keys).
 #   3. Repository variables here (Settings > Secrets and variables > Actions > Variables):
-#        NOTES_REPOSITORY, VAULT_REPOSITORY   the repository, such as you/mynotes
-#        NOTES_DOMAIN, VAULT_DOMAIN           optional, the app's own address, such as notes.example.org;
-#                                             with both set, the menu of each app leads to the other
+#        WEB_REPOSITORY   the repository, such as you/myapp
+#        WEB_DOMAIN       optional, the site's own address, such as app.example.org
 #   4. In that repository: Settings > Pages > Source: "Deploy from a branch",
 #      branch main; and the DNS record for the address.
+#   5. On the server, set MYSYNC_ORIGINS to the site's address.
 # Optional repository variable:
 #   MYSYNC_SERVER   the server address the sign-in screens start with,
 #                   such as https://sync.example.org
@@ -57,8 +55,6 @@ jobs:
       - name: Build
         env:
           MYSYNC_SERVER: ${{ vars.MYSYNC_SERVER }}
-          NOTES_URL: ${{ vars.NOTES_DOMAIN && format('https://{0}', vars.NOTES_DOMAIN) || '' }}
-          VAULT_URL: ${{ vars.VAULT_DOMAIN && format('https://{0}', vars.VAULT_DOMAIN) || '' }}
         run: |
           wasm-bindgen --version 2>/dev/null | grep -q "$WASM_BINDGEN_VERSION" \
             || cargo install wasm-bindgen-cli --version "$WASM_BINDGEN_VERSION" --locked
@@ -66,47 +62,29 @@ jobs:
           sh scripts/build-web.sh
       - uses: actions/upload-artifact@v4
         with:
-          name: notes
+          name: site
           path: app-web/dist
           retention-days: 1
-      - uses: actions/upload-artifact@v4
-        with:
-          name: vault
-          path: app-web/dist-vault
-          retention-days: 1
 
-  # A job of its own for each app, so that one can be re-run without building
-  # a second time. The app's files become the whole content of its repository.
+  # A job of its own, so that it can be re-run without building a second
+  # time. The site's files become the whole content of its repository.
   publish:
-    name: Publish ${{ matrix.app }}
+    name: Publish
     needs: build
+    if: vars.WEB_REPOSITORY != ''
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions: {}
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - app: notes
-            repository: ${{ vars.NOTES_REPOSITORY }}
-            domain: ${{ vars.NOTES_DOMAIN }}
-            key: NOTES_DEPLOY_KEY
-          - app: vault
-            repository: ${{ vars.VAULT_REPOSITORY }}
-            domain: ${{ vars.VAULT_DOMAIN }}
-            key: VAULT_DEPLOY_KEY
     steps:
       - uses: actions/download-artifact@v4
-        if: matrix.repository != ''
         with:
-          name: ${{ matrix.app }}
+          name: site
           path: app
-      - name: Push to the app's repository
-        if: matrix.repository != ''
+      - name: Push to the site's repository
         env:
-          DEPLOY_KEY: ${{ secrets[matrix.key] }}
-          REPOSITORY: ${{ matrix.repository }}
-          DOMAIN: ${{ matrix.domain }}
+          DEPLOY_KEY: ${{ secrets.WEB_DEPLOY_KEY }}
+          REPOSITORY: ${{ vars.WEB_REPOSITORY }}
+          DOMAIN: ${{ vars.WEB_DOMAIN }}
         run: |
           install -m 700 -d ~/.ssh
           printf '%s\n' "$DEPLOY_KEY" > ~/.ssh/deploy && chmod 600 ~/.ssh/deploy
@@ -117,7 +95,7 @@ jobs:
           # Everything that was there goes, so no file of an older version stays behind.
           find site -mindepth 1 -maxdepth 1 ! -name .git -exec rm -rf {} +
           cp -R app/. site/
-          # Pages must serve the files as they are, and at the app's own address.
+          # Pages must serve the files as they are, and at the site's own address.
           touch site/.nojekyll
           if [ -n "$DOMAIN" ]; then printf '%s\n' "$DOMAIN" > site/CNAME; fi
           cd site

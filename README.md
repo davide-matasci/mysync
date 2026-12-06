@@ -64,8 +64,7 @@ MYSYNC_DATA=./mysync.sqlite target/release/mysync
 Settings are environment variables; `mysync --help` lists them. By default
 only the first account can be created; after that, registration is closed.
 Put the server behind a reverse proxy that provides HTTPS. Set
-`MYSYNC_ORIGINS` to the address the web app is served from (the notes app's
-and the vault's, with a comma between them), so that no other site's pages
+`MYSYNC_ORIGINS` to the address the web apps are served from, so that no other site's pages
 can talk to the API from a browser.
 
 The `Server` workflow builds a static Linux binary on every change to `main`
@@ -74,33 +73,31 @@ and publishes it under Releases.
 **Web app.** Static files:
 
 ```sh
-MYSYNC_SERVER=https://sync.example.org sh scripts/build-web.sh   # -> app-web/dist and app-web/dist-vault
+MYSYNC_SERVER=https://sync.example.org sh scripts/build-web.sh   # -> app-web/dist
 ```
 
 `MYSYNC_SERVER` is optional; it is the server address the sign-in screens
-start with. An app must be served over HTTPS, or from localhost.
+start with. `app-web/dist` is one site: the notes at `notes/`, the password
+vault at `vault/`, the account page at `account/`; the address alone leads to
+the notes. It must be served over HTTPS, or from localhost. The three show
+one menu (Notes, Passwords, Account; `app-web/src/menu.js`).
 
-**Password vault.** `app-web/dist-vault` is a second web app, built by the
-same command and hosted the same way at an address of its own. It keeps
+**Password vault.** `vault/` is a second web app. It keeps
 logins (username, password, website, the key for one-time codes, notes) in
 the same account as the notes: same server, same password, same encryption.
 The notes apps do not show logins and the vault does not show notes. Unlike
 the notes app, the vault keeps no key in the browser: it asks for the
 password whenever it is opened and locks after five minutes without use.
 
-**Account page.** Each app has the same small page at `account/`: the
-place to create an account, change its password and turn two-step sign-in on
-or off, for the notes and the vault alike. It keeps nothing in the browser;
-closing the page signs it out. Changing the password there signs every
-device out; the notes web app can also change it, and stays signed in.
-
-**Menu.** The apps and the account page show one menu (Notes, Passwords,
-Account; `app-web/src/menu.js`). Build with `NOTES_URL` and `VAULT_URL` set
-to where the apps are served, and the menu of each leads to the other.
+**Account page.** `account/` is the place to create an account, change its
+password and turn two-step sign-in on or off, for the notes and the vault
+alike. It keeps nothing in the browser; closing the page signs it out.
+Changing the password there signs every device out; the notes web app can
+also change it, and stays signed in.
 
 **Publishing.** On every change to `main`, the `Web app` workflow pushes
-each app's built files to a repository of its own, whose GitHub Pages site
-serves them (see the top of `.github/workflows/web.yml` for the one-time
+the built site to a repository of its own, whose GitHub Pages site
+serves it (see the top of `.github/workflows/web.yml` for the one-time
 setup).
 
 ## Changes
@@ -116,7 +113,7 @@ server as a new release.
 cargo test                            # core rules, server, randomised multi-device runs
 node app-web/test/e2e.mjs             # two browsers, web app and server on separate origins
 node app-web/test/vault-e2e.mjs       # the password vault, beside the notes app
-node app-web/test/account-e2e.mjs     # the account page, in the vault's account/
+node app-web/test/account-e2e.mjs     # the account page, and the apps as one site
 ```
 
 `server/tests/no_data_loss.rs` drives three devices through hundreds of random

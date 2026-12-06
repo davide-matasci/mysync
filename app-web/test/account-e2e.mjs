@@ -1,5 +1,6 @@
-// End-to-end test of the account page, as the vault has it at account/, with
-// a real server on an origin of its own, as in production.
+// End-to-end test of the account page and of the apps as one site: notes/,
+// vault/ and account/ side by side, with a real server on an origin of its
+// own, as in production.
 //
 //   cargo build -p mysync-server && sh scripts/build-web.sh
 //   node app-web/test/account-e2e.mjs
@@ -17,8 +18,9 @@ import { chromium } from 'playwright'
 const root = new URL('../..', import.meta.url).pathname
 const port = 19000 + Math.floor(Math.random() * 900)
 const api = `http://127.0.0.1:${port}`
-const vaultOrigin = `http://localhost:${port + 2000}`
-const accountPage = `${vaultOrigin}/account/`
+const site = `http://localhost:${port + 2000}`
+const vaultPage = `${site}/vault/`
+const accountPage = `${site}/account/`
 const dir = mkdtempSync(join(tmpdir(), 'mysync-account-e2e-'))
 const shots = process.env.SHOTS
 const binary = process.env.MYSYNC_BIN || join(root, 'target/debug/mysync')
@@ -34,10 +36,10 @@ const serve = (folder, origin) =>
       response.writeHead(404).end()
     }
   }).listen(Number(new URL(origin).port), '127.0.0.1')
-const webs = [serve('dist-vault', vaultOrigin)]
+const webs = [serve('dist', site)]
 
 const server = spawn(binary, [], {
-  env: { ...process.env, MYSYNC_LISTEN: `127.0.0.1:${port}`, MYSYNC_DATA: join(dir, 'db.sqlite'), MYSYNC_ORIGINS: vaultOrigin },
+  env: { ...process.env, MYSYNC_LISTEN: `127.0.0.1:${port}`, MYSYNC_DATA: join(dir, 'db.sqlite'), MYSYNC_ORIGINS: site },
   stdio: ['ignore', 'inherit', 'inherit'],
 })
 for (let i = 0; ; i++) {
@@ -96,7 +98,7 @@ try {
   await account.getByRole('button', { name: 'Sign in' }).waitFor()
 
   // The vault signs in with that account, and its settings lead to the page.
-  const vault = await open('vault', vaultOrigin)
+  const vault = await open('vault', vaultPage)
   await fill(vault, first)
   await vault.getByRole('button', { name: 'Sign in' }).click()
   await vault.locator('.sidebar').waitFor()
@@ -115,7 +117,34 @@ try {
   // And the menu leads back to the vault, which locked when it was left.
   await vault.locator('nav.apps').getByRole('link', { name: 'Passwords' }).click()
   await vault.getByText('Locked.').waitFor()
-  assert.equal(vault.url(), `${vaultOrigin}/`)
+  assert.equal(vault.url(), vaultPage)
+  await vault.getByLabel('Password').fill(first)
+  await vault.getByRole('button', { name: 'Unlock' }).click()
+  await vault.locator('.sidebar').waitFor()
+
+  // The notes, in the same browser: each app keeps its own records and its
+  // own tab, and the address alone leads to the notes.
+  const notes = await vault.context().newPage()
+  notes.on('pageerror', (error) => { throw new Error(`notes: ${error.message}`) })
+  await notes.goto(site)
+  await notes.waitForURL(`${site}/notes/`)
+  await fill(notes, first)
+  await notes.getByRole('button', { name: 'Sign in' }).click()
+  await notes.locator('.sidebar').waitFor()
+  assert.equal(await notes.locator('nav.apps a[aria-current]').innerText(), 'Notes')
+  const databases = () => notes.evaluate(async () => (await indexedDB.databases()).map(({ name }) => name.split(':')[0]).sort())
+  assert.deepEqual(await databases(), ['mysync', 'myvault'])
+  await new Promise((r) => setTimeout(r, 500))
+  assert.equal(await vault.locator('.sidebar').isVisible(), true, 'the notes did not take the vault\'s tab')
+  await vault.getByRole('button', { name: 'Settings' }).click()
+  await vault.getByRole('button', { name: 'Sign out' }).click()
+  await vault.getByRole('button', { name: 'Sign in' }).waitFor()
+  assert.deepEqual(await databases(), ['mysync'], 'signing out of the vault leaves the notes')
+  assert.equal(await notes.locator('.sidebar').isVisible(), true)
+  await notes.close()
+  await fill(vault, first)
+  await vault.getByRole('button', { name: 'Sign in' }).click()
+  await vault.locator('.sidebar').waitFor()
 
   // A wrong password is told; the right one opens the account.
   await fill(account, 'not the password')
@@ -144,6 +173,7 @@ try {
   await account.getByRole('button', { name: 'Sign in' }).click()
   await account.getByText('Signed in as davide').waitFor()
   // The vault that was signed in is signed out by the server.
+  await vault.reload()
   await vault.getByText('Locked.').waitFor()
   await vault.getByLabel('Password').fill(first)
   await vault.getByRole('button', { name: 'Unlock' }).click()

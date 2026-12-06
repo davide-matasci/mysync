@@ -107,7 +107,7 @@ function showUnlock(locked, notice = '') {
 /** Signing out: nothing of the account stays in this browser but its address and name. */
 async function forget(locked) {
   saveLocked({ server: locked.server, username: locked.username })
-  await deleteRecords(locked).catch(() => {})
+  await deleteRecords(locked, 'myvault').catch(() => {})
 }
 
 async function openVault(session, locked) {
@@ -116,7 +116,7 @@ async function openVault(session, locked) {
   let records
   let vault
   try {
-    records = await openRecords(session)
+    records = await openRecords(session, 'myvault')
     vault = new Vault({ session, records, stored: await records.all() })
   } catch (error) {
     records?.close()
@@ -478,7 +478,7 @@ async function openVault(session, locked) {
         h('div.option', {}, h('span', {}, h('strong', {}, 'Export all logins'), h('span.hint', {}, 'A .csv file that other password managers can read. Every password is in it, readable by anyone who opens it.'))),
         h('button', { type: 'button', onclick: () => { close(); exportLogins() } }, 'Export…'),
         h('hr'),
-        h('p.hint', {}, 'The vault locks after 5 minutes without use, and whenever the page is closed or reloaded. Your password and two-step sign-in are those of your mysync account; change them ', h('a', { href: accountHref('vault', session) }, 'on the account page'), '.'),
+        h('p.hint', {}, 'The vault locks after 5 minutes without use, and whenever the page is closed or reloaded. Your password and two-step sign-in are those of your mysync account; change them ', h('a', { href: accountHref(session) }, 'on the account page'), '.'),
         h('hr'),
         h('p.hint', {}, 'Signed in as ', h('strong', {}, session.username), ' on ', new URL(session.server).host),
         h('button', { type: 'button', onclick: () => { close(); signOut() } }, 'Sign out'),
@@ -605,7 +605,7 @@ async function openVault(session, locked) {
   claimTab(session, async () => {
     await shut()
     show(h('div.signin', {}, h('h1', {}, 'myvault'), h('p', {}, 'myvault was opened in another tab, which has taken over.'), h('button.primary', { type: 'button', onclick: () => location.reload() }, 'Use it here')))
-  })
+  }, 'myvault')
 
   show(shell)
   select(null)
