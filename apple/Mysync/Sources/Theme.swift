@@ -1,13 +1,17 @@
 import SwiftUI
 import UIKit
 
-extension Color {
+extension UIColor {
     /// The web app's green, lighter in the dark.
-    static let mysync = Color(UIColor { traits in
+    static let mysync = UIColor { traits in
         traits.userInterfaceStyle == .dark
             ? UIColor(red: 0.50, green: 0.77, blue: 0.68, alpha: 1)
             : UIColor(red: 0.18, green: 0.36, blue: 0.31, alpha: 1)
-    })
+    }
+}
+
+extension Color {
+    static let mysync = Color(UIColor.mysync)
 }
 
 /// A tag as a small capsule.
