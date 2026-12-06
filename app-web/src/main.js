@@ -568,6 +568,10 @@ async function openNotes(session) {
     closeSearch()
   }
 
+  const LIST_PAGE = 100
+  let listChoice = ''
+  let listPages = 1
+
   function renderList() {
     const all = notes.list()
     const tags = notes.tags()
@@ -589,8 +593,12 @@ async function openNotes(session) {
       ...tags.map(({ tag, count }) => row(`#${tag}`, count, tag === tagFilter, () => { viewId = null; tagFilter = tag === tagFilter ? null : tag })),
     ].filter(Boolean))
     const shown = all.filter((note) => (searching ? matches(builder.query, note) : view ? matches(view.parsed, note) : !tagFilter || note.tags.includes(tagFilter)))
+    // A long list is drawn a page at a time; the page count starts over when the choice changes.
+    const choice = JSON.stringify([searching && builder.query, viewId, tagFilter])
+    if (choice !== listChoice) { listChoice = choice; listPages = 1 }
+    const drawn = shown.slice(0, listPages * LIST_PAGE)
     list.replaceChildren(
-      ...shown.map((note) =>
+      ...drawn.map((note) =>
         h('li', { class: note.id === openId ? 'selected' : '' },
           h('button', { type: 'button', onclick: () => select(note.id) },
             h('span', { class: note.untitled ? 'title untitled' : 'title' }, note.title),
@@ -605,6 +613,10 @@ async function openNotes(session) {
         ),
       ),
     )
+    if (shown.length > drawn.length) {
+      list.append(h('li.more', {}, h('button', { type: 'button', onclick: () => { listPages += 1; renderList() } },
+        `Show more (${shown.length - drawn.length} not shown)`)))
+    }
     if (!shown.length) list.append(h('li.none', {}, all.length ? 'No note matches.' : 'No notes yet.'))
   }
 
