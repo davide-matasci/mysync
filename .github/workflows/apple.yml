@@ -1,5 +1,5 @@
-# Builds the core for Apple devices and runs the Swift package's tests on a
-# Mac, one of them against a real server.
+# Builds the core for Apple devices, runs the Swift package's tests on a Mac
+# (one of them against a real server) and builds the iOS app for the simulator.
 name: Apple
 
 on:
@@ -37,3 +37,8 @@ jobs:
           for _ in $(seq 30); do curl -sf http://127.0.0.1:3199/v1/health > /dev/null && break; sleep 1; done
           cd apple/MysyncCore
           MYSYNC_TEST_SERVER=http://127.0.0.1:3199 swift test
+
+      - name: Build the iOS app for the simulator, unsigned
+        run: |
+          xcodebuild build -project apple/Mysync/Mysync.xcodeproj -scheme Mysync \
+            -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO
