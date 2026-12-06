@@ -91,6 +91,10 @@ struct SignInView: View {
                     }
                 }
             }
+            // On a wide screen the form keeps the width of a sheet of paper.
+            .frame(maxWidth: 520)
+            .frame(maxWidth: .infinity)
+            .background(Color(.systemGroupedBackground).ignoresSafeArea())
             .navigationBarHidden(true)
             .onAppear {
                 if server.isEmpty { (server, username) = (app.server, app.username) }

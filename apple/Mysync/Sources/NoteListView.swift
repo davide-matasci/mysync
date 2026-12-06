@@ -22,6 +22,10 @@ struct NoteListView: View {
     @State private var addingTag = false
     @State private var removingTag = false
     @State private var newTag = ""
+    @Environment(\.horizontalSizeClass) private var width
+
+    /// On a wide screen the list and the open note are side by side.
+    private var sideBySide: Bool { width == .regular }
 
     private var selecting: Bool { editMode == .active }
 
@@ -60,92 +64,27 @@ struct NoteListView: View {
     }
 
     var body: some View {
-        let shown = shown
-        NavigationStack(path: $open) {
-            List(selection: $picked) {
-                if !selecting && (!notes.tags.isEmpty || !notes.bin.isEmpty || !notes.views.isEmpty || search != nil) {
-                    filters
-                        .listRowInsets(EdgeInsets())
-                        .listRowSeparator(.hidden)
-                }
-                ForEach(shown, id: \.id) { note in
-                    NavigationLink(value: note.id) { NoteRow(note: note) }
-                        .swipeActions {
-                            Button(role: .destructive) { notes.trash(note.id) } label: {
-                                Label("Delete", systemImage: "trash")
+        Group {
+            if sideBySide {
+                NavigationSplitView {
+                    list.navigationSplitViewColumnWidth(min: 300, ideal: 360, max: 440)
+                } detail: {
+                    // The first open note fills the column; a link followed from it goes on top.
+                    NavigationStack(path: Binding(get: { Array(open.dropFirst()) }, set: { open = Array(open.prefix(1)) + $0 })) {
+                        Group {
+                            if let id = open.first {
+                                editor(id).id(id)
+                            } else {
+                                EmptyState(systemImage: "note.text", title: "No note open.", hint: "Choose a note from the list, or write a new one.")
                             }
                         }
-                }
-            }
-            .listStyle(.plain)
-            .environment(\.editMode, $editMode)
-            // A list that can select treats a tap as selecting, also when
-            // nothing is being selected: there, a tap opens the note.
-            .onChange(of: picked) { now in
-                if !selecting, let id = now.first {
-                    picked = []
-                    open.append(id)
-                }
-            }
-            .animation(.default, value: shown.map(\.id))
-            .overlay {
-                if shown.isEmpty {
-                    if notes.notes.isEmpty && notes.syncing {
-                        ProgressView("Fetching your notes…")
-                    } else if notes.notes.isEmpty {
-                        EmptyState(systemImage: "note.text", title: "No notes yet.", hint: "Tap the pencil to write the first one.")
-                    } else {
-                        EmptyState(systemImage: "magnifyingglass", title: "No note matches.")
+                        .navigationDestination(for: String.self, destination: editor)
                     }
                 }
-            }
-            .safeAreaInset(edge: .bottom) {
-                if selecting { selectBar(shown) } else { SyncStatus(notes: notes) }
-            }
-            .navigationTitle(selecting ? "\(picked.count) selected" : title)
-            .navigationBarTitleDisplayMode(selecting ? .inline : .automatic)
-            .searchable(text: $typed, prompt: "Search")
-            .textInputAutocapitalization(.never)
-            .autocorrectionDisabled()
-            .navigationDestination(for: String.self) { id in
-                NoteEditorView(notes: notes, id: id) { open.append($0) }
-            }
-            .toolbar {
-                if selecting {
-                    ToolbarItem(placement: .navigationBarLeading) {
-                        Button("Done") { stopSelecting() }
-                    }
-                    ToolbarItem(placement: .primaryAction) {
-                        let all = picked.count == shown.count
-                        Button(all ? "None" : "All") { picked = all ? [] : Set(shown.map(\.id)) }
-                    }
-                } else {
-                    ToolbarItem(placement: .navigationBarLeading) {
-                        Button { showSettings = true } label: {
-                            Label("Settings", systemImage: "gearshape")
-                        }
-                    }
-                    ToolbarItem(placement: .primaryAction) {
-                        Menu {
-                            Button { builder = Builder(start: search) } label: {
-                                Label("Search with conditions", systemImage: "line.3.horizontal.decrease.circle")
-                            }
-                            Button { withAnimation { editMode = .active } } label: {
-                                Label("Select notes", systemImage: "checkmark.circle")
-                            }
-                            .disabled(shown.isEmpty)
-                        } label: {
-                            Label("More", systemImage: "ellipsis.circle")
-                        }
-                    }
-                    ToolbarItem(placement: .primaryAction) {
-                        Button {
-                            // As on the web: a note made while a tag is chosen gets that tag.
-                            if let id = notes.create(tags: tagFilter.map { [$0] } ?? []) { open = [id] }
-                        } label: {
-                            Label("New note", systemImage: "square.and.pencil")
-                        }
-                    }
+                .navigationSplitViewStyle(.balanced)
+            } else {
+                NavigationStack(path: $open) {
+                    list.navigationDestination(for: String.self, destination: editor)
                 }
             }
         }
@@ -191,6 +130,107 @@ struct NoteListView: View {
         } message: {
             Text(notes.notice ?? "")
         }
+    }
+
+    /// One open note. Deleted, it leaves the screen along with what was opened from it.
+    private func editor(_ id: String) -> some View {
+        NoteEditorView(notes: notes, id: id, close: {
+            if let at = open.firstIndex(of: id) { open.removeSubrange(at...) }
+        }) { open.append($0) }
+    }
+
+    /// The notes, with what filters them and what can be done with them.
+    private var list: some View {
+        let shown = shown
+        return List(selection: $picked) {
+                if !selecting && (!notes.tags.isEmpty || !notes.bin.isEmpty || !notes.views.isEmpty || search != nil) {
+                    filters
+                        .listRowInsets(EdgeInsets())
+                        .listRowSeparator(.hidden)
+                }
+                ForEach(shown, id: \.id) { note in
+                    Group {
+                        // Beside the note the row needs no arrow; it shows which one is open.
+                        if sideBySide { NoteRow(note: note) } else { NavigationLink(value: note.id) { NoteRow(note: note) } }
+                    }
+                    .listRowBackground(sideBySide && !selecting && open.first == note.id ? Color.mysync.opacity(0.14) : nil)
+                        .swipeActions {
+                            Button(role: .destructive) { notes.trash(note.id) } label: {
+                                Label("Delete", systemImage: "trash")
+                            }
+                        }
+                }
+            }
+            .listStyle(.plain)
+            .environment(\.editMode, $editMode)
+            // A list that can select treats a tap as selecting, also when
+            // nothing is being selected: there, a tap opens the note.
+            .onChange(of: picked) { now in
+                if !selecting, let id = now.first {
+                    picked = []
+                    open = [id]
+                }
+            }
+            .animation(.default, value: shown.map(\.id))
+            .overlay {
+                if shown.isEmpty {
+                    if notes.notes.isEmpty && notes.syncing {
+                        ProgressView("Fetching your notes…")
+                    } else if notes.notes.isEmpty {
+                        EmptyState(systemImage: "note.text", title: "No notes yet.", hint: "Tap the pencil to write the first one.")
+                    } else {
+                        EmptyState(systemImage: "magnifyingglass", title: "No note matches.")
+                    }
+                }
+            }
+            .safeAreaInset(edge: .bottom) {
+                // Beside an open note, that note's screen already says how the sync stands.
+                if selecting { selectBar(shown) } else if !sideBySide || open.isEmpty { SyncStatus(notes: notes) }
+            }
+            .navigationTitle(selecting ? "\(picked.count) selected" : title)
+            .navigationBarTitleDisplayMode(selecting ? .inline : .automatic)
+            .searchable(text: $typed, prompt: "Search")
+            .textInputAutocapitalization(.never)
+            .autocorrectionDisabled()
+            .toolbar {
+                if selecting {
+                    ToolbarItem(placement: .navigationBarLeading) {
+                        Button("Done") { stopSelecting() }
+                    }
+                    ToolbarItem(placement: .primaryAction) {
+                        let all = picked.count == shown.count
+                        Button(all ? "None" : "All") { picked = all ? [] : Set(shown.map(\.id)) }
+                    }
+                } else {
+                    ToolbarItem(placement: .navigationBarLeading) {
+                        Button { showSettings = true } label: {
+                            Label("Settings", systemImage: "gearshape")
+                        }
+                    }
+                    ToolbarItem(placement: .primaryAction) {
+                        Menu {
+                            Button { builder = Builder(start: search) } label: {
+                                Label("Search with conditions", systemImage: "line.3.horizontal.decrease.circle")
+                            }
+                            Button { withAnimation { editMode = .active } } label: {
+                                Label("Select notes", systemImage: "checkmark.circle")
+                            }
+                            .disabled(shown.isEmpty)
+                        } label: {
+                            Label("More", systemImage: "ellipsis.circle")
+                        }
+                    }
+                    ToolbarItem(placement: .primaryAction) {
+                        Button {
+                            // As on the web: a note made while a tag is chosen gets that tag.
+                            if let id = notes.create(tags: tagFilter.map { [$0] } ?? []) { open = [id] }
+                        } label: {
+                            Label("New note", systemImage: "square.and.pencil")
+                        }
+                        .keyboardShortcut("n", modifiers: .command)
+                    }
+                }
+            }
     }
 
     /// The tags the chosen notes carry.
