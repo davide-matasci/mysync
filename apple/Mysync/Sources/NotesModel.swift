@@ -26,6 +26,8 @@ final class NotesModel: ObservableObject {
     @Published private(set) var bin: [Note] = []
     /// Every tag in use, with how many notes carry it.
     @Published private(set) var tags: [TagCount] = []
+    /// The saved searches, each with how many notes it finds.
+    @Published private(set) var views: [SavedView] = []
     /// Number of changes not yet confirmed by the server.
     @Published private(set) var unsent: UInt32 = 0
     @Published private(set) var syncing = false
@@ -70,6 +72,22 @@ final class NotesModel: ObservableObject {
         change { _ = try replica.editNote(id: id, title: nil, text: nil, tags: tags, now: now()) }
     }
 
+    /// The ids of the notes a search finds; what matches is the core's to say.
+    func matching(_ queryJson: String) -> Set<String> {
+        Set((try? replica.matching(queryJson: queryJson)) ?? [])
+    }
+
+    /// Keeps a search under a name; `id` is the view it replaces, if any.
+    func saveView(_ id: String?, name: String, queryJson: String) -> String? {
+        var saved: String?
+        change { saved = try replica.saveView(id: id, name: name, queryJson: queryJson, now: now()) }
+        return saved
+    }
+
+    func deleteView(_ id: String) {
+        change { try replica.deleteView(id: id, now: now()) }
+    }
+
     /// Deleting: the note goes to the bin and stays there.
     func trash(_ id: String) {
         change { try replica.trash(id: id, now: now()) }
@@ -100,6 +118,7 @@ final class NotesModel: ObservableObject {
         notes = replica.notes()
         bin = replica.bin()
         tags = replica.tags()
+        views = replica.views().filter { $0.queryJson != nil }
         unsent = replica.unsent()
     }
 

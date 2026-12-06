@@ -9,16 +9,53 @@ struct NoteListView: View {
     @State private var showBin = false
     /// Only the notes with this tag are listed.
     @State private var tagFilter: String?
+    /// Only the notes this saved view finds are listed.
+    @State private var viewId: String?
+    /// A search from the builder, not saved.
+    @State private var search: String?
+    /// What is typed in the search field: looked for anywhere in a note.
+    @State private var typed = ""
+    @State private var builder: Builder?
+
+    /// The search form, opened for a new search or for a view.
+    private struct Builder: Identifiable {
+        let id = UUID()
+        var view: SavedView?
+        var start: String?
+    }
+
+    private var view: SavedView? { notes.views.first { $0.id == viewId } }
+
+    /// The search in force, as the core reads it.
+    private var query: String? {
+        let words = typed.trimmingCharacters(in: .whitespaces)
+        if !words.isEmpty { return QueryNode.group([.condition(words)]).json }
+        return search ?? view?.queryJson
+    }
 
     private var shown: [Note] {
+        if let query {
+            let found = notes.matching(query)
+            return notes.notes.filter { found.contains($0.id) }
+        }
         guard let tagFilter else { return notes.notes }
         return notes.notes.filter { $0.tags.contains(tagFilter) }
     }
 
+    private var title: String {
+        if search != nil { return "Search" }
+        return view?.name ?? tagFilter.map { "#\($0)" } ?? "Notes"
+    }
+
+    private func choose(tag: String? = nil, view: String? = nil, search: String? = nil) {
+        withAnimation { (tagFilter, viewId, self.search) = (tag, view, search) }
+    }
+
     var body: some View {
+        let shown = shown
         NavigationStack(path: $open) {
             List {
-                if !notes.tags.isEmpty || !notes.bin.isEmpty {
+                if !notes.tags.isEmpty || !notes.bin.isEmpty || !notes.views.isEmpty || search != nil {
                     filters
                         .listRowInsets(EdgeInsets())
                         .listRowSeparator(.hidden)
@@ -41,12 +78,15 @@ struct NoteListView: View {
                     } else if notes.notes.isEmpty {
                         EmptyState(systemImage: "note.text", title: "No notes yet.", hint: "Tap the pencil to write the first one.")
                     } else {
-                        EmptyState(systemImage: "tag", title: "No note matches.")
+                        EmptyState(systemImage: "magnifyingglass", title: "No note matches.")
                     }
                 }
             }
             .safeAreaInset(edge: .bottom) { SyncStatus(notes: notes) }
-            .navigationTitle(tagFilter.map { "#\($0)" } ?? "Notes")
+            .navigationTitle(title)
+            .searchable(text: $typed, prompt: "Search")
+            .textInputAutocapitalization(.never)
+            .autocorrectionDisabled()
             .navigationDestination(for: String.self) { id in
                 NoteEditorView(notes: notes, id: id)
             }
@@ -67,6 +107,13 @@ struct NoteListView: View {
                 }
                 ToolbarItem(placement: .primaryAction) {
                     Button {
+                        builder = Builder(start: search)
+                    } label: {
+                        Label("Search with conditions", systemImage: "line.3.horizontal.decrease.circle")
+                    }
+                }
+                ToolbarItem(placement: .primaryAction) {
+                    Button {
                         // As on the web: a note made while a tag is chosen gets that tag.
                         if let id = notes.create(tags: tagFilter.map { [$0] } ?? []) { open = [id] }
                     } label: {
@@ -79,7 +126,15 @@ struct NoteListView: View {
             // The last note with the chosen tag is gone, and so is the tag.
             if let tagFilter, !tags.contains(where: { $0.tag == tagFilter }) { self.tagFilter = nil }
         }
+        .onReceive(notes.$views) { views in
+            if let viewId, !views.contains(where: { $0.id == viewId }) { self.viewId = nil }
+        }
         .sheet(isPresented: $showBin) { BinView(notes: notes) }
+        .sheet(item: $builder) { builder in
+            SearchView(notes: notes, editing: builder.view, start: builder.start) { query, saved in
+                if let query { choose(search: query) } else { choose(view: saved) }
+            }
+        }
         .alert("Sign out?", isPresented: $confirmingSignOut) {
             Button("Sign out anyway", role: .destructive, action: signOut)
             Button("Cancel", role: .cancel) {}
@@ -97,11 +152,25 @@ struct NoteListView: View {
     private var filters: some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 8) {
-                Button { withAnimation { tagFilter = nil } } label: {
-                    TagChip(text: "All notes  \(notes.notes.count)", selected: tagFilter == nil)
+                if let search {
+                    Button { choose() } label: {
+                        TagChip(text: (try? describeQuery(queryJson: search).description) ?? "Search", systemImage: "xmark", selected: true)
+                    }
+                }
+                Button { choose() } label: {
+                    TagChip(text: "All notes  \(notes.notes.count)", selected: tagFilter == nil && viewId == nil && search == nil)
+                }
+                ForEach(notes.views, id: \.id) { each in
+                    Button { choose(view: viewId == each.id ? nil : each.id) } label: {
+                        TagChip(text: "\(each.name)  \(each.count)", systemImage: "bookmark", selected: viewId == each.id)
+                    }
+                    .contextMenu {
+                        Text(each.description)
+                        Button { builder = Builder(view: each) } label: { Label("Edit view", systemImage: "pencil") }
+                    }
                 }
                 ForEach(notes.tags, id: \.tag) { each in
-                    Button { withAnimation { tagFilter = tagFilter == each.tag ? nil : each.tag } } label: {
+                    Button { choose(tag: tagFilter == each.tag ? nil : each.tag) } label: {
                         TagChip(text: "#\(each.tag)  \(each.count)", selected: tagFilter == each.tag)
                     }
                 }
