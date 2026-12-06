@@ -13,7 +13,7 @@ textarea { font: inherit; color: inherit; border: 1px solid var(--line); backgro
 .row .cell { display: flex; flex-direction: column; flex: 1; min-width: 0; }
 .row .label { font-size: 0.75rem; font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase; color: var(--muted); }
 .row .value { overflow-wrap: anywhere; white-space: pre-wrap; }
-.row .value.secret-text, .row .value.code { font-family: var(--mono); align-self: stretch; letter-spacing: 0.03em; user-select: all; }
+.row .value.secret-text, .row .value.code { font-family: var(--mono); align-self: stretch; letter-spacing: 0.03em; -webkit-user-select: all; user-select: all; }
 .row .value.code { font-size: 1.25rem; letter-spacing: 0.08em; }
 .row a { color: var(--accent); }
 .row button { flex-shrink: 0; padding: 0.3rem 0.7rem; font-size: 0.85rem; background: var(--bg); }
