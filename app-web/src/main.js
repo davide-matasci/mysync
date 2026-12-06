@@ -131,7 +131,9 @@ async function openNotes(session) {
 
   const status = h('button.status', { type: 'button', title: 'Sync now', onclick: () => notes.syncNow() })
   const list = h('ul.notes')
-  const tagBar = h('div.tagbar')
+  const tagBar = h('ul.tagbar')
+  const backlinks = h('div.backlinks.hidden')
+  let titleBefore = ''
   const search = h('input.search', { type: 'search', placeholder: 'Search', 'aria-label': 'Search notes', oninput: () => { filter = search.value.toLowerCase(); renderList() } })
   const banner = h('div.banner.hidden')
   const toast = h('div.toast.hidden', { role: 'status' })
@@ -143,6 +145,7 @@ async function openNotes(session) {
   const titleInput = h('input.title-input', {
     type: 'text', placeholder: 'Title', 'aria-label': 'Title', autocomplete: 'off', maxlength: '200',
     oninput: scheduleSave,
+    onchange: () => renamed(),
     onkeydown: (event) => { if (event.key === 'Enter') { event.preventDefault(); editor.focus() } },
   })
   const tagMenu = h('ul.tag-menu.hidden', { role: 'listbox', id: 'tag-menu', 'aria-label': 'Tags' })
@@ -179,11 +182,12 @@ async function openNotes(session) {
     h('header.bar', {},
       h('button.back', { type: 'button', 'aria-label': 'Back to the list', onclick: () => select(null) }, '‹ Notes'),
       h('span.spacer'),
+      h('button', { type: 'button', title: 'Link to another note (or type [[ )', onclick: () => editor.startLink() }, 'Link'),
       h('button', { type: 'button', onclick: () => showHistory() }, 'History'),
       h('button.danger', { type: 'button', onclick: () => deleteOpen() }, 'Delete'),
     ),
     banner,
-    h('div.heading', {}, titleInput, tagRow),
+    h('div.heading', {}, titleInput, tagRow, backlinks),
     editorHost,
   )
   const shell = h('div.shell', {},
@@ -198,7 +202,45 @@ async function openNotes(session) {
     toast,
   )
 
-  const editor = createEditor(editorHost, scheduleSave)
+  const editor = createEditor(editorHost, {
+    onChange: scheduleSave,
+    onLink: (title) => followLink(title),
+    linkTargets: () => [...new Set(notes.list().filter((note) => note.id !== openId && !note.untitled).map((note) => note.ownTitle.trim()))],
+  })
+
+  /** Opens the note a link names; a link to a note that does not exist yet creates it. */
+  function followLink(title) {
+    save()
+    const target = notes.byTitle(title)
+    if (target) return select(target.id)
+    const id = notes.create('')
+    notes.patch(id, { title })
+    select(id)
+    editor.focus()
+  }
+
+  /** The title field was left with a new title: links to this note follow it. */
+  function renamed() {
+    save()
+    const [from, to] = [titleBefore.trim(), titleInput.value.trim()]
+    titleBefore = titleInput.value
+    if (!openId || !from || !to || from.toLowerCase() === to.toLowerCase()) return
+    // Another note still answers to the old title: its links are not ours to move.
+    if (notes.byTitle(from)) return
+    const changed = notes.renameLinks(from, to)
+    if (changed) {
+      editor.merge(notes.get(openId).text)
+      say(`Links in ${changed === 1 ? '1 note' : `${changed} notes`} now point to “${to}”.`)
+    }
+    renderBacklinks()
+  }
+
+  function renderBacklinks() {
+    const note = openId && notes.get(openId)
+    const from = note && !note.untitled ? notes.linkingTo(note.ownTitle).filter((other) => other.id !== note.id) : []
+    backlinks.classList.toggle('hidden', !from.length)
+    backlinks.replaceChildren('Linked from ', ...from.flatMap((other, i) => [i ? ', ' : '', h('button.link', { type: 'button', onclick: () => select(other.id) }, other.title)]))
+  }
 
   function save() {
     clearTimeout(saveTimer)
@@ -300,11 +342,11 @@ async function openNotes(session) {
     const tags = notes.tags()
     if (tagFilter && !tags.some(({ tag }) => tag === tagFilter)) tagFilter = null
     tagBar.classList.toggle('hidden', !tags.length)
+    const row = (label, count, selected, choose) =>
+      h('li', { class: selected ? 'selected' : '' }, h('button', { type: 'button', onclick: () => { choose(); renderList() } }, h('span.name', {}, label), h('span.count', {}, String(count))))
     tagBar.replaceChildren(
-      h('button', { type: 'button', class: tagFilter ? '' : 'selected', onclick: () => { tagFilter = null; renderList() } }, 'All'),
-      ...tags.map(({ tag, count }) =>
-        h('button', { type: 'button', class: tag === tagFilter ? 'selected' : '', onclick: () => { tagFilter = tag === tagFilter ? null : tag; renderList() } }, tag, h('span.count', {}, ` ${count}`)),
-      ),
+      row('All notes', all.length, !tagFilter, () => { tagFilter = null }),
+      ...tags.map(({ tag, count }) => row(`#${tag}`, count, tag === tagFilter, () => { tagFilter = tag === tagFilter ? null : tag })),
     )
     const matches = (note) => `${note.ownTitle}\n${note.text}\n${note.tags.join(' ')}`.toLowerCase().includes(filter)
     const shown = all.filter((note) => (!tagFilter || note.tags.includes(tagFilter)) && (!filter || matches(note)))
@@ -312,7 +354,8 @@ async function openNotes(session) {
       ...shown.map((note) =>
         h('li', { class: note.id === openId ? 'selected' : '' },
           h('button', { type: 'button', onclick: () => select(note.id) },
-            h('span.title', {}, note.title),
+            h('span', { class: note.untitled ? 'title untitled' : 'title' }, note.title),
+            note.preview && h('span.preview-line', {}, note.preview),
             h('span.meta', {},
               note.conflictOf && h('span.badge', {}, 'Conflict copy'),
               when(note.updatedAt),
@@ -360,12 +403,13 @@ async function openNotes(session) {
     if (openId) {
       const note = notes.get(openId)
       editor.open(note.text)
-      titleInput.value = note.ownTitle
+      titleInput.value = titleBefore = note.ownTitle
       tagInput.value = ''
     }
     renderList()
     renderBanner()
     renderTags()
+    renderBacklinks()
   }
 
   function newNote() {
@@ -400,23 +444,47 @@ async function openNotes(session) {
     dialog.addEventListener('close', close)
     try {
       const versions = await notes.history(id)
-      const preview = h('pre.preview')
+      const preview = h('div.preview')
       const restore = h('button.primary', { type: 'button', disabled: true }, 'Restore this version')
       let chosen = null
       restore.addEventListener('click', () => {
-        if (chosen == null || openId !== id) return
-        editor.merge(chosen)
+        if (!chosen || openId !== id) return
+        titleInput.value = chosen.ownTitle
+        editor.merge(chosen.text)
         save()
+        notes.patch(id, { tags: chosen.tags })
+        renamed()
+        renderTags()
         close()
       })
-      const items = versions.map((version) =>
+      // What each version changed, compared with the one before it.
+      const whatChanged = (version, older) => {
+        if (version.deleted) return 'Deleted'
+        if (!version.note) return 'Cannot be read'
+        if (!older) return 'Created'
+        if (!older.note) return 'Restored'
+        const parts = []
+        if (version.note.ownTitle !== older.note.ownTitle) parts.push('title')
+        if (version.note.text !== older.note.text) parts.push('text')
+        if (version.note.tags.join('\n') !== older.note.tags.join('\n')) parts.push('tags')
+        return parts.length ? `Changed ${parts.join(', ')}` : 'No visible change'
+      }
+      const items = versions.map((version, i) =>
         h('li', {},
           h('button', { type: 'button', onclick: (event) => {
-            chosen = version.text
-            preview.textContent = version.deleted ? '(deleted)' : version.text ?? '(cannot be read)'
-            restore.disabled = version.text == null
+            chosen = version.note
+            preview.replaceChildren(
+              ...(version.note
+                ? [
+                    h('div', { class: version.note.untitled ? 'title untitled' : 'title' }, version.note.title),
+                    version.note.tags.length ? h('div.tags-line', {}, version.note.tags.map((tag) => h('span.chip', {}, tag))) : null,
+                    h('pre', {}, version.note.text),
+                  ]
+                : [h('p.hint', {}, version.deleted ? 'The note was deleted here.' : 'This version cannot be read.')]),
+            )
+            restore.disabled = !version.note
             for (const item of items) item.classList.toggle('selected', item === event.currentTarget.parentElement)
-          } }, new Date(version.at).toLocaleString(), version.deleted ? ' — deleted' : ''),
+          } }, h('span', {}, new Date(version.at).toLocaleString()), h('span.what', {}, whatChanged(version, versions[i + 1]))),
         ),
       )
       dialog.lastChild.replaceWith(
@@ -460,11 +528,12 @@ async function openNotes(session) {
     } else if (openId && outcome.changed.includes(openId)) {
       const note = notes.get(openId)
       editor.merge(note.text)
-      if (titleInput.value !== note.ownTitle) titleInput.value = note.ownTitle
+      if (titleInput.value !== note.ownTitle) titleInput.value = titleBefore = note.ownTitle
     }
     renderList()
     renderBanner()
     renderTags()
+    renderBacklinks()
     applySettings()
     if (outcome.conflicts.length) say('A note was changed on two devices at once. Both versions were kept; look for “Conflict copy”.')
     else if (outcome.unreadable.length) say('Some notes on the server could not be read with this account’s key.')

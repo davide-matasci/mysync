@@ -1,9 +1,10 @@
+import { autocompletion, completionKeymap, startCompletion } from '@codemirror/autocomplete'
 import { defaultKeymap, history, historyKeymap, indentWithTab } from '@codemirror/commands'
 import { markdown } from '@codemirror/lang-markdown'
 import { HighlightStyle, syntaxHighlighting } from '@codemirror/language'
 import { searchKeymap, highlightSelectionMatches, search } from '@codemirror/search'
 import { Annotation, Compartment, EditorState } from '@codemirror/state'
-import { EditorView, drawSelection, keymap, placeholder } from '@codemirror/view'
+import { Decoration, EditorView, MatchDecorator, ViewPlugin, drawSelection, keymap, placeholder } from '@codemirror/view'
 import { tags } from '@lezer/highlight'
 
 const fromOutside = Annotation.define()
@@ -20,8 +21,41 @@ const highlight = HighlightStyle.define([
   { tag: [tags.processingInstruction, tags.meta, tags.quote], color: 'var(--muted)' },
 ])
 
-/** A Markdown editor in `parent`; `onChange` fires when the user edits. */
-export function createEditor(parent, onChange) {
+// A link to another note is its title in double square brackets: [[Title]].
+const LINK = /\[\[([^\[\]\n]+)\]\]/g
+const linkDecorator = new MatchDecorator({
+  regexp: LINK,
+  decoration: (match) => Decoration.mark({ class: 'cm-notelink', attributes: { 'data-note-link': match[1].trim() } }),
+})
+const noteLinks = ViewPlugin.fromClass(
+  class {
+    constructor(view) {
+      this.decorations = linkDecorator.createDeco(view)
+    }
+    update(update) {
+      this.decorations = linkDecorator.updateDeco(update, this.decorations)
+    }
+  },
+  { decorations: (plugin) => plugin.decorations },
+)
+
+/**
+ * A Markdown editor in `parent`.
+ * `onChange` fires when the user edits, `onLink(title)` when a note link is
+ * clicked, and `linkTargets()` returns the titles that `[[` can complete to.
+ */
+export function createEditor(parent, { onChange, onLink, linkTargets }) {
+  // After "[[", offer the titles of the other notes.
+  const completeLink = (context) => {
+    const before = context.matchBefore(/\[\[[^\[\]\n]*/)
+    if (!before) return null
+    const closed = context.state.sliceDoc(context.pos, context.pos + 2) === ']]'
+    return {
+      from: before.from + 2,
+      options: linkTargets().map((title) => ({ label: title, type: 'text', apply: closed ? title : `${title}]]` })),
+      validFor: /^[^\[\]\n]*$/,
+    }
+  }
   // Whether the browser checks spelling and corrects while typing.
   let assist = true
   const typing = new Compartment()
@@ -41,7 +75,18 @@ export function createEditor(parent, onChange) {
     search({ top: true }),
     highlightSelectionMatches(),
     placeholder('Write something…'),
-    keymap.of([...defaultKeymap, ...historyKeymap, ...searchKeymap, indentWithTab]),
+    noteLinks,
+    autocompletion({ override: [completeLink], icons: false }),
+    EditorView.domEventHandlers({
+      click(event) {
+        const link = event.target.closest?.('[data-note-link]')
+        if (!link || event.altKey) return false
+        event.preventDefault()
+        onLink(link.dataset.noteLink)
+        return true
+      },
+    }),
+    keymap.of([...completionKeymap, ...defaultKeymap, ...historyKeymap, ...searchKeymap, indentWithTab]),
     typing.of(typingAttributes()),
     EditorView.updateListener.of((update) => {
       if (update.docChanged && !update.transactions.some((t) => t.annotation(fromOutside))) onChange()
@@ -52,6 +97,18 @@ export function createEditor(parent, onChange) {
   return {
     text: () => view.state.doc.toString(),
     focus: () => view.focus(),
+    /** Starts a link at the cursor and offers the notes to link to. */
+    startLink() {
+      const { from, to } = view.state.selection.main
+      const selected = view.state.sliceDoc(from, to)
+      if (selected) {
+        view.dispatch({ changes: { from, to, insert: `[[${selected}]]` }, selection: { anchor: from + selected.length + 4 } })
+      } else {
+        view.dispatch({ changes: { from, insert: '[[' }, selection: { anchor: from + 2 } })
+        startCompletion(view)
+      }
+      view.focus()
+    },
     setTypingAssistance(on) {
       if (assist === on) return
       assist = on

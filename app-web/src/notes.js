@@ -98,14 +98,41 @@ export class Notes extends EventTarget {
   async history(id) {
     const revisions = JSON.parse(await api(this.session.server, 'GET', `/v1/items/${id}/revisions`, { token: this.session.token }))
     return revisions.map((revision) => {
-      let text = null
+      let note = null
       if (!revision.deleted) {
         try {
-          text = JSON.parse(this.replica.decrypt(id, revision.blob)).fields.text ?? ''
+          note = toNote({ id, content: JSON.parse(this.replica.decrypt(id, revision.blob)), dirty: false })
         } catch {}
       }
-      return { rev: revision.rev, at: revision.created_at, deleted: revision.deleted, text }
+      return { rev: revision.rev, at: revision.created_at, deleted: revision.deleted, note }
     })
+  }
+
+  /** The note a link points to: the most recently changed one with that title. */
+  byTitle(title) {
+    const wanted = sameTitle(title)
+    return this.list().find((note) => note.ownTitle && sameTitle(note.ownTitle) === wanted) ?? null
+  }
+
+  /** The notes whose text links to the note with this title. */
+  linkingTo(title) {
+    if (!title.trim()) return []
+    const wanted = sameTitle(title)
+    return this.list().filter((note) => linksIn(note.text).some((link) => sameTitle(link) === wanted))
+  }
+
+  /** After a note was renamed, makes the links to it follow. Returns how many notes changed. */
+  renameLinks(from, to) {
+    const wanted = sameTitle(from)
+    let changed = 0
+    for (const note of this.list()) {
+      const text = note.text.replace(LINK, (whole, title) => (sameTitle(title) === wanted ? `[[${to}]]` : whole))
+      if (text !== note.text) {
+        this.patch(note.id, { text })
+        changed++
+      }
+    }
+    return changed
   }
 
   changed() {
@@ -209,8 +236,11 @@ function toNote(item) {
     text,
     /** What the user typed as the title; may be empty. */
     ownTitle: title,
-    /** What to show: the title, or else the first line of the text. */
-    title: title.trim() || titleOf(text),
+    /** What to show as the title. */
+    title: title.trim() || 'Untitled',
+    untitled: !title.trim(),
+    /** The beginning of the text, on one line, for the list. */
+    preview: text.replace(/\s+/g, ' ').trim().slice(0, 120),
     tags: Array.isArray(tags) ? tags.filter((tag) => typeof tag === 'string') : [],
     updatedAt: item.content.updated_at,
     conflictOf: item.content.conflict_of ?? null,
@@ -223,11 +253,7 @@ export function cleanTag(text) {
   return text.trim().replace(/^#+/, '').replace(/[,\s]+/g, '-').toLowerCase().slice(0, 40)
 }
 
-/** The first line with something on it, without Markdown markers. */
-export function titleOf(text) {
-  for (const line of text.split('\n')) {
-    const title = line.replace(/^[\s#>*\-+]+/, '').trim()
-    if (title) return title.slice(0, 120)
-  }
-  return 'Untitled'
-}
+const LINK = /\[\[([^\[\]\n]+)\]\]/g
+const linksIn = (text) => [...text.matchAll(LINK)].map((match) => match[1])
+/** Titles are compared without regard to case or surrounding spaces. */
+const sameTitle = (title) => title.trim().toLowerCase()

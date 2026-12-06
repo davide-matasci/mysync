@@ -121,7 +121,10 @@ try {
   await b.page.getByLabel('Username').fill('Davide')
   await b.page.getByLabel('Password', { exact: true }).fill(password)
   await b.page.getByRole('button', { name: 'Sign in' }).click()
-  await b.page.locator('.notes .title', { hasText: 'Shopping' }).click()
+  // A note without a title is listed as Untitled, with the start of its text.
+  assert.equal(await b.page.locator('.notes .title').innerText(), 'Untitled')
+  assert.match(await b.page.locator('.notes .preview-line').innerText(), /^# Shopping milk/)
+  await b.page.locator('.notes li button').click()
   assert.deepEqual(await noteTexts(b.page), ['# Shopping\nmilk\nbread\neggs\napples\n'])
 
   // A wrong password is refused.
@@ -184,7 +187,8 @@ try {
   await a.page.getByRole('button', { name: 'History' }).click()
   await eventually(async () => assert.ok((await a.page.locator('.versions li').count()) >= 3), 'history lists versions')
   await a.page.locator('.versions li button').last().click()
-  assert.match(await a.page.locator('.preview').innerText(), /^# Shopping\nmilk/)
+  assert.match(await a.page.locator('.preview pre').innerText(), /^# Shopping\nmilk/)
+  assert.equal(await a.page.locator('.versions li .what').last().innerText(), 'Created')
   if (shots) await a.page.screenshot({ path: join(shots, '3-history.png') })
   await a.page.getByRole('button', { name: 'Restore this version' }).click()
   await saved(a.page)
@@ -246,6 +250,35 @@ try {
   await sync(b.page)
   await eventually(async () => assert.equal(await b.page.locator('.cm-content').getAttribute('spellcheck'), 'false'), 'B follows the setting')
   assert.equal(await b.page.evaluate(() => window.mysync.notes.list().length), 2, 'settings are not listed as a note')
+
+  // Linking: "[[" offers the other notes, a click on the link opens the note,
+  // the target lists where it is linked from, and renaming it moves the links.
+  await type(a.page, '\nsee [[Gro')
+  await a.page.locator('.cm-tooltip-autocomplete li', { hasText: 'Groceries' }).waitFor()
+  await a.page.keyboard.press('Enter')
+  await eventually(async () => assert.match(await a.page.evaluate(() => window.mysync.editor.text()), /see \[\[Groceries\]\]$/), 'the link was inserted')
+  if (shots) await a.page.screenshot({ path: join(shots, '8-link.png') })
+  await a.page.locator('.cm-notelink').click()
+  await eventually(async () => assert.equal(await a.page.getByLabel('Title').inputValue(), 'Groceries'), 'the link opens the note')
+  assert.match(await a.page.locator('.backlinks').innerText(), /Linked from Untitled/)
+  await a.page.getByLabel('Title').fill('Food list')
+  await a.page.getByLabel('Title').press('Enter')
+  await a.page.getByText('now point to').waitFor()
+  await a.page.locator('.backlinks button').click()
+  assert.match(await a.page.evaluate(() => window.mysync.editor.text()), /see \[\[Food list\]\]$/)
+  await saved(a.page)
+
+  // The history tells a tag or title change apart from a text change, and shows them.
+  await a.page.locator('.notes li:has(.title:text-is("Food list")) button').click()
+  await a.page.getByRole('button', { name: 'History' }).click()
+  await eventually(async () => assert.equal(await a.page.locator('.versions li .what').first().innerText(), 'Changed title'), 'history names the change')
+  const changes = await a.page.locator('.versions li .what').allInnerTexts()
+  assert.ok(changes.includes('Changed tags'), changes.join(' | '))
+  await a.page.locator('.versions li button').first().click()
+  assert.equal(await a.page.locator('.preview .title').innerText(), 'Food list')
+  assert.equal(await a.page.locator('.preview .chip').count(), 3)
+  if (shots) await a.page.screenshot({ path: join(shots, '9-history.png') })
+  await a.page.getByRole('button', { name: 'Close' }).click()
 
   // Deleting on A removes it on B.
   await a.page.locator('.notes li:not(:has(.badge)) button').first().click()
