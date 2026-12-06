@@ -2,10 +2,10 @@
 //! as JSON text, which keeps this layer thin and the same shape as the
 //! bindings for native apps will have.
 
-use crate::crypto::{self, KdfParams};
+use crate::client;
+use crate::crypto;
 use crate::merge::Fields;
-use crate::notes::{self, Note, Query};
-use crate::protocol::{RegisterRequest, SyncResponse};
+use crate::notes::{self, Query};
 use serde::Serialize;
 use serde_json::json;
 use wasm_bindgen::prelude::*;
@@ -20,44 +20,131 @@ fn fields(text: &str) -> JsResult<Fields> {
     Ok(serde_json::from_str(text)?)
 }
 
-/// Everything needed to create an account: the request for the server, and
-/// the new master key for this device to keep.
-#[wasm_bindgen]
-pub fn new_account(username: &str, password: &str) -> JsResult<String> {
-    let kdf = KdfParams::generate()?;
-    let keys = crypto::derive_password_keys(password, &kdf)?;
-    let master_key = crypto::generate_key()?;
-    let request = RegisterRequest {
-        username: username.into(),
-        kdf,
-        auth_key: crypto::encode(&keys.auth_key),
-        wrapped_master_key: crypto::wrap_master_key(&keys.wrap_key, &master_key)?,
-    };
-    to_json(&json!({ "request": request, "master_key": crypto::encode(&master_key) }))
+fn fail(failure: client::Failure) -> JsError {
+    // The app reads the failure back out of the message (see api.js).
+    JsError::new(&json!({ "failure": failure }).to_string())
 }
 
-/// Stretches the password: `auth_key` goes to the server, `wrap_key` stays.
-#[wasm_bindgen]
-pub fn sign_in_keys(password: &str, kdf_json: &str) -> JsResult<String> {
-    let kdf: KdfParams = serde_json::from_str(kdf_json)?;
-    let keys = crypto::derive_password_keys(password, &kdf)?;
-    to_json(&json!({ "auth_key": crypto::encode(&keys.auth_key), "wrap_key": crypto::encode(&keys.wrap_key) }))
+fn answer(json: &str) -> JsResult<client::Response> {
+    Ok(serde_json::from_str(json)?)
 }
 
-/// What the server needs for a new password; `auth_key`, proving the current
-/// one, is added by the caller.
+fn sent<T: Serialize>(result: client::Result<T>) -> JsResult<String> {
+    to_json(&result.map_err(fail)?)
+}
+
+/// Tidies what was typed as the server's address.
 #[wasm_bindgen]
-pub fn new_password(password: &str, master_key: &str) -> JsResult<String> {
-    let kdf = KdfParams::generate()?;
-    let keys = crypto::derive_password_keys(password, &kdf)?;
-    let wrapped = crypto::wrap_master_key(&keys.wrap_key, &crypto::decode_key(master_key)?)?;
-    to_json(&json!({ "kdf": kdf, "new_auth_key": crypto::encode(&keys.auth_key), "wrapped_master_key": wrapped }))
+pub fn server_url(text: &str) -> String {
+    client::server_url(text)
 }
 
 #[wasm_bindgen]
-pub fn unwrap_master_key(wrap_key: &str, wrapped: &str) -> JsResult<String> {
-    let master = crypto::unwrap_master_key(&crypto::decode_key(wrap_key)?, wrapped)?;
-    Ok(crypto::encode(&master))
+pub fn registration_request(server: &str) -> JsResult<String> {
+    to_json(&client::registration_request(server))
+}
+
+#[wasm_bindgen]
+pub fn registration_open(response: &str) -> JsResult<bool> {
+    Ok(client::registration_open(&answer(response)?))
+}
+
+#[wasm_bindgen]
+pub fn register_request(server: &str, username: &str, password: &str) -> JsResult<String> {
+    sent(client::register_request(server, username, password))
+}
+
+/// Fails, with the reason, unless the answer is a good one.
+#[wasm_bindgen]
+pub fn check(response: &str) -> JsResult<()> {
+    answer(response)?.ok().map(|_| ()).map_err(fail)
+}
+
+#[wasm_bindgen]
+pub struct SignIn(client::SignIn);
+
+#[wasm_bindgen]
+impl SignIn {
+    #[wasm_bindgen(constructor)]
+    pub fn new(server: &str, username: &str) -> SignIn {
+        SignIn(client::SignIn::new(server, username))
+    }
+
+    pub fn params_request(&self) -> JsResult<String> {
+        to_json(&self.0.params_request())
+    }
+
+    pub fn login_request(&mut self, password: &str, code: &str, params: &str) -> JsResult<String> {
+        sent(self.0.login_request(password, code, &answer(params)?))
+    }
+
+    /// The session, for the app to keep.
+    pub fn session(&self, login: &str) -> JsResult<String> {
+        sent(self.0.session(&answer(login)?))
+    }
+}
+
+#[wasm_bindgen]
+pub struct Session(client::Session);
+
+#[wasm_bindgen]
+impl Session {
+    #[wasm_bindgen(constructor)]
+    pub fn new(session_json: &str) -> JsResult<Session> {
+        Ok(Session(serde_json::from_str(session_json)?))
+    }
+
+    pub fn sync_request(&self, replica: &mut Replica) -> JsResult<String> {
+        sent(self.0.sync_request(&mut replica.0))
+    }
+
+    pub fn finish_sync(&self, replica: &mut Replica, response: &str) -> JsResult<String> {
+        sent(self.0.finish_sync(&mut replica.0, &answer(response)?))
+    }
+
+    pub fn logout_request(&self) -> JsResult<String> {
+        to_json(&self.0.logout_request())
+    }
+
+    pub fn history_request(&self, id: &str) -> JsResult<String> {
+        to_json(&self.0.history_request(id))
+    }
+
+    pub fn history(&self, replica: &Replica, id: &str, response: &str) -> JsResult<String> {
+        sent(self.0.history(&replica.0, id, &answer(response)?))
+    }
+
+    pub fn password_params_request(&self) -> JsResult<String> {
+        to_json(&self.0.password_params_request())
+    }
+
+    pub fn password_request(&self, current: &str, new: &str, params: &str) -> JsResult<String> {
+        sent(self.0.password_request(current, new, &answer(params)?))
+    }
+
+    pub fn account_request(&self) -> JsResult<String> {
+        to_json(&self.0.account_request())
+    }
+
+    pub fn two_step_on(&self, response: &str) -> JsResult<bool> {
+        self.0.two_step_on(&answer(response)?).map_err(fail)
+    }
+
+    pub fn two_step_setup_request(&self) -> JsResult<String> {
+        sent(self.0.two_step_setup_request())
+    }
+
+    pub fn two_step_setup(&self, response: &str) -> JsResult<String> {
+        sent(self.0.two_step_setup(&answer(response)?))
+    }
+
+    pub fn two_step_enable_request(&self, code: &str) -> JsResult<String> {
+        sent(self.0.two_step_enable_request(code))
+    }
+
+    pub fn two_step_disable_request(&self, code: &str) -> JsResult<String> {
+        sent(self.0.two_step_disable_request(code))
+    }
 }
 
 /// Tidies a tag as typed.
@@ -123,11 +210,6 @@ impl Replica {
         to_json(&self.0.linking_to(id))
     }
 
-    /// Reads a blob as the server holds it, such as an old revision, as a note.
-    pub fn decrypt_note(&self, id: &str, blob: &str) -> JsResult<String> {
-        to_json(&Note::read(id, &self.0.decrypt(id, blob)?, false))
-    }
-
     pub fn unsent(&self) -> u32 {
         self.0.unsent() as u32
     }
@@ -144,25 +226,7 @@ impl Replica {
         Ok(self.0.delete(id, now as i64)?)
     }
 
-    pub fn begin_sync(&mut self) -> JsResult<String> {
-        to_json(&self.0.begin_sync()?)
-    }
-
-    pub fn finish_sync(&mut self, response_json: &str) -> JsResult<String> {
-        let response: SyncResponse = serde_json::from_str(response_json)?;
-        to_json(&self.0.finish_sync(&response)?)
-    }
-
-    pub fn abort_sync(&mut self) {
-        self.0.abort_sync()
-    }
-
     pub fn drain_persist(&mut self) -> JsResult<String> {
         to_json(&self.0.drain_persist()?)
-    }
-
-    /// Reads a blob as the server holds it, such as an old revision.
-    pub fn decrypt(&self, id: &str, blob: &str) -> JsResult<String> {
-        to_json(&self.0.decrypt(id, blob)?)
     }
 }

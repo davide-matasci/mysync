@@ -1,7 +1,7 @@
 import init from './core/mysync_core.js'
 import qrcode from 'qrcode-generator'
-import { changePassword, createAccount, registrationOpen, signIn, twoStepDisable, twoStepEnable, twoStepOn, twoStepSetup } from './account.js'
-import { api, serverUrl } from './api.js'
+import { changePassword, createAccount, registrationOpen, signIn, endSession, twoStepDisable, twoStepEnable, twoStepOn, twoStepSetup } from './account.js'
+import { serverUrl } from './api.js'
 import { h } from './dom.js'
 import { createEditor } from './editor.js'
 import { Notes, cleanTag, describeQuery } from './notes.js'
@@ -321,7 +321,7 @@ async function openNotes(session) {
     dialog.append(importPicker)
     const twoStepHint = h('span.hint', {}, 'Signing in also asks for a code from an authenticator app on your phone.')
     const twoStepButton = h('button', { type: 'button', disabled: true }, 'Checking…')
-    twoStepOn(session).then((on) => {
+    twoStepOn(notes.link).then((on) => {
       twoStepHint.textContent = on ? 'On. Signing in asks for a code from your authenticator app.' : twoStepHint.textContent
       twoStepButton.textContent = on ? 'Turn off…' : 'Turn on…'
       twoStepButton.disabled = false
@@ -403,7 +403,7 @@ async function openNotes(session) {
       if (next.value.length < 10) return (message.textContent = 'Use at least 10 characters; this password protects everything.'), false
       message.textContent = 'Making the new keys…'
       try {
-        await changePassword(session, current.value, next.value)
+        await changePassword(notes.link, current.value, next.value)
       } catch (error) {
         if (error?.status !== 401) throw error
         return (message.textContent = 'The current password is not right.'), false
@@ -429,7 +429,7 @@ async function openNotes(session) {
         h('label', {}, 'Code from your authenticator app', code),
       ], 'Turn off', async (message) => {
         try {
-          await twoStepDisable(session, code.value)
+          await twoStepDisable(notes.link, code.value)
         } catch (error) {
           return wrong(error, message)
         }
@@ -440,14 +440,9 @@ async function openNotes(session) {
     }
     let setup
     try {
-      setup = await twoStepSetup(session)
+      setup = await twoStepSetup(notes.link)
     } catch (error) {
       say(error?.message || String(error))
-      return
-    }
-    // The address comes from the server; only one for an authenticator app is shown or linked.
-    if (!/^otpauth:\/\/totp\/[^\s<>"']+$/.test(setup.uri) || !/^[A-Z2-7]{16,64}$/.test(setup.secret)) {
-      say('The server sent a setup key that is not valid.')
       return
     }
     const qr = qrcode(0, 'M')
@@ -461,7 +456,7 @@ async function openNotes(session) {
       h('p.hint', {}, 'If you lose the app, you cannot sign in on a new device; whoever runs the server can turn this off again (mysync two-step-off).'),
     ], 'Turn on', async (message) => {
       try {
-        await twoStepEnable(session, code.value)
+        await twoStepEnable(notes.link, code.value)
       } catch (error) {
         return wrong(error, message)
       }
@@ -764,7 +759,7 @@ async function openNotes(session) {
     releaseTab()
     await notes.writes
     records.close()
-    api(session.server, 'POST', '/v1/logout', { token: session.token }).catch(() => {})
+    endSession(notes.link)
     clearSession()
     await deleteRecords(session).catch(() => {})
     await showSignIn(session)

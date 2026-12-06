@@ -1,64 +1,69 @@
-import { new_account, new_password, sign_in_keys, unwrap_master_key } from './core/mysync_core.js'
-import { api } from './api.js'
+// Accounts: the steps are the core's (client.rs); this carries them out.
+
+import { SignIn, check, register_request, registration_open, registration_request } from './core/mysync_core.js'
+import { core, send } from './api.js'
 
 // Stretching the password takes a second or two and blocks the page while it
 // runs; this lets a "working" message appear first.
 const nextFrame = () => new Promise((resolve) => setTimeout(resolve, 30))
-
-/** The keys a password gives for an account as it is on the server now. */
-async function passwordKeys(server, username, password) {
-  const kdf = await api(server, 'GET', `/v1/auth/params?username=${encodeURIComponent(username)}`)
-  await nextFrame()
-  return JSON.parse(sign_in_keys(password, kdf))
-}
 
 /**
  * `code` is the one from the authenticator app. Where it is needed and
  * missing, the error has `data.code_required`.
  */
 export async function signIn(server, username, password, code = '') {
-  username = username.trim().toLowerCase()
-  const keys = await passwordKeys(server, username, password)
-  const body = { username, auth_key: keys.auth_key, totp: code.trim() || undefined }
-  const login = JSON.parse(await api(server, 'POST', '/v1/login', { body }))
-  const masterKey = unwrap_master_key(keys.wrap_key, login.wrapped_master_key)
-  return { server, username, token: login.token, masterKey }
+  const steps = new SignIn(server, username)
+  try {
+    const params = await send(steps.params_request())
+    await nextFrame()
+    const login = await send(core(() => steps.login_request(password, code, params)))
+    return JSON.parse(core(() => steps.session(login)))
+  } finally {
+    steps.free()
+  }
 }
 
 export async function createAccount(server, username, password) {
-  username = username.trim().toLowerCase()
   await nextFrame()
-  const account = JSON.parse(new_account(username, password))
-  await api(server, 'POST', '/v1/register', { body: account.request })
+  const answer = await send(core(() => register_request(server, username, password)))
+  core(() => check(answer))
   return signIn(server, username, password)
 }
 
 export async function registrationOpen(server) {
   if (!server) return false
-  try {
-    return JSON.parse(await api(server, 'GET', '/v1/info')).registration_open === true
-  } catch {
-    return false
-  }
+  return registration_open(await send(registration_request(server)))
 }
 
 /** Sets a new password. The notes' key stays; it is wrapped with the new password. */
-export async function changePassword(session, currentPassword, newPassword) {
-  const keys = await passwordKeys(session.server, session.username, currentPassword)
+export async function changePassword(link, currentPassword, newPassword) {
+  const params = await send(link.password_params_request())
   await nextFrame()
-  const body = { auth_key: keys.auth_key, ...JSON.parse(new_password(newPassword, session.masterKey)) }
-  await api(session.server, 'POST', '/v1/password', { token: session.token, body })
+  const answer = await send(core(() => link.password_request(currentPassword, newPassword, params)))
+  core(() => check(answer))
 }
 
 /** Whether two-step sign-in is on for the account. */
-export async function twoStepOn(session) {
-  return JSON.parse(await api(session.server, 'GET', '/v1/account', { token: session.token })).two_step === true
+export async function twoStepOn(link) {
+  const answer = await send(link.account_request())
+  return core(() => link.two_step_on(answer))
 }
 
 /** Starts turning two-step sign-in on: `{ secret, uri }` for the authenticator app. */
-export async function twoStepSetup(session) {
-  return JSON.parse(await api(session.server, 'POST', '/v1/totp/setup', { token: session.token, body: {} }))
+export async function twoStepSetup(link) {
+  const answer = await send(core(() => link.two_step_setup_request()))
+  return JSON.parse(core(() => link.two_step_setup(answer)))
 }
 
-export const twoStepEnable = (session, code) => api(session.server, 'POST', '/v1/totp/enable', { token: session.token, body: { code } })
-export const twoStepDisable = (session, code) => api(session.server, 'POST', '/v1/totp/disable', { token: session.token, body: { code } })
+export async function twoStepEnable(link, code) {
+  const answer = await send(core(() => link.two_step_enable_request(code)))
+  core(() => check(answer))
+}
+
+export async function twoStepDisable(link, code) {
+  const answer = await send(core(() => link.two_step_disable_request(code)))
+  core(() => check(answer))
+}
+
+/** Tells the server the session is over. */
+export const endSession = (link) => send(link.logout_request())

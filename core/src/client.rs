@@ -1,0 +1,421 @@
+//! Talking to the server, without doing the talking.
+//!
+//! This says what to send and reads what comes back; each app only carries a
+//! [`Request`] to the server and brings back the [`Response`], with whatever
+//! its platform offers for that. What an account is, how signing in goes and
+//! what an error means is then the same in every app.
+
+use crate::crypto::{self, KdfParams};
+use crate::notes::Note;
+use crate::protocol::{LoginRequest, LoginResponse, PasswordRequest, RegisterRequest, Revision, SyncResponse};
+use crate::{Replica, SyncOutcome};
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Request {
+    pub method: &'static str,
+    pub url: String,
+    /// Goes in the `Authorization` header, after `Bearer `.
+    pub token: Option<String>,
+    /// JSON, to send as `application/json`.
+    pub body: Option<String>,
+}
+
+impl Request {
+    fn get(server: &str, path: &str) -> Request {
+        Request { method: "GET", url: format!("{server}{path}"), token: None, body: None }
+    }
+
+    fn post(server: &str, path: &str, body: &impl Serialize) -> Result<Request> {
+        let body = serde_json::to_string(body).map_err(|error| crate::Error::Invalid(error.to_string()))?;
+        Ok(Request { method: "POST", url: format!("{server}{path}"), token: None, body: Some(body) })
+    }
+
+    fn with(mut self, session: &Session) -> Request {
+        self.token = Some(session.token.clone());
+        self
+    }
+}
+
+/// What came back. `status` is 0 when the server could not be reached.
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct Response {
+    pub status: u16,
+    #[serde(default)]
+    pub body: String,
+}
+
+/// Why something did not work, in words fit to show.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, thiserror::Error)]
+#[error("{message}")]
+pub struct Failure {
+    /// The server's status code; 0 when this is not the server's answer.
+    pub status: u16,
+    pub message: String,
+    /// The server could not be reached: nothing is wrong, try again later.
+    pub unreachable: bool,
+    /// Signing in needs the code from the authenticator app.
+    pub code_required: bool,
+    /// The code from the authenticator app was not accepted.
+    pub wrong_code: bool,
+}
+
+impl From<crate::Error> for Failure {
+    fn from(error: crate::Error) -> Failure {
+        let mut message = error.to_string();
+        if let Some(first) = message.get(..1) {
+            message = format!("{}{}.", first.to_uppercase(), &message[1..]);
+        }
+        Failure { status: 0, message, unreachable: false, code_required: false, wrong_code: false }
+    }
+}
+
+pub type Result<T> = std::result::Result<T, Failure>;
+
+impl Response {
+    /// The body of a good answer, or what went wrong.
+    pub fn ok(&self) -> Result<&str> {
+        if (200..300).contains(&self.status) {
+            return Ok(&self.body);
+        }
+        let mut failure = Failure {
+            status: self.status,
+            message: format!("The server answered with an error ({}).", self.status),
+            unreachable: self.status == 0,
+            code_required: false,
+            wrong_code: false,
+        };
+        if failure.unreachable {
+            failure.message = "The server cannot be reached.".into();
+        } else if let Ok(said) = serde_json::from_str::<Value>(&self.body) {
+            let flag = |name: &str| said.get(name).and_then(Value::as_bool).unwrap_or(false);
+            failure.code_required = flag("code_required");
+            failure.wrong_code = flag("wrong_code");
+            if let Some(error) = said.get("error").and_then(Value::as_str).filter(|error| !error.is_empty()) {
+                let mut letters = error.chars();
+                let first: String = letters.next().into_iter().flat_map(char::to_uppercase).collect();
+                failure.message = format!("{first}{}.", letters.as_str());
+            }
+        }
+        Err(failure)
+    }
+
+    fn read<T: for<'a> Deserialize<'a>>(&self) -> Result<T> {
+        serde_json::from_str(self.ok()?).map_err(|_| unexpected())
+    }
+}
+
+fn unexpected() -> Failure {
+    crate::Error::Invalid("the server's answer cannot be read".into()).into()
+}
+
+/// Tidies what was typed as the server's address: `sync.example.org` works.
+pub fn server_url(text: &str) -> String {
+    let url = text.trim().trim_end_matches('/');
+    let lower = url.to_lowercase();
+    if url.is_empty() || lower.starts_with("https://") || lower.starts_with("http://") {
+        url.into()
+    } else {
+        format!("https://{url}")
+    }
+}
+
+/// Names are not case-sensitive.
+fn tidy_username(text: &str) -> String {
+    text.trim().to_lowercase()
+}
+
+fn percent_encode(text: &str) -> String {
+    let mut out = String::new();
+    for byte in text.bytes() {
+        if byte.is_ascii_alphanumeric() || b"-._~".contains(&byte) {
+            out.push(byte as char);
+        } else {
+            out.push_str(&format!("%{byte:02X}"));
+        }
+    }
+    out
+}
+
+fn params_request(server: &str, username: &str) -> Request {
+    Request::get(server, &format!("/v1/auth/params?username={}", percent_encode(username)))
+}
+
+/// Asks whether the server takes new accounts.
+pub fn registration_request(server: &str) -> Request {
+    Request::get(&server_url(server), "/v1/info")
+}
+
+pub fn registration_open(response: &Response) -> bool {
+    response.read::<Value>().is_ok_and(|info| info.get("registration_open") == Some(&Value::Bool(true)))
+}
+
+/// Creates an account; signing in comes after, as on any other device.
+/// Stretching the password takes a second or two.
+pub fn register_request(server: &str, username: &str, password: &str) -> Result<Request> {
+    let kdf = KdfParams::generate()?;
+    let keys = crypto::derive_password_keys(password, &kdf)?;
+    let request = RegisterRequest {
+        username: tidy_username(username),
+        kdf,
+        auth_key: crypto::encode(&keys.auth_key),
+        wrapped_master_key: crypto::wrap_master_key(&keys.wrap_key, &crypto::generate_key()?)?,
+    };
+    Request::post(&server_url(server), "/v1/register", &request)
+}
+
+/// Signing in, in three steps: [`SignIn::params_request`], then
+/// [`SignIn::login_request`] with its answer, then [`SignIn::session`].
+pub struct SignIn {
+    server: String,
+    username: String,
+    wrap_key: Option<crypto::Key>,
+}
+
+impl SignIn {
+    pub fn new(server: &str, username: &str) -> SignIn {
+        SignIn { server: server_url(server), username: tidy_username(username), wrap_key: None }
+    }
+
+    pub fn params_request(&self) -> Request {
+        params_request(&self.server, &self.username)
+    }
+
+    /// `code` is the one from the authenticator app; where it is needed and
+    /// missing, the answer is a failure with `code_required`. Stretching the
+    /// password takes a second or two.
+    pub fn login_request(&mut self, password: &str, code: &str, params: &Response) -> Result<Request> {
+        let keys = crypto::derive_password_keys(password, &params.read()?)?;
+        self.wrap_key = Some(keys.wrap_key);
+        let code = code.trim();
+        let login = LoginRequest {
+            username: self.username.clone(),
+            auth_key: crypto::encode(&keys.auth_key),
+            totp: (!code.is_empty()).then(|| code.into()),
+        };
+        Request::post(&self.server, "/v1/login", &login)
+    }
+
+    pub fn session(&self, login: &Response) -> Result<Session> {
+        let login: LoginResponse = login.read()?;
+        let wrap_key = self.wrap_key.as_ref().ok_or(crate::Error::Invalid("not signing in".into()))?;
+        let master_key = crypto::unwrap_master_key(wrap_key, &login.wrapped_master_key)?;
+        Ok(Session {
+            server: self.server.clone(),
+            username: self.username.clone(),
+            token: login.token,
+            master_key: crypto::encode(&master_key),
+        })
+    }
+}
+
+/// A device that is signed in. Apps keep this between runs, somewhere safe.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Session {
+    pub server: String,
+    pub username: String,
+    pub token: String,
+    /// The key the notes are sealed with. It never goes to the server.
+    pub master_key: String,
+}
+
+/// What an authenticator app needs to be set up.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TwoStepSetup {
+    pub secret: String,
+    pub uri: String,
+}
+
+/// One version of a note the server has. `note` is missing for a deletion,
+/// and for a version that cannot be read.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Version {
+    pub rev: u64,
+    /// Milliseconds since 1970, by the server's clock.
+    pub at: i64,
+    pub deleted: bool,
+    pub note: Option<Note>,
+}
+
+impl Session {
+    fn get(&self, path: &str) -> Request {
+        Request::get(&self.server, path).with(self)
+    }
+
+    fn post(&self, path: &str, body: &impl Serialize) -> Result<Request> {
+        Ok(Request::post(&self.server, path, body)?.with(self))
+    }
+
+    /// Starts a sync; its answer goes to [`Session::finish_sync`].
+    pub fn sync_request(&self, replica: &mut Replica) -> Result<Request> {
+        let request = replica.begin_sync()?;
+        self.post("/v1/sync", &request).inspect_err(|_| replica.abort_sync())
+    }
+
+    /// Takes in the answer to a sync. After a failure nothing is lost: every
+    /// change stays marked as unsent, and the next sync sends it again.
+    pub fn finish_sync(&self, replica: &mut Replica, response: &Response) -> Result<SyncOutcome> {
+        match response.read::<SyncResponse>() {
+            Ok(response) => Ok(replica.finish_sync(&response)?),
+            Err(failure) => {
+                replica.abort_sync();
+                Err(failure)
+            }
+        }
+    }
+
+    pub fn logout_request(&self) -> Request {
+        Request { method: "POST", ..self.get("/v1/logout") }
+    }
+
+    /// Every version of a note the server has; read with [`Session::history`].
+    pub fn history_request(&self, id: &str) -> Request {
+        self.get(&format!("/v1/items/{}/revisions", percent_encode(id)))
+    }
+
+    /// Newest first, as the server gives them.
+    pub fn history(&self, replica: &Replica, id: &str, response: &Response) -> Result<Vec<Version>> {
+        let revisions: Vec<Revision> = response.read()?;
+        Ok(revisions
+            .into_iter()
+            .map(|revision| Version {
+                rev: revision.rev,
+                at: revision.created_at,
+                deleted: revision.deleted,
+                note: (!revision.deleted)
+                    .then(|| replica.decrypt(id, &revision.blob).ok())
+                    .flatten()
+                    .map(|content| Note::read(id, &content, false)),
+            })
+            .collect())
+    }
+
+    /// First step of a new password: the account's current parameters.
+    pub fn password_params_request(&self) -> Request {
+        params_request(&self.server, &self.username)
+    }
+
+    /// Sets a new password. The notes' key stays; it is wrapped with the new
+    /// password. Stretching two passwords takes a few seconds.
+    pub fn password_request(&self, current: &str, new: &str, params: &Response) -> Result<Request> {
+        let proof = crypto::derive_password_keys(current, &params.read()?)?;
+        let kdf = KdfParams::generate()?;
+        let keys = crypto::derive_password_keys(new, &kdf)?;
+        let request = PasswordRequest {
+            auth_key: crypto::encode(&proof.auth_key),
+            kdf,
+            new_auth_key: crypto::encode(&keys.auth_key),
+            wrapped_master_key: crypto::wrap_master_key(&keys.wrap_key, &crypto::decode_key(&self.master_key)?)?,
+        };
+        self.post("/v1/password", &request)
+    }
+
+    pub fn account_request(&self) -> Request {
+        self.get("/v1/account")
+    }
+
+    /// Whether two-step sign-in is on, from the answer to [`Session::account_request`].
+    pub fn two_step_on(&self, response: &Response) -> Result<bool> {
+        Ok(response.read::<Value>()?.get("two_step") == Some(&Value::Bool(true)))
+    }
+
+    /// Starts turning two-step sign-in on.
+    pub fn two_step_setup_request(&self) -> Result<Request> {
+        self.post("/v1/totp/setup", &json!({}))
+    }
+
+    /// The setup key comes from the server, and is shown and linked on the
+    /// screen: only one that is plainly for an authenticator app is let through.
+    pub fn two_step_setup(&self, response: &Response) -> Result<TwoStepSetup> {
+        let setup: TwoStepSetup = response.read()?;
+        let secret_ok = (16..=64).contains(&setup.secret.len())
+            && setup.secret.bytes().all(|b| b.is_ascii_uppercase() || (b'2'..=b'7').contains(&b));
+        let rest = setup.uri.strip_prefix("otpauth://totp/").unwrap_or_default();
+        let uri_ok = !rest.is_empty() && !rest.chars().any(|c| c.is_whitespace() || "<>\"'".contains(c));
+        if secret_ok && uri_ok {
+            Ok(setup)
+        } else {
+            Err(crate::Error::Invalid("the server sent a setup key that is not valid".into()).into())
+        }
+    }
+
+    pub fn two_step_enable_request(&self, code: &str) -> Result<Request> {
+        self.post("/v1/totp/enable", &json!({ "code": code.trim() }))
+    }
+
+    pub fn two_step_disable_request(&self, code: &str) -> Result<Request> {
+        self.post("/v1/totp/disable", &json!({ "code": code.trim() }))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn answer(status: u16, body: &str) -> Response {
+        Response { status, body: body.into() }
+    }
+
+    fn session() -> Session {
+        Session {
+            server: "https://s.example".into(),
+            username: "me".into(),
+            token: "t".into(),
+            master_key: crypto::encode(&[7; 32]),
+        }
+    }
+
+    #[test]
+    fn addresses_and_names_are_tidied() {
+        assert_eq!(server_url(" sync.example.org// "), "https://sync.example.org");
+        assert_eq!(server_url("HTTP://localhost:3100"), "HTTP://localhost:3100");
+        assert_eq!(server_url(" "), "");
+        let request = SignIn::new("s.example/", " Dà vide ").params_request();
+        assert_eq!(request.url, "https://s.example/v1/auth/params?username=d%C3%A0%20vide");
+        assert_eq!((request.method, request.token, request.body), ("GET", None, None));
+    }
+
+    #[test]
+    fn failures_are_put_in_words() {
+        assert_eq!(answer(200, "fine").ok(), Ok("fine"));
+        let offline = answer(0, "").ok().unwrap_err();
+        assert!(offline.unreachable);
+        assert_eq!(offline.message, "The server cannot be reached.");
+        let code = answer(401, r#"{"error":"a code is needed","code_required":true}"#).ok().unwrap_err();
+        assert_eq!(
+            (code.status, code.message.as_str(), code.code_required, code.wrong_code),
+            (401, "A code is needed.", true, false)
+        );
+        assert!(!code.unreachable);
+        assert_eq!(answer(502, "<html>").ok().unwrap_err().message, "The server answered with an error (502).");
+    }
+
+    #[test]
+    fn a_failed_sync_leaves_everything_unsent() {
+        let session = session();
+        let mut replica = Replica::new([7; 32]);
+        replica.create("note", Default::default(), 1).unwrap();
+        for bad in [answer(0, ""), answer(500, "{}"), answer(200, "not json")] {
+            let request = session.sync_request(&mut replica).unwrap();
+            assert_eq!((request.method, request.token.as_deref()), ("POST", Some("t")));
+            assert!(session.finish_sync(&mut replica, &bad).is_err());
+            assert_eq!(replica.unsent(), 1);
+        }
+        // And the next one can start.
+        session.sync_request(&mut replica).unwrap();
+    }
+
+    #[test]
+    fn only_a_plain_setup_key_is_let_through() {
+        let session = session();
+        let setup = |secret: &str, uri: &str| {
+            session.two_step_setup(&answer(200, &json!({ "secret": secret, "uri": uri }).to_string()))
+        };
+        assert!(setup("ABCDEFGHIJKLMNOP", "otpauth://totp/mysync:me?secret=ABCDEFGHIJKLMNOP").is_ok());
+        assert!(setup("ABCDEFGHIJKLMNOP", "javascript:alert(1)").is_err());
+        assert!(setup("ABCDEFGHIJKLMNOP", "otpauth://totp/a b").is_err());
+        assert!(setup("abc", "otpauth://totp/x").is_err());
+    }
+}
