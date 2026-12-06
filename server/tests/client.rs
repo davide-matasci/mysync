@@ -77,6 +77,8 @@ async fn an_account_from_creation_to_a_new_password() {
     let history = phone.history(&on_phone, &id, &answer).unwrap();
     let texts: Vec<&str> = history.iter().map(|version| version.note.as_ref().unwrap().text.as_str()).collect();
     assert_eq!(texts, ["two", "one"]);
+    let what: Vec<&str> = history.iter().map(|version| version.what.as_str()).collect();
+    assert_eq!(what, ["Changed text", "Created"]);
 
     // A new password: the old one stops working, the notes' key stays.
     let params = send(&app, laptop.password_params_request()).await;

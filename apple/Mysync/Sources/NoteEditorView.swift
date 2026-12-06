@@ -14,6 +14,7 @@ struct NoteEditorView: View {
     @State private var text = ""
     @State private var tags: [String] = []
     @State private var conflict = false
+    @State private var showingHistory = false
     @State private var linkedFrom: [Note] = []
     @State private var addingTag = false
     @State private var newTag = ""
@@ -42,7 +43,10 @@ struct NoteEditorView: View {
         .navigationBarTitleDisplayMode(.inline)
         .safeAreaInset(edge: .bottom) { SyncStatus(notes: notes) }
         .toolbar {
-            ToolbarItem(placement: .primaryAction) {
+            ToolbarItemGroup(placement: .primaryAction) {
+                Button { showingHistory = true } label: {
+                    Label("History", systemImage: "clock.arrow.circlepath")
+                }
                 Button(role: .destructive) {
                     notes.trash(id)
                     dismiss()
@@ -50,6 +54,9 @@ struct NoteEditorView: View {
                     Label("Delete", systemImage: "trash")
                 }
             }
+        }
+        .sheet(isPresented: $showingHistory) {
+            HistoryView(notes: notes, id: id, restored: load)
         }
         .onAppear(perform: load)
         .onReceive(notes.changedBySync) { ids in

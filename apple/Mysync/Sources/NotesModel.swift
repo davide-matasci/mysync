@@ -66,6 +66,22 @@ final class NotesModel: ObservableObject {
         return id
     }
 
+    /// Every version of a note the server has, newest first.
+    func history(_ id: String) async throws -> [NoteVersion] {
+        let (replica, session) = (replica, session)
+        // Opening each version is work: not for the main thread.
+        return try await Task.detached {
+            let answer = await send(session.historyRequest(id: id))
+            return try session.history(replica: replica, id: id, response: answer)
+        }.value
+    }
+
+    /// Makes the note what it was in an earlier version. That is one more
+    /// change: the versions in between stay in the history.
+    func restore(_ id: String, to version: Note) {
+        change { _ = try replica.editNote(id: id, title: version.ownTitle, text: version.text, tags: version.tags, now: now()) }
+    }
+
     /// The notes whose text links to this one.
     func linkingTo(_ id: String) -> [Note] {
         replica.linkingTo(id: id)

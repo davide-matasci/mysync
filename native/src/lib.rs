@@ -254,6 +254,8 @@ pub struct NoteVersion {
     pub deleted: bool,
     /// Missing for a deletion, and for a version that cannot be read.
     pub note: Option<Note>,
+    /// What this version changed, in words: "Changed title, text".
+    pub what: String,
 }
 
 /// One cell of a table; positions count UTF-16 units from the start of its line.
@@ -568,7 +570,13 @@ impl Session {
         let versions = self.0.history(&lock(&replica.0), &id, &response.into())?;
         Ok(versions
             .into_iter()
-            .map(|v| NoteVersion { rev: v.rev, at: v.at, deleted: v.deleted, note: v.note.map(Note::from) })
+            .map(|v| NoteVersion {
+                rev: v.rev,
+                at: v.at,
+                deleted: v.deleted,
+                note: v.note.map(Note::from),
+                what: v.what,
+            })
             .collect())
     }
 

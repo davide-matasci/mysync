@@ -829,19 +829,7 @@ async function openNotes(session) {
         renderTags()
         close()
       })
-      // What each version changed, compared with the one before it.
-      const whatChanged = (version, older) => {
-        if (version.deleted) return 'Deleted'
-        if (!version.note) return 'Cannot be read'
-        if (!older) return 'Created'
-        if (!older.note) return 'Restored'
-        const parts = []
-        if (version.note.ownTitle !== older.note.ownTitle) parts.push('title')
-        if (version.note.text !== older.note.text) parts.push('text')
-        if (version.note.tags.join('\n') !== older.note.tags.join('\n')) parts.push('tags')
-        return parts.length ? `Changed ${parts.join(', ')}` : 'No visible change'
-      }
-      const items = versions.map((version, i) =>
+      const items = versions.map((version) =>
         h('li', {},
           h('button', { type: 'button', onclick: (event) => {
             chosen = version.note
@@ -857,7 +845,7 @@ async function openNotes(session) {
             )
             restore.disabled = !version.note
             for (const item of items) item.classList.toggle('selected', item === event.currentTarget.parentElement)
-          } }, h('span', {}, new Date(version.at).toLocaleString()), h('span.what', {}, whatChanged(version, versions[i + 1]))),
+          } }, h('span', {}, new Date(version.at).toLocaleString()), h('span.what', {}, version.what)),
         ),
       )
       dialog.lastChild.replaceWith(
