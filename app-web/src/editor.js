@@ -174,6 +174,10 @@ export function createEditor(parent, { onChange, links }) {
     markdown(),
     syntaxHighlighting(highlight),
     search({ top: true }),
+    EditorState.phrases.of({
+      next: 'Next', previous: 'Previous', all: 'All', replace: 'Replace', 'replace all': 'Replace all',
+      'match case': 'Match case', regexp: 'Regex', 'by word': 'Whole word',
+    }),
     highlightSelectionMatches(),
     placeholder('Write something, or type / for formatting…'),
     noteLinks,
