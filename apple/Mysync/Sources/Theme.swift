@@ -54,3 +54,8 @@ struct EmptyState: View {
         .padding(32)
     }
 }
+
+/// "1 note", "3 notes".
+func howMany(_ count: some BinaryInteger) -> String {
+    "\(count) note\(count == 1 ? "" : "s")"
+}

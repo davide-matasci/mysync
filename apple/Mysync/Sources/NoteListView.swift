@@ -16,6 +16,14 @@ struct NoteListView: View {
     /// What is typed in the search field: looked for anywhere in a note.
     @State private var typed = ""
     @State private var builder: Builder?
+    /// Choosing several notes: whether that is going on, and which are chosen.
+    @State private var editMode = EditMode.inactive
+    @State private var picked = Set<String>()
+    @State private var addingTag = false
+    @State private var removingTag = false
+    @State private var newTag = ""
+
+    private var selecting: Bool { editMode == .active }
 
     /// The search form, opened for a new search or for a view.
     private struct Builder: Identifiable {
@@ -54,8 +62,8 @@ struct NoteListView: View {
     var body: some View {
         let shown = shown
         NavigationStack(path: $open) {
-            List {
-                if !notes.tags.isEmpty || !notes.bin.isEmpty || !notes.views.isEmpty || search != nil {
+            List(selection: $picked) {
+                if !selecting && (!notes.tags.isEmpty || !notes.bin.isEmpty || !notes.views.isEmpty || search != nil) {
                     filters
                         .listRowInsets(EdgeInsets())
                         .listRowSeparator(.hidden)
@@ -70,6 +78,7 @@ struct NoteListView: View {
                 }
             }
             .listStyle(.plain)
+            .environment(\.editMode, $editMode)
             .animation(.default, value: shown.map(\.id))
             .overlay {
                 if shown.isEmpty {
@@ -82,8 +91,11 @@ struct NoteListView: View {
                     }
                 }
             }
-            .safeAreaInset(edge: .bottom) { SyncStatus(notes: notes) }
-            .navigationTitle(title)
+            .safeAreaInset(edge: .bottom) {
+                if selecting { selectBar(shown) } else { SyncStatus(notes: notes) }
+            }
+            .navigationTitle(selecting ? "\(picked.count) selected" : title)
+            .navigationBarTitleDisplayMode(selecting ? .inline : .automatic)
             .searchable(text: $typed, prompt: "Search")
             .textInputAutocapitalization(.never)
             .autocorrectionDisabled()
@@ -91,33 +103,49 @@ struct NoteListView: View {
                 NoteEditorView(notes: notes, id: id)
             }
             .toolbar {
-                ToolbarItem(placement: .navigationBarLeading) {
-                    Menu {
-                        Section(notes.info.username) {
-                            Button(role: .destructive) {
-                                // Nothing unsent, nothing to lose: no question.
-                                if notes.unsent == 0 { signOut() } else { confirmingSignOut = true }
-                            } label: {
-                                Label("Sign out", systemImage: "rectangle.portrait.and.arrow.right")
+                if selecting {
+                    ToolbarItem(placement: .navigationBarLeading) {
+                        Button("Done") { stopSelecting() }
+                    }
+                    ToolbarItem(placement: .primaryAction) {
+                        let all = picked.count == shown.count
+                        Button(all ? "None" : "All") { picked = all ? [] : Set(shown.map(\.id)) }
+                    }
+                } else {
+                    ToolbarItem(placement: .navigationBarLeading) {
+                        Menu {
+                            Section(notes.info.username) {
+                                Button(role: .destructive) {
+                                    // Nothing unsent, nothing to lose: no question.
+                                    if notes.unsent == 0 { signOut() } else { confirmingSignOut = true }
+                                } label: {
+                                    Label("Sign out", systemImage: "rectangle.portrait.and.arrow.right")
+                                }
                             }
+                        } label: {
+                            Label("Account", systemImage: "person.crop.circle")
                         }
-                    } label: {
-                        Label("Account", systemImage: "person.crop.circle")
                     }
-                }
-                ToolbarItem(placement: .primaryAction) {
-                    Button {
-                        builder = Builder(start: search)
-                    } label: {
-                        Label("Search with conditions", systemImage: "line.3.horizontal.decrease.circle")
+                    ToolbarItem(placement: .primaryAction) {
+                        Menu {
+                            Button { builder = Builder(start: search) } label: {
+                                Label("Search with conditions", systemImage: "line.3.horizontal.decrease.circle")
+                            }
+                            Button { withAnimation { editMode = .active } } label: {
+                                Label("Select notes", systemImage: "checkmark.circle")
+                            }
+                            .disabled(shown.isEmpty)
+                        } label: {
+                            Label("More", systemImage: "ellipsis.circle")
+                        }
                     }
-                }
-                ToolbarItem(placement: .primaryAction) {
-                    Button {
-                        // As on the web: a note made while a tag is chosen gets that tag.
-                        if let id = notes.create(tags: tagFilter.map { [$0] } ?? []) { open = [id] }
-                    } label: {
-                        Label("New note", systemImage: "square.and.pencil")
+                    ToolbarItem(placement: .primaryAction) {
+                        Button {
+                            // As on the web: a note made while a tag is chosen gets that tag.
+                            if let id = notes.create(tags: tagFilter.map { [$0] } ?? []) { open = [id] }
+                        } label: {
+                            Label("New note", systemImage: "square.and.pencil")
+                        }
                     }
                 }
             }
@@ -128,6 +156,29 @@ struct NoteListView: View {
         }
         .onReceive(notes.$views) { views in
             if let viewId, !views.contains(where: { $0.id == viewId }) { self.viewId = nil }
+        }
+        .alert("Add a tag to \(howMany(picked.count))", isPresented: $addingTag) {
+            TextField("Tag", text: $newTag)
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+            Button("Add tag") {
+                let tag = cleanTag(text: newTag)
+                newTag = ""
+                if tag.isEmpty { return }
+                let changed = notes.tagAll(Array(picked), tag: tag, add: true)
+                stopSelecting()
+                notes.say("#\(tag) added to \(howMany(changed)).")
+            }
+            Button("Cancel", role: .cancel) { newTag = "" }
+        }
+        .confirmationDialog("Remove a tag from \(howMany(picked.count))", isPresented: $removingTag, titleVisibility: .visible) {
+            ForEach(pickedTags, id: \.self) { tag in
+                Button("#\(tag)") {
+                    let changed = notes.tagAll(Array(picked), tag: tag, add: false)
+                    stopSelecting()
+                    notes.say("#\(tag) removed from \(howMany(changed)).")
+                }
+            }
         }
         .sheet(isPresented: $showBin) { BinView(notes: notes) }
         .sheet(item: $builder) { builder in
@@ -146,6 +197,48 @@ struct NoteListView: View {
         } message: {
             Text(notes.notice ?? "")
         }
+    }
+
+    /// The tags the chosen notes carry.
+    private var pickedTags: [String] {
+        Set(notes.notes.filter { picked.contains($0.id) }.flatMap(\.tags)).sorted()
+    }
+
+    private func stopSelecting() {
+        withAnimation {
+            editMode = .inactive
+            picked = []
+        }
+    }
+
+    /// What can be done with the chosen notes.
+    private func selectBar(_ shown: [Note]) -> some View {
+        HStack {
+            Button(role: .destructive) {
+                let count = notes.trashAll(Array(picked))
+                stopSelecting()
+                notes.say("\(howMany(count)) moved to the bin.")
+            } label: {
+                Label("Delete", systemImage: "trash")
+            }
+            Spacer()
+            Button { addingTag = true } label: { Label("Add tag", systemImage: "tag") }
+            Spacer()
+            Button {
+                if pickedTags.isEmpty { notes.say("The selected notes have no tags.") } else { removingTag = true }
+            } label: {
+                Label("Remove tag", systemImage: "tag.slash")
+            }
+        }
+        .labelStyle(.titleAndIcon)
+        .font(.subheadline.weight(.medium))
+        .disabled(picked.isEmpty)
+        .padding(.horizontal, 18)
+        .padding(.vertical, 12)
+        .background(.regularMaterial, in: Capsule())
+        .shadow(color: .black.opacity(0.12), radius: 8, y: 2)
+        .padding(.horizontal, 12)
+        .padding(.bottom, 8)
     }
 
     /// All notes, each tag, and the bin, side by side.
@@ -193,8 +286,8 @@ struct SyncStatus: View {
     @ObservedObject var notes: NotesModel
 
     var body: some View {
-        if let status = notes.status {
-            Label(status, systemImage: icon)
+        if let status = notes.said ?? notes.status {
+            Label(status, systemImage: notes.said == nil ? icon : "checkmark.circle")
                 .font(.footnote.weight(.medium))
                 .foregroundStyle(.secondary)
                 .padding(.horizontal, 14)

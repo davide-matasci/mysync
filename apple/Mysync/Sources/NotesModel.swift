@@ -34,6 +34,9 @@ final class NotesModel: ObservableObject {
     @Published private(set) var connection = Connection.ok
     /// Something a sync did that the user should hear about.
     @Published var notice: String?
+    /// What was just done, shown briefly.
+    @Published private(set) var said: String?
+    private var saying: Task<Void, Never>?
 
     /// The ids of the notes a sync brought a newer version of.
     let changedBySync = PassthroughSubject<[String], Never>()
@@ -70,6 +73,36 @@ final class NotesModel: ObservableObject {
 
     func setTags(_ id: String, _ tags: [String]) {
         change { _ = try replica.editNote(id: id, title: nil, text: nil, tags: tags, now: now()) }
+    }
+
+    /// Several notes at once; each gives back how many it changed.
+    func trashAll(_ ids: [String]) -> UInt32 {
+        var count: UInt32 = 0
+        change { count = try replica.trashAll(ids: ids, now: now()) }
+        return count
+    }
+
+    func restoreAll(_ ids: [String]) -> UInt32 {
+        var count: UInt32 = 0
+        change { count = try replica.restoreAll(ids: ids, now: now()) }
+        return count
+    }
+
+    /// Adds a tag to the notes, or takes it off them.
+    func tagAll(_ ids: [String], tag: String, add: Bool) -> UInt32 {
+        var count: UInt32 = 0
+        change { count = try replica.tagAll(ids: ids, tag: tag, add: add, now: now()) }
+        return count
+    }
+
+    /// Says what just happened, for a few seconds.
+    func say(_ text: String) {
+        said = text
+        saying?.cancel()
+        saying = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: 3_000_000_000)
+            if !Task.isCancelled { self?.said = nil }
+        }
     }
 
     /// The ids of the notes a search finds; what matches is the core's to say.
