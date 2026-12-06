@@ -1,0 +1,12 @@
+@import '../style.css';
+
+.account { max-width: 30rem; margin: 0 auto; padding: 8dvh 1rem 2rem; display: flex; flex-direction: column; gap: 1rem; }
+.account h1 { margin: 0; font-size: 1.8rem; letter-spacing: -0.02em; }
+.account .who { margin: 0; color: var(--muted); }
+.account section { display: flex; align-items: center; gap: 1rem; border: 1px solid var(--line); border-radius: 10px; padding: 0.8rem 0.9rem; background: var(--panel); }
+.account section > span { display: flex; flex-direction: column; gap: 0.2rem; flex: 1; min-width: 0; }
+.account section button { flex-shrink: 0; background: var(--bg); }
+.account .said { min-height: 1.5em; margin: 0; font-size: 0.9rem; }
+.apps { display: flex; flex-wrap: wrap; gap: 0.4rem 1.2rem; }
+.account a, .signin a { color: var(--accent); }
+.account footer { display: flex; align-items: center; gap: 1rem; }

@@ -41,6 +41,9 @@ jobs:
         run: cargo test
 
       - name: Build the web app
+        env:
+          # So that the vault links to the account page, and the test follows the link.
+          ACCOUNT_URL: http://localhost:4103
         run: |
           wasm-bindgen --version 2>/dev/null | grep -q "$WASM_BINDGEN_VERSION" \
             || cargo install wasm-bindgen-cli --version "$WASM_BINDGEN_VERSION" --locked
@@ -56,3 +59,4 @@ jobs:
           (cd app-web && npx playwright install --with-deps chromium)
           MYSYNC_BIN=target/release/mysync node app-web/test/e2e.mjs
           MYSYNC_BIN=target/release/mysync node app-web/test/vault-e2e.mjs
+          MYSYNC_BIN=target/release/mysync ACCOUNT_URL=http://localhost:4103 node app-web/test/account-e2e.mjs

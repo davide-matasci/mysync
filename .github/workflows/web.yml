@@ -1,19 +1,26 @@
-# Publishes the two web apps, each to the GitHub Pages site of a repository of
+# Publishes the web apps, each to the GitHub Pages site of a repository of
 # its own: a repository has one site and one address, and this one holds the
-# source of both. The notes app goes to one, the password vault to the other.
+# source of all. The notes app goes to one, the password vault to another, and
+# the account page (creating an account, its password, two-step sign-in) to a third.
 #
-# One-time setup for each (NOTES_… for the notes app, VAULT_… for the vault);
+# One-time setup for each (NOTES_… for the notes app, VAULT_… for the vault,
+# ACCOUNT_… for the account page);
 # an app whose repository is not named is not published:
 #   1. Create its repository, with one commit in it (a README will do).
 #   2. Make a key pair (ssh-keygen -t ed25519 -N "" -f key). Add key.pub to
 #      that repository (Settings > Deploy keys, with write access) and key to
-#      this one as the secret NOTES_DEPLOY_KEY or VAULT_DEPLOY_KEY. In an
+#      this one as the secret NOTES_DEPLOY_KEY, VAULT_DEPLOY_KEY or
+#      ACCOUNT_DEPLOY_KEY. In an
 #      organisation, deploy keys must be allowed (Settings > Deploy keys).
 #   3. Repository variables here (Settings > Secrets and variables > Actions > Variables):
-#        NOTES_REPOSITORY, VAULT_REPOSITORY   the repository, such as you/mynotes
-#        NOTES_DOMAIN, VAULT_DOMAIN           optional, the app's own address, such as notes.example.org
+#        NOTES_REPOSITORY, VAULT_REPOSITORY, ACCOUNT_REPOSITORY
+#            the repository, such as you/mynotes
+#        NOTES_DOMAIN, VAULT_DOMAIN, ACCOUNT_DOMAIN
+#            optional, the app's own address, such as notes.example.org;
+#            the apps link to each other where these are set
 #   4. In that repository: Settings > Pages > Source: "Deploy from a branch",
 #      branch main; and the DNS record for the address.
+#   5. On the server, add the app's address to MYSYNC_ORIGINS.
 # Optional repository variable:
 #   MYSYNC_SERVER   the server address the sign-in screens start with,
 #                   such as https://sync.example.org
@@ -55,6 +62,9 @@ jobs:
       - name: Build
         env:
           MYSYNC_SERVER: ${{ vars.MYSYNC_SERVER }}
+          NOTES_URL: ${{ vars.NOTES_DOMAIN && format('https://{0}', vars.NOTES_DOMAIN) || '' }}
+          VAULT_URL: ${{ vars.VAULT_DOMAIN && format('https://{0}', vars.VAULT_DOMAIN) || '' }}
+          ACCOUNT_URL: ${{ vars.ACCOUNT_DOMAIN && format('https://{0}', vars.ACCOUNT_DOMAIN) || '' }}
         run: |
           wasm-bindgen --version 2>/dev/null | grep -q "$WASM_BINDGEN_VERSION" \
             || cargo install wasm-bindgen-cli --version "$WASM_BINDGEN_VERSION" --locked
@@ -69,6 +79,11 @@ jobs:
         with:
           name: vault
           path: app-web/dist-vault
+          retention-days: 1
+      - uses: actions/upload-artifact@v4
+        with:
+          name: account
+          path: app-web/dist-account
           retention-days: 1
 
   # A job of its own for each app, so that one can be re-run without building
@@ -91,6 +106,10 @@ jobs:
             repository: ${{ vars.VAULT_REPOSITORY }}
             domain: ${{ vars.VAULT_DOMAIN }}
             key: VAULT_DEPLOY_KEY
+          - app: account
+            repository: ${{ vars.ACCOUNT_REPOSITORY }}
+            domain: ${{ vars.ACCOUNT_DOMAIN }}
+            key: ACCOUNT_DEPLOY_KEY
     steps:
       - uses: actions/download-artifact@v4
         if: matrix.repository != ''

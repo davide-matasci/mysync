@@ -1,7 +1,7 @@
-import init, { new_password_problem, read_backup } from './core/mysync_core.js'
-import qrcode from 'qrcode-generator'
-import { changePassword, createAccount, registrationOpen, signIn, endSession, twoStepDisable, twoStepEnable, twoStepOn, twoStepSetup } from './account.js'
-import { core, serverUrl } from './api.js'
+import init, { read_backup } from './core/mysync_core.js'
+import { createAccount, signIn, endSession, twoStepOn } from './account.js'
+import { formDialog as dialogIn, passwordForm, signInForm, twoStepForm } from './account-forms.js'
+import { core } from './api.js'
 import { h } from './dom.js'
 import { createEditor } from './editor.js'
 import { Notes, cleanTag, describeQuery } from './notes.js'
@@ -22,92 +22,18 @@ async function boot() {
   else await showSignIn(session)
 }
 
-async function showSignIn(last, notice = '') {
-  const username = last?.username || ''
-  let registering = false
-  const server = h('input', { type: 'url', name: 'server', inputmode: 'url', autocapitalize: 'none', spellcheck: 'false', required: true, placeholder: 'https://sync.example.org', value: last?.server || DEFAULT_SERVER })
-  const name = h('input', { type: 'text', name: 'username', autocomplete: 'username', autocapitalize: 'none', spellcheck: 'false', required: true, value: username })
-  const password = h('input', { type: 'password', name: 'password', autocomplete: 'current-password', required: true })
-  const repeat = h('input', { type: 'password', name: 'repeat', autocomplete: 'new-password' })
-  const repeatRow = h('label.hidden', {}, 'Repeat password', repeat)
-  const code = codeInput()
-  const codeRow = h('label.hidden', {}, 'Code from your authenticator app', code)
-  const warning = h('p.hint.hidden', {}, 'Your password encrypts your notes on this device before they are sent. Nobody can reset it for you: if you forget it, your notes cannot be recovered.')
-  const message = h('p.message', { role: 'status' }, notice)
-  const submit = h('button.primary', { type: 'submit' }, 'Sign in')
-  const toggle = h('button.link.hidden', { type: 'button', onclick: () => setMode(!registering) }, 'Create an account')
-
-  // Offer to create an account only where the server accepts one.
-  async function checkServer() {
-    const url = serverUrl(server.value)
-    const open = await registrationOpen(url)
-    if (url !== serverUrl(server.value)) return
-    toggle.classList.toggle('hidden', !open)
-    if (!open && registering) setMode(false)
-  }
-  server.addEventListener('change', checkServer)
-
-
-  function setMode(next) {
-    registering = next
-    repeatRow.classList.toggle('hidden', !registering)
-    warning.classList.toggle('hidden', !registering)
-    repeat.required = registering
-    password.autocomplete = registering ? 'new-password' : 'current-password'
-    submit.textContent = registering ? 'Create account' : 'Sign in'
-    toggle.textContent = registering ? 'I already have an account' : 'Create an account'
-    message.textContent = ''
-  }
-
-  async function onsubmit(event) {
-    event.preventDefault()
-    const problem = registering && new_password_problem(password.value, repeat.value)
-    if (problem) {
-      message.textContent = problem
-      return
-    }
-    submit.disabled = true
-    message.textContent = registering ? 'Creating your keys…' : 'Signing in…'
-    try {
-      const session = await (registering ? createAccount(serverUrl(server.value), name.value, password.value) : signIn(serverUrl(server.value), name.value, password.value, code.value))
+function showSignIn(last, notice = '') {
+  show(signInForm({
+    title: 'mysync',
+    last,
+    notice,
+    create: 'Your password encrypts your notes on this device before they are sent. Nobody can reset it for you: if you forget it, your notes cannot be recovered.',
+    async enter(server, username, password, code, creating) {
+      const session = await (creating ? createAccount(server, username, password) : signIn(server, username, password, code))
       saveSession(session)
       await openNotes(session)
-    } catch (error) {
-      submit.disabled = false
-      if (error?.data?.code_required || error?.data?.wrong_code) {
-        // The password was right; what is missing is the second step.
-        codeRow.classList.remove('hidden')
-        message.textContent = error.data.wrong_code ? 'That code is not right, or was used already. Wait for the next one.' : 'Enter the code from your authenticator app.'
-        code.value = ''
-        code.focus()
-        return
-      }
-      codeRow.classList.add('hidden')
-      message.textContent = error?.status === 401 || /wrong password/.test(error?.message) ? 'Wrong username or password.' : error?.message || String(error)
-    }
-  }
-
-  show(
-    h('form.signin', { onsubmit },
-      h('h1', {}, 'mysync'),
-      h('label', {}, 'Server', server),
-      h('label', {}, 'Username', name),
-      h('label', {}, 'Password', password),
-      repeatRow,
-      codeRow,
-      warning,
-      submit,
-      toggle,
-      message,
-    ),
-  )
-  ;(!server.value ? server : username ? password : name).focus()
-  checkServer()
-}
-
-/** A field for the six digits an authenticator app shows. */
-function codeInput() {
-  return h('input', { type: 'text', name: 'code', inputmode: 'numeric', autocomplete: 'one-time-code', maxlength: '7', placeholder: '123456', autocapitalize: 'none', spellcheck: 'false' })
+    },
+  }))
 }
 
 async function openNotes(session) {
@@ -354,107 +280,10 @@ async function openNotes(session) {
     say(`Exported ${all.length === 1 ? '1 note' : `${all.length} notes`}. The file is not encrypted: keep it somewhere safe.`)
   }
 
-  /** A small dialog with a form: `fields` go above the message and the button. */
-  function formDialog(title, fields, action, run) {
-    const dialog = h('dialog.settings')
-    const close = () => dialog.remove()
-    const message = h('p.message', { role: 'status' })
-    const submit = h('button.primary', { type: 'submit' }, action)
-    const onsubmit = async (event) => {
-      event.preventDefault()
-      submit.disabled = true
-      try {
-        if ((await run(message)) !== false) close()
-      } catch (error) {
-        message.textContent = error?.message || String(error)
-      }
-      submit.disabled = false
-    }
-    dialog.append(
-      h('header.bar', {}, h('strong', {}, title), h('span.spacer'), h('button', { type: 'button', onclick: close }, 'Close')),
-      h('form.body.fields', { onsubmit }, fields, message, submit),
-    )
-    shell.append(dialog)
-    dialog.addEventListener('close', close)
-    dialog.showModal()
-    return { close, message }
-  }
-
-  function showPassword() {
-    const current = h('input', { type: 'password', name: 'current', autocomplete: 'current-password', required: true })
-    const next = h('input', { type: 'password', name: 'new', autocomplete: 'new-password', required: true })
-    const repeat = h('input', { type: 'password', name: 'repeat', autocomplete: 'new-password', required: true })
-    formDialog('Change password', [
-      h('label', {}, 'Current password', current),
-      h('label', {}, 'New password', next),
-      h('label', {}, 'Repeat new password', repeat),
-      h('p.hint', {}, 'Nobody can reset this password for you: if you forget it, your notes cannot be recovered.'),
-    ], 'Change password', async (message) => {
-      const problem = new_password_problem(next.value, repeat.value)
-      if (problem) return (message.textContent = problem), false
-      message.textContent = 'Making the new keys…'
-      try {
-        await changePassword(notes.link, current.value, next.value)
-      } catch (error) {
-        if (error?.status !== 401) throw error
-        return (message.textContent = 'The current password is not right.'), false
-      }
-      say('Your password is changed. Your other devices will ask for the new one.')
-    })
-    current.focus()
-  }
-
-  async function showTwoStep(on) {
-    const code = codeInput()
-    code.required = true
-    const wrong = (error, message) => {
-      if (!error?.data?.wrong_code) throw error
-      message.textContent = 'That code is not right, or was used already. Wait for the next one.'
-      code.value = ''
-      code.focus()
-      return false
-    }
-    if (on) {
-      formDialog('Turn off two-step sign-in', [
-        h('p.hint', {}, 'Signing in will ask for your password only.'),
-        h('label', {}, 'Code from your authenticator app', code),
-      ], 'Turn off', async (message) => {
-        try {
-          await twoStepDisable(notes.link, code.value)
-        } catch (error) {
-          return wrong(error, message)
-        }
-        say('Two-step sign-in is off.')
-      })
-      code.focus()
-      return
-    }
-    let setup
-    try {
-      setup = await twoStepSetup(notes.link)
-    } catch (error) {
-      say(error?.message || String(error))
-      return
-    }
-    const qr = qrcode(0, 'M')
-    qr.addData(setup.uri)
-    qr.make()
-    formDialog('Turn on two-step sign-in', [
-      h('p.hint', {}, 'Scan this with an authenticator app (on a phone, ', h('a', { href: setup.uri }, 'open it in the app'), '), or type the key in by hand.'),
-      h('img.qr', { src: qr.createDataURL(5, 10), alt: 'QR code for the authenticator app', width: '180', height: '180' }),
-      h('code.secret', { 'aria-label': 'Key' }, setup.secret.replace(/(.{4})/g, '$1 ').trim()),
-      h('label', {}, 'Then enter the code the app shows', code),
-      h('p.hint', {}, 'If you lose the app, you cannot sign in on a new device; whoever runs the server can turn this off again (mysync two-step-off).'),
-    ], 'Turn on', async (message) => {
-      try {
-        await twoStepEnable(notes.link, code.value)
-      } catch (error) {
-        return wrong(error, message)
-      }
-      say('Two-step sign-in is on.')
-    })
-    code.focus()
-  }
+  // The account's own forms are the account page's too (account-forms.js).
+  const showPassword = () => passwordForm({ link: notes.link, parent: shell, say })
+  const showTwoStep = (on) => twoStepForm({ link: notes.link, parent: shell, say, on })
+  const formDialog = (...form) => dialogIn(shell, ...form)
 
   /** Reads a backup, says what is in it, and imports it once that is confirmed. */
   async function showImport(file) {

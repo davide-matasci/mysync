@@ -64,8 +64,8 @@ MYSYNC_DATA=./mysync.sqlite target/release/mysync
 Settings are environment variables; `mysync --help` lists them. By default
 only the first account can be created; after that, registration is closed.
 Put the server behind a reverse proxy that provides HTTPS. Set
-`MYSYNC_ORIGINS` to the address the web app is served from (the notes app's
-and the vault's, with a comma between them), so that no other site's pages
+`MYSYNC_ORIGINS` to the address the web app is served from (the notes app's,
+the vault's and the account page's, with commas between them), so that no other site's pages
 can talk to the API from a browser.
 
 The `Server` workflow builds a static Linux binary on every change to `main`
@@ -74,7 +74,7 @@ and publishes it under Releases.
 **Web app.** Static files:
 
 ```sh
-MYSYNC_SERVER=https://sync.example.org sh scripts/build-web.sh   # -> app-web/dist and app-web/dist-vault
+MYSYNC_SERVER=https://sync.example.org sh scripts/build-web.sh   # -> app-web/dist, dist-vault and dist-account
 ```
 
 `MYSYNC_SERVER` is optional; it is the server address the sign-in screens
@@ -87,6 +87,14 @@ the same account as the notes: same server, same password, same encryption.
 The notes apps do not show logins and the vault does not show notes. Unlike
 the notes app, the vault keeps no key in the browser: it asks for the
 password whenever it is opened and locks after five minutes without use.
+
+**Account page.** `app-web/dist-account` is a third, small web app: the
+place to create an account, change its password and turn two-step sign-in on
+or off, for the notes and the vault alike. It keeps nothing in the browser;
+closing the page signs it out. Changing the password there signs every
+device out; the notes web app can also change it, and stays signed in. Build
+with `NOTES_URL`, `VAULT_URL` and `ACCOUNT_URL` set to where the apps are
+served, and they link to each other.
 
 **Publishing.** On every change to `main`, the `Web app` workflow pushes
 each app's built files to a repository of its own, whose GitHub Pages site
@@ -106,6 +114,7 @@ server as a new release.
 cargo test                            # core rules, server, randomised multi-device runs
 node app-web/test/e2e.mjs             # two browsers, web app and server on separate origins
 node app-web/test/vault-e2e.mjs       # the password vault, beside the notes app
+node app-web/test/account-e2e.mjs     # the account page, beside the vault
 ```
 
 `server/tests/no_data_loss.rs` drives three devices through hundreds of random

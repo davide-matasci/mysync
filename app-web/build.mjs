@@ -1,8 +1,11 @@
-// Bundles the two web apps, each ready for any static host: the notes into
-// dist/ and the password vault into dist-vault/. The Rust core must have
+// Bundles the web apps, each ready for any static host: the notes into
+// dist/, the password vault into dist-vault/ and the account page into
+// dist-account/. The Rust core must have
 // been compiled to src/core first (scripts/build-web.sh does both).
 //
 // MYSYNC_SERVER, if set, is the server address the sign-in screens start with.
+// NOTES_URL, VAULT_URL and ACCOUNT_URL, if set, are where the apps are
+// published, such as https://notes.example.org: they link to each other.
 //
 // Scripts, styles and the WebAssembly file get a fingerprint in their name,
 // so a browser never mixes files from two versions; only index.html keeps
@@ -17,6 +20,7 @@ import { cp, mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 const fingerprint = (bytes) => createHash('sha256').update(bytes).digest('hex').slice(0, 12)
 const wasm = await readFile('src/core/mysync_core_bg.wasm')
 const wasmFile = `core-${fingerprint(wasm)}.wasm`
+const address = (name) => JSON.stringify((process.env[name] || '').replace(/\/+$/, ''))
 const plain = ['icon.svg', 'icon-192.png', 'icon-512.png', 'apple-touch-icon.png', 'manifest.webmanifest']
 
 /** Builds the app whose page, script, styles and icons are in `src`, into `out`. */
@@ -36,7 +40,10 @@ async function bundle(src, out) {
     metafile: true,
     define: {
       WASM_FILE: JSON.stringify(wasmFile),
-      DEFAULT_SERVER: JSON.stringify((process.env.MYSYNC_SERVER || '').replace(/\/+$/, '')),
+      DEFAULT_SERVER: address('MYSYNC_SERVER'),
+      NOTES_URL: address('NOTES_URL'),
+      VAULT_URL: address('VAULT_URL'),
+      ACCOUNT_URL: address('ACCOUNT_URL'),
     },
     logLevel: 'info',
   })
@@ -67,3 +74,4 @@ async function bundle(src, out) {
 
 await bundle('src', 'dist')
 await bundle('src/vault', 'dist-vault')
+await bundle('src/account', 'dist-account')

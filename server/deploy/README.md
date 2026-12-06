@@ -31,7 +31,8 @@ EOF
 ```
 
 `MYSYNC_ORIGINS` is the address the web app is served from (without a path);
-only pages from there may talk to the server from a browser.
+only pages from there may talk to the server from a browser. With the vault
+and the account page as well, list each address, with commas between them.
 
 ## 2. Try it
 
