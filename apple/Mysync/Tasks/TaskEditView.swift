@@ -59,10 +59,10 @@ struct TaskEditView: View {
                 Section {
                     Picker("Repeats", selection: $unit) {
                         Text("Never").tag(RepeatUnit?.none)
-                        Text("In days").tag(RepeatUnit?.some(.day))
-                        Text("In weeks").tag(RepeatUnit?.some(.week))
-                        Text("In months").tag(RepeatUnit?.some(.month))
-                        Text("In years").tag(RepeatUnit?.some(.year))
+                        Text("Daily").tag(RepeatUnit?.some(.day))
+                        Text("Weekly").tag(RepeatUnit?.some(.week))
+                        Text("Monthly").tag(RepeatUnit?.some(.month))
+                        Text("Yearly").tag(RepeatUnit?.some(.year))
                     }
                     if let unit {
                         Stepper("Every \(rhythm(unit))", value: $every, in: 1...999)
@@ -82,7 +82,6 @@ struct TaskEditView: View {
                 Section {
                     Button("Delete task", role: .destructive) {
                         tasks.trash(id)
-                        tasks.say("In the bin.")
                         dismiss()
                     }
                 }

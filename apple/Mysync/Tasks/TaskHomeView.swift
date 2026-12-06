@@ -49,6 +49,15 @@ struct TaskHomeView: View {
                         Label("New list", systemImage: "plus")
                     }
                 }
+                // As on the web: the bin shows when something is in it.
+                if !tasks.bin.isEmpty {
+                    Section {
+                        Button { showBin = true } label: {
+                            PlaceRow(systemImage: "trash", name: "Bin", count: tasks.bin.count)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
             }
             .navigationTitle("Tasks")
             .navigationDestination(for: Place.self) { place in
@@ -112,17 +121,17 @@ struct PlaceRow: View {
     }
 }
 
-/// The sync in a few words, what was just done, or the tick that can still
-/// be taken back.
+/// The sync in a few words, what was just done, or the tick or deletion that
+/// can still be taken back.
 struct TasksStatus: View {
     @ObservedObject var tasks: TasksModel
 
     var body: some View {
         Group {
-            if let ticked = tasks.ticked {
+            if let done = tasks.undoable {
                 HStack(spacing: 14) {
-                    Label(ticked.text, systemImage: "checkmark.circle")
-                    Button("Undo") { tasks.untick() }.fontWeight(.semibold)
+                    Label(done.text, systemImage: "checkmark.circle")
+                    Button("Undo") { tasks.undo() }.fontWeight(.semibold)
                 }
                 .modifier(Capsuled())
             } else if let status = tasks.said ?? tasks.status {
@@ -131,7 +140,7 @@ struct TasksStatus: View {
                     .modifier(Capsuled())
             }
         }
-        .animation(.default, value: tasks.ticked)
+        .animation(.default, value: tasks.undoable)
     }
 
     private var icon: String {

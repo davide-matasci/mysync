@@ -141,7 +141,6 @@ struct TaskListView: View {
         .swipeActions {
             Button(role: .destructive) {
                 tasks.trash(task.id)
-                tasks.say("In the bin.")
             } label: {
                 Label("Delete", systemImage: "trash")
             }

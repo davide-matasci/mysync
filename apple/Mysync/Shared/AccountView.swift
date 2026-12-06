@@ -100,7 +100,7 @@ struct AccountView: View {
                 Text("Security")
             } footer: {
                 Text(twoStepProblem.isEmpty
-                    ? "One password for your notes and your logins. Changing it signs your other devices out; they sign in again with the new one. With two-step sign-in, signing in also asks for a code from an authenticator app."
+                    ? "One password for your notes, logins and tasks. Changing it signs your other devices out; they sign in again with the new one. With two-step sign-in, signing in also asks for a code from an authenticator app."
                     : twoStepProblem)
             }
             Section {
@@ -122,7 +122,7 @@ struct AccountView: View {
                         .foregroundStyle(.red)
                 }
             } footer: {
-                Text("Signed in as \(info.username) on \(URL(string: info.server)?.host ?? info.server). The mysync and myvault apps on this device share this sign-in.")
+                Text("Signed in as \(info.username) on \(URL(string: info.server)?.host ?? info.server). The mysync, myvault and mytasks apps on this device share this sign-in.")
             }
         }
         .navigationTitle("Account")
@@ -137,7 +137,7 @@ struct AccountView: View {
             Button("Sign them out", role: .destructive) { Task { await signOutOthers() } }
             Button("Cancel", role: .cancel) {}
         } message: {
-            Text("They keep their notes and logins, and ask for your password again. This device stays signed in.")
+            Text("They keep their notes, logins and tasks, and ask for your password again. This device stays signed in.")
         }
         .task { await checkTwoStep() }
     }
@@ -211,7 +211,7 @@ private struct PasswordView: View {
                     .textContentType(.newPassword)
             } footer: {
                 Text(message.isEmpty
-                    ? "Nobody can reset this password for you: if you forget it, your notes and logins cannot be recovered."
+                    ? "Nobody can reset this password for you: if you forget it, your notes, logins and tasks cannot be recovered."
                     : message)
             }
             Section {
