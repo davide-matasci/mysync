@@ -185,8 +185,8 @@ pub struct SyncOutcome {
     pub unreadable: Vec<String>,
     pub refused: Vec<String>,
     pub server_rolled_back: bool,
-    /// Changes are still waiting: sync again right away.
-    pub more_to_push: bool,
+    /// There is more to send or to fetch: sync again right away.
+    pub more: bool,
 }
 
 impl From<mysync_core::SyncOutcome> for SyncOutcome {
@@ -199,7 +199,7 @@ impl From<mysync_core::SyncOutcome> for SyncOutcome {
             unreadable: outcome.unreadable,
             refused: outcome.refused,
             server_rolled_back: outcome.server_rolled_back,
-            more_to_push: outcome.more_to_push,
+            more: outcome.more,
         }
     }
 }

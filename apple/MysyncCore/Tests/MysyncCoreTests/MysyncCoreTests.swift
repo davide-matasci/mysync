@@ -117,10 +117,10 @@ final class MysyncCoreTests: XCTestCase {
     @discardableResult
     private func sync(_ session: Session, _ replica: Replica) async throws -> SyncOutcome {
         var outcome = try session.finishSync(replica: replica, response: await send(try session.syncRequest(replica: replica)))
-        while outcome.moreToPush {
+        while outcome.more {
             let next = try session.finishSync(replica: replica, response: await send(try session.syncRequest(replica: replica)))
             outcome.changed += next.changed
-            outcome.moreToPush = next.moreToPush
+            outcome.more = next.more
         }
         return outcome
     }

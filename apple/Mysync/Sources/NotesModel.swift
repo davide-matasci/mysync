@@ -266,7 +266,7 @@ final class NotesModel: ObservableObject {
                 return try outcome.get()
             }.value
             connection = .ok
-            if outcome.moreToPush { again = true }
+            if outcome.more { again = true }
             refresh()
             if !outcome.changed.isEmpty { changedBySync.send(outcome.changed) }
             if !outcome.conflicts.isEmpty {

@@ -264,7 +264,7 @@ export class Notes extends EventTarget {
         this.connection = 'ok'
         this.problem = ''
       }
-      if (outcome.more_to_push) this.again = true
+      if (outcome.more) this.again = true
       this.emit('synced', outcome)
     } catch (error) {
       this.connection = 'error'

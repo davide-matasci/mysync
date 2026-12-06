@@ -5,7 +5,7 @@ use axum::http::{Request, StatusCode};
 use http_body_util::BodyExt;
 use mysync_core::crypto::{self, KdfParams};
 use mysync_core::Replica;
-use mysync_server::store::{Registration, Store};
+use mysync_server::store::{Page, Registration, Store};
 use serde_json::{json, Value};
 use std::sync::Arc;
 use tower::ServiceExt;
@@ -154,6 +154,31 @@ async fn signed_in(app: &axum::Router, name: &str, key: u8) -> String {
 
 fn credentials(name: &str, key: u8) -> Value {
     json!({ "username": name, "auth_key": crypto::encode(&[key; 32]) })
+}
+
+#[tokio::test]
+async fn what_is_new_comes_a_page_at_a_time() {
+    let store = Store::in_memory(Registration::Open).unwrap().with_page(Page { items: 2, bytes: 10 });
+    let app = mysync_server::router(Arc::new(store), &[]);
+    let token = signed_in(&app, "ada", 1).await;
+    let change = |id: &str, bytes: usize| json!({ "id": id, "base_rev": 0, "deleted": false, "blob": crypto::encode(&vec![7; bytes]) });
+    let changes = json!([change("a", 1), change("b", 1), change("c", 9), change("d", 9), change("e", 1)]);
+    let (_, sent) = call(&app, "POST", "/v1/sync", Some(&token), json!({ "since": 0, "changes": changes })).await;
+    assert_eq!((sent["cursor"].as_u64(), sent.get("more")), (Some(5), None));
+
+    let mut since = 0;
+    let mut pages = Vec::new();
+    loop {
+        let (_, page) = call(&app, "POST", "/v1/sync", Some(&token), json!({ "since": since, "changes": [] })).await;
+        let ids: Vec<&str> = page["items"].as_array().unwrap().iter().map(|i| i["id"].as_str().unwrap()).collect();
+        pages.push(ids.join(""));
+        since = page["cursor"].as_u64().unwrap();
+        if page.get("more").is_none() {
+            break;
+        }
+    }
+    // Two items at most, fewer where they are big, and a big one alone.
+    assert_eq!((pages.join(" "), since), ("ab c d e".to_string(), 5));
 }
 
 #[tokio::test]

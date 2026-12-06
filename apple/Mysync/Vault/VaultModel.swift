@@ -213,7 +213,7 @@ final class VaultModel: ObservableObject {
                 return try outcome.get()
             }.value
             connection = .ok
-            if outcome.moreToPush { again = true }
+            if outcome.more { again = true }
             refresh()
             // Only what touched a login is this app's to say; the notes app says the rest.
             if outcome.conflicts.contains(where: { replica.login(id: $0.id) != nil || replica.login(id: $0.copyId) != nil }) {

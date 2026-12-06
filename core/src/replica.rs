@@ -147,8 +147,10 @@ pub struct SyncOutcome {
     /// The server knows less than it did last time, as after restoring an
     /// old backup. Nothing was removed here; everything is being sent again.
     pub server_rolled_back: bool,
-    /// Local changes are still waiting (made while this sync was under way).
-    pub more_to_push: bool,
+    /// This sync did not do it all: changes are still waiting to be sent
+    /// (made while it was under way, or too many for one request), or the
+    /// server has more to give. Sync again at once.
+    pub more: bool,
 }
 
 /// A record for the device's own storage. `value: None` means remove it.
@@ -178,6 +180,25 @@ pub struct Replica {
     pending: Option<BTreeMap<String, Pushed>>,
     touched: BTreeSet<String>,
     meta_touched: bool,
+    /// Items whose last sync brought back something this device cannot
+    /// read. Their changes go out last, and are no reason to sync again.
+    stuck: BTreeSet<String>,
+    push_limit: PushLimit,
+}
+
+/// The most one request to the server carries: so many changes, or so many
+/// bytes of them, whichever comes first, and always at least one. The rest
+/// goes with the next request.
+#[derive(Debug, Clone, Copy)]
+pub struct PushLimit {
+    pub changes: usize,
+    pub bytes: usize,
+}
+
+impl Default for PushLimit {
+    fn default() -> Self {
+        PushLimit { changes: 500, bytes: 4 * 1024 * 1024 }
+    }
 }
 
 impl Replica {
@@ -192,7 +213,14 @@ impl Replica {
             pending: None,
             touched: BTreeSet::new(),
             meta_touched: false,
+            stuck: BTreeSet::new(),
+            push_limit: PushLimit::default(),
         }
+    }
+
+    /// Another limit than the usual one; the tests use small ones.
+    pub fn set_push_limit(&mut self, limit: PushLimit) {
+        self.push_limit = limit;
     }
 
     /// Rebuilds a replica from the records `drain_persist` produced earlier.
@@ -334,13 +362,22 @@ impl Replica {
         }
         let mut changes = Vec::new();
         let mut pending = BTreeMap::new();
-        for (id, entry) in self.entries.iter().filter(|(_, e)| e.dirty) {
+        let mut bytes = 0usize;
+        // What is stuck goes last, so that it never keeps the rest waiting.
+        let (entries, stuck) = (&self.entries, &self.stuck);
+        let dirty = |last: bool| entries.iter().filter(move |(id, e)| e.dirty && stuck.contains(*id) == last);
+        for (id, entry) in dirty(false).chain(dirty(true)) {
             let blob = if entry.deleted {
                 let tombstone = Tombstone { deleted: true, version: entry.content.version };
                 crypto::seal_text(&self.key, id.as_bytes(), &serde_json::to_vec(&tombstone).map_err(invalid)?)?
             } else {
                 self.encrypt(id, &entry.content)?
             };
+            bytes = bytes.saturating_add(blob.len());
+            let full = changes.len() >= self.push_limit.changes.max(1) || bytes > self.push_limit.bytes;
+            if full && !changes.is_empty() {
+                break;
+            }
             changes.push(Change { id: id.clone(), base_rev: entry.server_rev, deleted: entry.deleted, blob });
             pending.insert(id.clone(), Pushed { content: entry.content.clone(), deleted: entry.deleted });
         }
@@ -368,6 +405,9 @@ impl Replica {
         let pending = self.pending.take().ok_or(Error::NoSyncInProgress)?;
         let mut outcome = SyncOutcome::default();
         let seen = self.cursor;
+        for id in pending.keys() {
+            self.stuck.remove(id);
+        }
 
         for accepted in &response.accepted {
             let (Some(pushed), Some(entry)) = (pending.get(&accepted.id), self.entries.get_mut(&accepted.id)) else {
@@ -420,8 +460,12 @@ impl Replica {
         }
         // What waits behind something this device cannot read would only come
         // back the same way: it is left for a later sync, not sent at once.
-        let stuck = &outcome.unreadable;
-        outcome.more_to_push = self.entries.iter().any(|(id, entry)| entry.dirty && !stuck.contains(id));
+        self.stuck.extend(outcome.unreadable.iter().cloned());
+        let more_to_push = self.entries.iter().any(|(id, entry)| entry.dirty && !self.stuck.contains(id));
+        // A page that moved the cursor on; one that did not would be asked
+        // for again and again.
+        let more_to_pull = response.more && self.cursor > seen;
+        outcome.more = more_to_push || more_to_pull;
         Ok(outcome)
     }
 
@@ -673,14 +717,20 @@ pub mod testing {
         pub items: BTreeMap<String, ServerItem>,
         /// Every version ever accepted, oldest first.
         pub history: Vec<ServerItem>,
+        /// The most items one answer carries; 0 for all of them.
+        pub page: usize,
     }
 
     impl MemoryServer {
         pub fn sync(&mut self, request: &SyncRequest) -> SyncResponse {
-            let mut response = SyncResponse {
-                items: self.items.values().filter(|i| i.rev > request.since).cloned().collect(),
-                ..Default::default()
-            };
+            let mut items: Vec<ServerItem> = self.items.values().filter(|i| i.rev > request.since).cloned().collect();
+            items.sort_by_key(|i| i.rev);
+            let more = self.page > 0 && items.len() > self.page;
+            if more {
+                items.truncate(self.page);
+            }
+            let page_end = items.last().map(|i| i.rev).filter(|_| more);
+            let mut response = SyncResponse { items, more, ..Default::default() };
             for change in &request.changes {
                 let current = self.items.get(&change.id);
                 if current.map_or(0, |i| i.rev) == change.base_rev {
@@ -703,7 +753,8 @@ pub mod testing {
                     }));
                 }
             }
-            response.cursor = self.seq;
+            response.items.retain(|item| !response.accepted.iter().any(|a| a.id == item.id));
+            response.cursor = page_end.unwrap_or(self.seq);
             response.epoch = self.epoch.clone();
             response
         }
@@ -735,9 +786,9 @@ mod tests {
     /// Syncs until nothing is left to send.
     fn settle(replica: &mut Replica, server: &mut MemoryServer) -> SyncOutcome {
         let mut total = sync(replica, server);
-        while total.more_to_push {
+        while total.more {
             let next = sync(replica, server);
-            total.more_to_push = next.more_to_push;
+            total.more = next.more;
             total.conflicts.extend(next.conflicts);
             total.merged.extend(next.merged);
         }
@@ -878,13 +929,78 @@ mod tests {
     }
 
     #[test]
+    fn many_changes_go_out_a_few_at_a_time() {
+        let (mut server, mut a, mut b) = (MemoryServer::default(), Replica::new(KEY), Replica::new(KEY));
+        a.set_push_limit(PushLimit { changes: 2, bytes: usize::MAX });
+        for n in 0..5 {
+            a.create("note", text(&format!("note {n}")), n).unwrap();
+        }
+        assert_eq!(a.begin_sync().unwrap().changes.len(), 2);
+        a.abort_sync();
+        let first = sync(&mut a, &mut server);
+        assert!((first.pushed, a.unsent(), first.more) == (2, 3, true));
+        settle(&mut a, &mut server);
+        assert_eq!(a.unsent(), 0);
+        sync(&mut b, &mut server);
+        assert_eq!(b.list().len(), 5);
+
+        // One change too big for the limit still goes, alone.
+        a.set_push_limit(PushLimit { changes: 10, bytes: 1 });
+        a.create("note", text("big"), 9).unwrap();
+        a.create("note", text("big too"), 9).unwrap();
+        assert_eq!(a.begin_sync().unwrap().changes.len(), 1);
+    }
+
+    #[test]
+    fn what_is_new_comes_in_pages_until_there_is_no_more() {
+        let (mut server, mut a, mut b) = (MemoryServer::default(), Replica::new(KEY), Replica::new(KEY));
+        for n in 0..5 {
+            a.create("note", text(&format!("note {n}")), n).unwrap();
+        }
+        sync(&mut a, &mut server);
+        server.page = 2;
+
+        // Something of its own goes up with the first page, and is not
+        // mistaken for news when a later page brings it back.
+        let own = b.create("note", text("mine"), 9).unwrap();
+        let first = sync(&mut b, &mut server);
+        assert!((first.changed.len(), first.pushed, first.more) == (2, 1, true));
+        let second = sync(&mut b, &mut server);
+        assert!((second.changed.len(), second.more) == (2, true));
+        let third = sync(&mut b, &mut server);
+        // The last page: one more note, and its own, which is no news.
+        assert!((third.changed.len(), third.more) == (1, false));
+        assert_eq!((b.list().len(), b.unsent(), text_of(&b, &own)), (6, 0, "mine".to_string()));
+
+        // An answer that says "more" without moving on is not asked again.
+        let request = b.begin_sync().unwrap();
+        let stalled = SyncResponse { more: true, ..server.sync(&request) };
+        assert!(!b.finish_sync(&stalled).unwrap().more);
+    }
+
+    #[test]
+    fn what_cannot_be_read_does_not_keep_the_rest_waiting() {
+        let (mut server, mut a) = (MemoryServer::default(), Replica::new(KEY));
+        let stuck = a.create("note", text("a"), 1).unwrap();
+        sync(&mut a, &mut server);
+        plant(&mut server, &stuck, false, "AAAA");
+        a.update(&stuck, text("a, edited"), 2).unwrap();
+        sync(&mut a, &mut server);
+        a.set_push_limit(PushLimit { changes: 1, bytes: usize::MAX });
+        let (one, two) = (a.create("note", text("b"), 3).unwrap(), a.create("note", text("c"), 3).unwrap());
+        settle(&mut a, &mut server);
+        assert!(server.items.contains_key(&one) && server.items.contains_key(&two));
+        assert_eq!((a.unsent(), text_of(&a, &stuck)), (1, "a, edited".to_string()));
+    }
+
+    #[test]
     fn an_edit_made_during_a_sync_is_sent_by_the_next_one() {
         let (mut server, mut a, mut b) = (MemoryServer::default(), Replica::new(KEY), Replica::new(KEY));
         let id = a.create("note", text("v1"), 1).unwrap();
         let request = a.begin_sync().unwrap();
         a.update(&id, text("v2"), 2).unwrap();
         let outcome = a.finish_sync(&server.sync(&request)).unwrap();
-        assert!(outcome.more_to_push);
+        assert!(outcome.more);
         assert_eq!(text_of(&a, &id), "v2");
         sync(&mut a, &mut server);
         sync(&mut b, &mut server);
@@ -1278,7 +1394,7 @@ mod tests {
         a.update(&id, text("mine, edited"), 2).unwrap();
         let outcome = sync(&mut a, &mut server);
         assert_eq!(outcome.unreadable, vec![id.clone()]);
-        assert!(!outcome.more_to_push, "nothing to gain from asking again at once");
+        assert!(!outcome.more, "nothing to gain from asking again at once");
         // The edit is not gone, and other changes still go out.
         assert_eq!((text_of(&a, &id), a.unsent()), ("mine, edited".to_string(), 1));
         a.create("note", text("another"), 3).unwrap();

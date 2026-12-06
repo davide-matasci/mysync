@@ -30,7 +30,9 @@ not even know what kind of thing it is storing.
 
 **Sync.** Each account has a counter; every accepted change gets the next
 number. A device sends its changes together with the number each one was based
-on, and asks for everything newer than what it has seen.
+on, and asks for everything newer than what it has seen. Both directions go
+a page at a time (500 items or 4 MiB, whichever is less), so a first sync or
+a large import is many small requests, each saved before the next.
 
 **Conflicts.** The server applies a change only if the item is still at the
 version the edit started from. Otherwise the change comes back with the version
@@ -130,6 +132,5 @@ still there and that all devices agree.
 - Sign-ins that expire. A sign-in lasts until it is signed out, here or
   from another device's account page; changing the password ends all the
   others too.
-- Paging: a sync sends everything new in one response.
 - Attachments, sharing between accounts.
 - Calendar and contacts.

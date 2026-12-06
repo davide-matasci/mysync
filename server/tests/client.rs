@@ -40,7 +40,7 @@ fn replica(session: &Session) -> Replica {
 async fn sync(app: &axum::Router, session: &Session, replica: &mut Replica) {
     loop {
         let answer = send(app, session.sync_request(replica).unwrap()).await;
-        if !session.finish_sync(replica, &answer).unwrap().more_to_push {
+        if !session.finish_sync(replica, &answer).unwrap().more {
             break;
         }
     }
