@@ -86,7 +86,9 @@ MYSYNC_SERVER=https://sync.example.org sh scripts/build-web.sh   # -> app-web/di
 start with. `app-web/dist` is one site: the notes at `notes/`, the password
 vault at `vault/`, the account page at `account/`; the address alone leads to
 the account page. It must be served over HTTPS, or from localhost. The three show
-one menu (Notes, Passwords, Account; `app-web/src/menu.js`).
+one menu (Notes, Passwords, Account; `app-web/src/menu.js`). The notes and
+the vault share what is under their screens: the sync (`sync.js`) and the
+starting up, status line and leaving (`shell.js`).
 
 **Password vault.** `vault/` is a second web app. It keeps logins (username,
 password, website, the key for one-time codes, notes) in the same account as
