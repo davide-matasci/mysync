@@ -7,3 +7,4 @@ node_modules
 /apple/MysyncCore/MysyncCoreFFI.xcframework
 /apple/MysyncCore/Sources/MysyncCore/Generated.swift
 /apple/MysyncCore/.build
+xcuserdata

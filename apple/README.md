@@ -34,6 +34,21 @@ MYSYNC_LISTEN=127.0.0.1:3199 MYSYNC_DATA=/tmp/mysync-test.sqlite MYSYNC_REGISTRA
 MYSYNC_TEST_SERVER=http://127.0.0.1:3199 swift test
 ```
 
+## The iOS app
+
+`Mysync/` is the app: SwiftUI, iOS 16 or later. Its project file is written by
+hand (no generator): it names the `Sources/` folder, so a new Swift file needs
+no change to it. Build the package first, then open
+`Mysync/Mysync.xcodeproj` and run it on a simulator, or:
+
+```sh
+xcodebuild build -project apple/Mysync/Mysync.xcodeproj -scheme Mysync \
+  -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO
+```
+
+The app keeps the session in the Keychain and the encrypted records in one
+SQLite file per account, under Application Support.
+
 ## Using it in an app
 
 In Xcode: File → Add Package Dependencies → Add Local… → `apple/MysyncCore`,
