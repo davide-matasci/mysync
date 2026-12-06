@@ -9,7 +9,7 @@
 # to answer. If it doesn't within 30s, the old binary is put back.
 # run.sh must be running: it starts the new binary after the restart.
 set -eu
-REPO="${MYSYNC_REPO:-davide-matasci/mysync}"
+REPO="${MYSYNC_REPO:-my2791/mysync}"
 APP=/opt/mysync
 DATA=/var/lib/mysync
 BACKUPS="$DATA/backups"

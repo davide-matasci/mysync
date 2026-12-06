@@ -77,10 +77,8 @@ and publishes it under Releases.
 MYSYNC_SERVER=https://sync.example.org sh scripts/build-web.sh   # -> app-web/dist and app-web/dist-vault
 ```
 
-`MYSYNC_SERVER` is optional; it is the server address the sign-in screen
-starts with. The `Web app` workflow publishes `app-web/dist` to GitHub Pages
-on every change to `main` (see the top of `.github/workflows/web.yml` for the
-one-time setup). The app must be served over HTTPS, or from localhost.
+`MYSYNC_SERVER` is optional; it is the server address the sign-in screens
+start with. An app must be served over HTTPS, or from localhost.
 
 **Password vault.** `app-web/dist-vault` is a second web app, built by the
 same command and hosted the same way at an address of its own. It keeps
@@ -89,14 +87,17 @@ the same account as the notes: same server, same password, same encryption.
 The notes apps do not show logins and the vault does not show notes. Unlike
 the notes app, the vault keeps no key in the browser: it asks for the
 password whenever it is opened and locks after five minutes without use.
-The `Web app` workflow publishes it to the GitHub Pages site of a second
-repository, once that is set up (see the top of `.github/workflows/web.yml`).
+
+**Publishing.** On every change to `main`, the `Web app` workflow pushes
+each app's built files to a repository of its own, whose GitHub Pages site
+serves them (see the top of `.github/workflows/web.yml` for the one-time
+setup).
 
 ## Changes
 
 `main` only takes pull requests. The `CI` workflow tests each one (`Test`),
 and the `Server` workflow builds the static binary for those that touch the
-server (`Build`). Merging is what publishes: the web app to GitHub Pages, the
+server (`Build`). Merging is what publishes: the web apps to GitHub Pages, the
 server as a new release.
 
 ## Tests
