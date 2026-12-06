@@ -483,7 +483,8 @@ try {
   await account.getByText('Your password is changed.').waitFor()
   await sync(a.page)
   await saved(a.page)
-  await sync(b.page)
+  // B may have synced on its own by now, and be on the sign-in screen already.
+  await b.page.evaluate(() => window.mysync?.notes.syncNow()).catch(() => {})
   await b.page.getByText('Please sign in again.').waitFor()
   await b.page.getByLabel('Password', { exact: true }).fill(password)
   await b.page.keyboard.press('Enter')
