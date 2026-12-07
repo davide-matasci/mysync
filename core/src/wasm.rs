@@ -128,6 +128,13 @@ pub fn read_vcards(file: &[u8]) -> JsResult<ContactFile> {
     contacts::read_vcards(file).map(ContactFile).map_err(|error| fail(error.into()))
 }
 
+/// The lines a new entry of the vault has, all empty: `[{ key, label, value, secret }]`
+/// for a `card` or an `identity`, none for a `login` or a `note`.
+#[wasm_bindgen]
+pub fn login_details(kind: &str) -> JsResult<String> {
+    to_json(&vault::details_of(kind))
+}
+
 /// The logins of another password manager's file, read but not yet imported.
 #[wasm_bindgen]
 pub struct LoginFile(vault::LoginFile);
@@ -380,7 +387,9 @@ impl Replica {
     }
 
     /// Writes a login, a new one when `id` is empty; `typed_json` is
-    /// `{ name, username, password, url, totp, notes }`. Says which login it is.
+    /// `{ name, username, password, url, totp, notes }`, with `kind` and
+    /// `details` (`[{ key, value }]`) for a card, an identity or a note.
+    /// Says which login it is.
     pub fn save_login(&mut self, id: &str, typed_json: &str, now: f64) -> JsResult<String> {
         let typed = serde_json::from_str(typed_json)?;
         self.0.save_login((!id.is_empty()).then_some(id), &typed, now as i64).map_err(|error| fail(error.into()))

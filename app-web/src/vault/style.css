@@ -1,6 +1,6 @@
 @import '../style.css';
 
-textarea { font: inherit; color: inherit; border: 1px solid var(--line); background: var(--bg); border-radius: 8px; padding: 0.5rem 0.7rem; min-width: 0; resize: vertical; }
+select, textarea { font: inherit; color: inherit; border: 1px solid var(--line); background: var(--bg); border-radius: 8px; padding: 0.5rem 0.7rem; min-width: 0; resize: vertical; }
 .sidebar .bar input[type='search'] { flex: 1; padding: 0.4rem 0.7rem; }
 .sidebar footer .link { text-decoration: none; }
 .login { flex: 1; min-height: 0; overflow-y: auto; }
@@ -34,7 +34,7 @@ textarea { font: inherit; color: inherit; border: 1px solid var(--line); backgro
 
 form.edit { display: flex; flex-direction: column; gap: 0.8rem; }
 form.edit label { display: flex; flex-direction: column; gap: 0.25rem; font-size: 0.9rem; color: var(--muted); }
-form.edit input, form.edit textarea { font-size: 1rem; color: var(--text); }
+form.edit input, form.edit textarea, form.edit select { font-size: 1rem; color: var(--text); }
 form.edit .secret-input { font-family: var(--mono); }
 form.edit .with-button { display: flex; gap: 0.5rem; }
 form.edit .with-button input { flex: 1; }

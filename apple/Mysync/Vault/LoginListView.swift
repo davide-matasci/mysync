@@ -93,18 +93,27 @@ struct LoginRow: View {
 
     var body: some View {
         HStack(spacing: 12) {
-            Text(String(login.title.prefix(1)).uppercased())
-                .font(.headline)
-                .foregroundStyle(Color.mysync)
-                .frame(width: 38, height: 38)
-                .background(Color.mysync.opacity(0.12), in: RoundedRectangle(cornerRadius: 9))
+            Group {
+                // A login by its first letter; the rest by what they are.
+                switch login.kind {
+                case "card": Image(systemName: "creditcard")
+                case "identity": Image(systemName: "person.text.rectangle")
+                case "note": Image(systemName: "note.text")
+                default: Text(String(login.title.prefix(1)).uppercased())
+                }
+            }
+            .font(.headline)
+            .foregroundStyle(Color.mysync)
+            .frame(width: 38, height: 38)
+            .background(Color.mysync.opacity(0.12), in: RoundedRectangle(cornerRadius: 9))
             VStack(alignment: .leading, spacing: 3) {
                 Text(login.title)
                     .font(.headline)
                     .foregroundStyle(login.name.isEmpty ? .secondary : .primary)
                     .lineLimit(1)
-                if !login.username.isEmpty {
-                    Text(login.username).font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
+                // Whose login it is, which card: the core's to say.
+                if !login.subtitle.isEmpty {
+                    Text(login.subtitle).font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
                 }
                 if login.conflictOf != nil {
                     Label("Conflict copy", systemImage: "arrow.triangle.branch")
