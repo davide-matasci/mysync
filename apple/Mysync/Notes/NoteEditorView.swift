@@ -21,6 +21,7 @@ struct NoteEditorView: View {
     @State private var addingTag = false
     @State private var newTag = ""
     @FocusState private var tagFocused: Bool
+    @State private var find = NoteFind()
 
     var body: some View {
         VStack(spacing: 0) {
@@ -38,7 +39,7 @@ struct NoteEditorView: View {
             tagRow
             if !linkedFrom.isEmpty { backlinks }
             Divider()
-            MarkdownTextView(text: text, links: links, assistance: notes.settings.typingAssistance) { new in
+            MarkdownTextView(text: text, links: links, assistance: notes.settings.typingAssistance, find: find) { new in
                 text = new
                 notes.edit(id, text: new)
             }
@@ -50,6 +51,9 @@ struct NoteEditorView: View {
         .safeAreaInset(edge: .bottom) { SyncStatus(notes: notes) }
         .toolbar {
             ToolbarItemGroup(placement: .primaryAction) {
+                Button { find.show() } label: {
+                    Label("Find in note", systemImage: "magnifyingglass")
+                }
                 Button { showingHistory = true } label: {
                     Label("History", systemImage: "clock.arrow.circlepath")
                 }
