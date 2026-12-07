@@ -109,7 +109,7 @@ struct ContactEditView: View {
                         LineRow(line: $line, prompt: "Email address", keyboard: .emailAddress, labels: ["home", "work", "other"])
                     }
                     .onDelete { draft.emails.remove(atOffsets: $0) }
-                    Button { draft.emails.append(Line()) } label: { Label("Add email address", systemImage: "plus.circle.fill") }
+                    Button { draft.emails.append(Line(label: "home")) } label: { Label("Add email address", systemImage: "plus.circle.fill") }
                 }
                 Section("Address") {
                     ForEach($draft.addresses) { $place in
@@ -123,7 +123,7 @@ struct ContactEditView: View {
                         LineRow(line: $line, prompt: "example.org", keyboard: .URL, labels: ["home", "work", "other"])
                     }
                     .onDelete { draft.websites.remove(atOffsets: $0) }
-                    Button { draft.websites.append(Line()) } label: { Label("Add website", systemImage: "plus.circle.fill") }
+                    Button { draft.websites.append(Line(label: "home")) } label: { Label("Add website", systemImage: "plus.circle.fill") }
                 }
                 Section {
                     TextField("Nickname", text: $draft.nickname)
@@ -169,7 +169,7 @@ struct ContactEditView: View {
             } else {
                 // A new contact starts with room for a number and an address to write to.
                 draft.phones = [Line(label: "mobile")]
-                draft.emails = [Line()]
+                draft.emails = [Line(label: "home")]
             }
             before = draft.typed
         }

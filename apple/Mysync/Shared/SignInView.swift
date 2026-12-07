@@ -66,7 +66,7 @@ struct SignInView: View {
                 } footer: {
                     VStack(alignment: .leading, spacing: 8) {
                         if registering {
-                            Text("Your password encrypts your notes and logins on this device before they are sent. Nobody can reset it for you: if you forget it, they cannot be recovered.")
+                            Text("Your password encrypts everything you keep in the mysync apps on this device before it is sent. Nobody can reset it for you: if you forget it, none of it can be recovered.")
                         }
                         let said = message.isEmpty ? problem : message
                         if !said.isEmpty { Text(said).foregroundStyle(.primary) }

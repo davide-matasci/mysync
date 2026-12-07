@@ -1,6 +1,7 @@
 import ContactProvider
 import Contacts
 import CryptoKit
+import ExtensionFoundation
 import Foundation
 import MysyncCore
 

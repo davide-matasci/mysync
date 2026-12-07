@@ -73,6 +73,11 @@ struct ContactSettingsView: View {
                 }
             }
             .onAppear { inSystem = SystemContacts.isOn }
+            // The switch has a twin in the iPhone's Settings: coming back
+            // from there, this one says what that one says.
+            .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in
+                if !switching { inSystem = SystemContacts.isOn }
+            }
             .navigationTitle("Settings")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -134,7 +139,12 @@ struct ContactSettingsView: View {
             do {
                 try await SystemContacts.turn(on: on)
             } catch {
-                importProblem = words(error)
+                // The system does not always ask, and then says no by itself.
+                if SystemContacts.isOn != on {
+                    importProblem = on
+                        ? "The iPhone did not turn this on. You can turn it on yourself: open the iPhone’s Settings, then Apps, Contacts, Providers, and switch on mycontacts."
+                        : "The iPhone did not turn this off. You can turn it off yourself: open the iPhone’s Settings, then Apps, Contacts, Providers, and switch off mycontacts."
+                }
             }
             inSystem = SystemContacts.isOn
             switching = false
