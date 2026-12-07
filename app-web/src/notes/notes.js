@@ -1,9 +1,9 @@
 // The notes on this device: a thin wrapper around the core's replica that
 // stores what the core asks to have stored and runs the sync.
 
-import { clean_tag, describe_query } from './core/mysync_core.js'
-import { core } from './api.js'
-import { Synced } from './sync.js'
+import { clean_tag, describe_query } from '../core/mysync_core.js'
+import { core } from '../api.js'
+import { Synced } from '../sync.js'
 
 /** Tidies a tag as typed: lower case, no leading #, no commas. */
 export const cleanTag = (text) => clean_tag(text)

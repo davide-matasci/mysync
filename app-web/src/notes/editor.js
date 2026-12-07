@@ -6,7 +6,7 @@ import { searchKeymap, highlightSelectionMatches, search, openSearchPanel, close
 import { Annotation, Compartment, EditorState, StateEffect, StateField } from '@codemirror/state'
 import { Decoration, EditorView, MatchDecorator, ViewPlugin, WidgetType, drawSelection, keymap, placeholder } from '@codemirror/view'
 import { tags } from '@lezer/highlight'
-import { table_layout, table_row, table_skeleton } from './core/mysync_core.js'
+import { table_layout, table_row, table_skeleton } from '../core/mysync_core.js'
 
 const fromOutside = Annotation.define()
 

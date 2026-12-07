@@ -5,7 +5,7 @@
 //
 // This is only the form; what a search finds is decided in the core (notes.rs).
 
-import { h } from './dom.js'
+import { h } from '../dom.js'
 
 export const FIELDS = [['any', 'Anywhere'], ['title', 'Title'], ['content', 'Content'], ['tag', 'Tag']]
 
