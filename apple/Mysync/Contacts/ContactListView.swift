@@ -12,13 +12,66 @@ struct ContactListView: View {
     @State private var adding = false
     @State private var showBin = false
     @State private var showSettings = false
+    @Environment(\.horizontalSizeClass) private var width
+
+    /// On a wide screen the list and the open contact are side by side.
+    private var sideBySide: Bool { width == .regular }
 
     var body: some View {
+        Group {
+            if sideBySide {
+                NavigationSplitView {
+                    list.navigationSplitViewColumnWidth(min: 300, ideal: 360, max: 440)
+                } detail: {
+                    NavigationStack {
+                        if let id = path.first {
+                            card(id).id(id)
+                        } else {
+                            EmptyState(systemImage: "person.crop.circle", title: "No contact open.", hint: "Choose a contact from the list, or add one with +.")
+                        }
+                    }
+                }
+                .navigationSplitViewStyle(.balanced)
+            } else {
+                NavigationStack(path: $path) {
+                    list.navigationDestination(for: String.self, destination: card)
+                }
+            }
+        }
+        .sheet(isPresented: $adding) {
+            ContactEditView(contacts: contacts, id: nil) { path = [$0] }
+        }
+        .sheet(isPresented: $showBin) { ContactBinView(contacts: contacts) }
+        .sheet(isPresented: $showSettings) { ContactSettingsView(contacts: contacts, signOut: signOut) }
+        .alert("Sync", isPresented: Binding(get: { contacts.notice != nil }, set: { if !$0 { contacts.notice = nil } })) {
+            Button("OK") {}
+        } message: {
+            Text(contacts.notice ?? "")
+        }
+    }
+
+    /// One open contact. Deleted, it leaves the screen.
+    private func card(_ id: String) -> some View {
+        ContactView(contacts: contacts, id: id) { path = [] }
+    }
+
+    /// The contacts, with the search field and what can be done with them.
+    private var list: some View {
         let shown = typed.trimmingCharacters(in: .whitespaces).isEmpty ? contacts.contacts : contacts.find(typed)
-        NavigationStack(path: $path) {
-            List {
+        return List {
                 ForEach(shown, id: \.id) { contact in
-                    NavigationLink(value: contact.id) { ContactRow(contact: contact) }
+                    if sideBySide {
+                        // Beside the contact the row needs no arrow; it shows which one is open.
+                        Button { path = [contact.id] } label: {
+                            ContactRow(contact: contact)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .listRowBackground(path.first == contact.id ? Color.mysync.opacity(0.14) : nil)
+                    } else {
+                        NavigationLink(value: contact.id) { ContactRow(contact: contact) }
+                    }
                 }
             }
             .listStyle(.plain)
@@ -35,9 +88,6 @@ struct ContactListView: View {
             .searchable(text: $typed, prompt: "Search")
             .textInputAutocapitalization(.never)
             .autocorrectionDisabled()
-            .navigationDestination(for: String.self) { id in
-                ContactView(contacts: contacts, id: id) { path = [] }
-            }
             .toolbar {
                 ToolbarItem(placement: .navigationBarLeading) {
                     Menu {
@@ -51,19 +101,11 @@ struct ContactListView: View {
                     Button { adding = true } label: { Label("New contact", systemImage: "plus") }
                 }
             }
-            .safeAreaInset(edge: .bottom) { ContactsStatus(contacts: contacts) }
+            .safeAreaInset(edge: .bottom) {
+                // Beside an open contact, that contact's screen already says how the sync stands.
+                if !sideBySide || path.isEmpty { ContactsStatus(contacts: contacts) }
+            }
             .animation(.default, value: contacts.said ?? contacts.status)
-        }
-        .sheet(isPresented: $adding) {
-            ContactEditView(contacts: contacts, id: nil) { path = [$0] }
-        }
-        .sheet(isPresented: $showBin) { ContactBinView(contacts: contacts) }
-        .sheet(isPresented: $showSettings) { ContactSettingsView(contacts: contacts, signOut: signOut) }
-        .alert("Sync", isPresented: Binding(get: { contacts.notice != nil }, set: { if !$0 { contacts.notice = nil } })) {
-            Button("OK") {}
-        } message: {
-            Text(contacts.notice ?? "")
-        }
     }
 }
 

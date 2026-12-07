@@ -15,13 +15,67 @@ struct LoginListView: View {
     @State private var showSettings = false
     /// The report that is open, if one is.
     @State private var shownReport: ShownReport?
+    @Environment(\.horizontalSizeClass) private var width
+
+    /// On a wide screen the list and the open login are side by side.
+    private var sideBySide: Bool { width == .regular }
 
     var body: some View {
+        Group {
+            if sideBySide {
+                NavigationSplitView {
+                    list.navigationSplitViewColumnWidth(min: 300, ideal: 360, max: 440)
+                } detail: {
+                    NavigationStack {
+                        if let id = path.first {
+                            opened(id).id(id)
+                        } else {
+                            EmptyState(systemImage: "key", title: "No login open.", hint: "Choose a login from the list, or add one with +.")
+                        }
+                    }
+                }
+                .navigationSplitViewStyle(.balanced)
+            } else {
+                NavigationStack(path: $path) {
+                    list.navigationDestination(for: String.self, destination: opened)
+                }
+            }
+        }
+        .sheet(isPresented: $adding) {
+            LoginEditView(vault: vault, id: nil) { path = [$0] }
+        }
+        .sheet(isPresented: $showBin) { VaultBinView(vault: vault) }
+        .sheet(item: $shownReport) { VaultReportsView(vault: vault, start: $0.id) }
+        .sheet(isPresented: $showSettings) { VaultSettingsView(vault: vault, signOut: signOut) }
+        .alert("Sync", isPresented: Binding(get: { vault.notice != nil }, set: { if !$0 { vault.notice = nil } })) {
+            Button("OK") {}
+        } message: {
+            Text(vault.notice ?? "")
+        }
+    }
+
+    /// One open login. Deleted, it leaves the screen.
+    private func opened(_ id: String) -> some View {
+        LoginView(vault: vault, id: id) { path = [] }
+    }
+
+    /// The logins, with the search field, the reports and what can be done with them.
+    private var list: some View {
         let shown = typed.trimmingCharacters(in: .whitespaces).isEmpty ? vault.logins : vault.find(typed)
-        NavigationStack(path: $path) {
-            List {
+        return List {
                 ForEach(shown, id: \.id) { login in
-                    NavigationLink(value: login.id) { LoginRow(login: login) }
+                    if sideBySide {
+                        // Beside the login the row needs no arrow; it shows which one is open.
+                        Button { path = [login.id] } label: {
+                            LoginRow(login: login)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .listRowBackground(path.first == login.id ? Color.mysync.opacity(0.14) : nil)
+                    } else {
+                        NavigationLink(value: login.id) { LoginRow(login: login) }
+                    }
                 }
                 // Under the logins, as in the web vault's sidebar; not in the way of a search.
                 if shown.count == vault.logins.count && !vault.logins.isEmpty {
@@ -49,9 +103,6 @@ struct LoginListView: View {
             .searchable(text: $typed, prompt: "Search")
             .textInputAutocapitalization(.never)
             .autocorrectionDisabled()
-            .navigationDestination(for: String.self) { id in
-                LoginView(vault: vault, id: id) { path = [] }
-            }
             .toolbar {
                 ToolbarItem(placement: .navigationBarLeading) {
                     Menu {
@@ -66,20 +117,11 @@ struct LoginListView: View {
                     Button { adding = true } label: { Label("New login", systemImage: "plus") }
                 }
             }
-            .safeAreaInset(edge: .bottom) { VaultStatus(vault: vault) }
+            .safeAreaInset(edge: .bottom) {
+                // Beside an open login, that login's screen already says how the sync stands.
+                if !sideBySide || path.isEmpty { VaultStatus(vault: vault) }
+            }
             .animation(.default, value: vault.said ?? vault.status)
-        }
-        .sheet(isPresented: $adding) {
-            LoginEditView(vault: vault, id: nil) { path = [$0] }
-        }
-        .sheet(isPresented: $showBin) { VaultBinView(vault: vault) }
-        .sheet(item: $shownReport) { VaultReportsView(vault: vault, start: $0.id) }
-        .sheet(isPresented: $showSettings) { VaultSettingsView(vault: vault, signOut: signOut) }
-        .alert("Sync", isPresented: Binding(get: { vault.notice != nil }, set: { if !$0 { vault.notice = nil } })) {
-            Button("OK") {}
-        } message: {
-            Text(vault.notice ?? "")
-        }
     }
 }
 
