@@ -178,6 +178,11 @@ identifiers (or your own identifiers, as above).
 The team is given on the command line, so nothing of yours is written into
 the project.
 
+Without a Mac: the **TestFlight** workflow on GitHub (Actions → TestFlight →
+Run workflow) does steps 2 and 3, for all four or for one. It signs in with
+an App Store Connect API key; the top of `.github/workflows/testflight.yml`
+names the four settings it needs.
+
 ## Using it in an app
 
 In Xcode: File → Add Package Dependencies → Add Local… → `apple/MysyncCore`,
