@@ -91,12 +91,12 @@ localhost. All of them show one menu (Notes, Passwords, Tasks, Contacts, Account
 their screens: the sync (`sync.js`) and the
 starting up, status line and leaving (`shell.js`).
 
-**Password vault.** `vault/` is a second web app. It keeps logins (username,
-password, website, the key for one-time codes, notes) in the same account as
+**Password vault.** `vault/` is a second web app. It keeps logins (username, email and
+phone, all optional; password, website, the key for one-time codes, notes) in the same account as
 the notes: same server, same password, same encryption. The notes apps do not
 show logins and the vault does not show notes. **Reports** look through the
 logins on the device and say what they find; for now there is one,
-*Duplicates*: logins saved more than once (same site and username) and
+*Duplicates*: logins saved more than once (same site and username, or email or phone when there is no username) and
 passwords that more than one login uses. Reports are worked out in the core
 (`core/src/reports.rs`), so the web and iOS vaults show the same ones, and
 nothing about them is sent to the server.

@@ -11,9 +11,9 @@ struct LoginEditView: View {
     /// Called with the login's id once it is stored.
     let saved: (String) -> Void
 
-    @State private var typed = TypedLogin(kind: "login", details: [], name: "", username: "", password: "", url: "", totp: "", notes: "")
+    @State private var typed = TypedLogin(kind: "login", details: [], name: "", username: "", email: "", phone: "", password: "", url: "", totp: "", notes: "")
     /// What the form started with, to tell whether anything was typed.
-    @State private var before = TypedLogin(kind: "login", details: [], name: "", username: "", password: "", url: "", totp: "", notes: "")
+    @State private var before = TypedLogin(kind: "login", details: [], name: "", username: "", email: "", phone: "", password: "", url: "", totp: "", notes: "")
     @State private var showingPassword = false
     @State private var length = 20.0
     @State private var upper = true
@@ -41,6 +41,13 @@ struct LoginEditView: View {
                         TextField("Username", text: $typed.username)
                             .textContentType(.username)
                             .keyboardType(.emailAddress)
+                        // An account often goes by an email or a phone number, beside or instead of a username.
+                        TextField("Email", text: $typed.email)
+                            .textContentType(.emailAddress)
+                            .keyboardType(.emailAddress)
+                        TextField("Phone", text: $typed.phone)
+                            .textContentType(.telephoneNumber)
+                            .keyboardType(.phonePad)
                         TextField("Website", text: $typed.url, prompt: Text("Website"))
                             .keyboardType(.URL)
                     }
@@ -134,7 +141,7 @@ struct LoginEditView: View {
         }
         .onAppear {
             guard let id, let login = vault.login(id) else { return }
-            typed = TypedLogin(kind: login.kind, details: login.details, name: login.name, username: login.username, password: login.password, url: login.url, totp: login.totp, notes: login.notes)
+            typed = TypedLogin(kind: login.kind, details: login.details, name: login.name, username: login.username, email: login.email, phone: login.phone, password: login.password, url: login.url, totp: login.totp, notes: login.notes)
             before = typed
         }
     }

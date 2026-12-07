@@ -138,6 +138,8 @@ try {
   await a.page.getByRole('button', { name: 'New login' }).first().click()
   await field(a.page, 'name').fill('Bank')
   await field(a.page, 'username').fill('ann')
+  await field(a.page, 'email').fill('ann@bank.example')
+  await field(a.page, 'phone').fill('+41 79 000 00 00')
   await a.page.getByRole('button', { name: 'Make one up' }).click()
   const made = await field(a.page, 'password').inputValue()
   assert.equal(made.length, 20)
@@ -150,6 +152,10 @@ try {
   await a.page.getByRole('button', { name: 'Save', exact: true }).click()
   await a.page.locator('.login h2', { hasText: 'Bank' }).waitFor()
   assert.deepEqual(await titles(a.page), ['Bank'])
+  // The email and the phone the account goes by are shown beside the username, each to copy.
+  const lines = await a.page.locator('.login').innerText()
+  assert.ok(lines.includes('ann@bank.example') && lines.includes('+41 79 000 00 00'))
+  for (const what of ['username', 'email', 'phone']) await a.page.getByRole('button', { name: `Copy ${what}` }).waitFor()
   // The password is not shown until asked for; the code is the authenticator's.
   assert.ok(!(await a.page.locator('.login').innerText()).includes(made))
   const shown = (await a.page.locator('.value.code').innerText()).replace(' ', '')

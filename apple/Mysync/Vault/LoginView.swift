@@ -30,10 +30,16 @@ struct LoginView: View {
                         .listRowBackground(Color.orange.opacity(0.12))
                     }
                 }
-                if !login.username.isEmpty || !login.password.isEmpty || !login.totp.isEmpty {
+                if !login.account.isEmpty || !login.password.isEmpty || !login.totp.isEmpty {
                 Section {
                     if !login.username.isEmpty {
                         Field(label: "Username", value: login.username) { copied("Username", login.username) }
+                    }
+                    if !login.email.isEmpty {
+                        Field(label: "Email", value: login.email) { copied("Email", login.email) }
+                    }
+                    if !login.phone.isEmpty {
+                        Field(label: "Phone", value: login.phone) { copied("Phone", login.phone) }
                     }
                     if !login.password.isEmpty {
                         Field(
@@ -283,6 +289,8 @@ private struct VersionView: View {
             if let login = version.login {
                 LabeledContent("Name", value: login.title)
                 if !login.username.isEmpty { LabeledContent("Username", value: login.username) }
+                if !login.email.isEmpty { LabeledContent("Email", value: login.email) }
+                if !login.phone.isEmpty { LabeledContent("Phone", value: login.phone) }
                 if !login.password.isEmpty {
                     LabeledContent("Password") {
                         Text(showingPassword ? login.password : String(repeating: "•", count: 10)).font(.body.monospaced())
