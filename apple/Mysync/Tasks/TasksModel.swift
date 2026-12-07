@@ -94,6 +94,13 @@ final class TasksModel: SyncedModel {
         replica.tasksDoneIn(list: list)
     }
 
+    /// Everything still to do, whichever list it is in, by title.
+    func everythingOpen() -> [TaskItem] {
+        ([""] + lists.map(\.id))
+            .flatMap { replica.tasksIn(list: $0) }
+            .sorted { $0.title.localizedCaseInsensitiveCompare($1.title) == .orderedAscending }
+    }
+
     func name(of list: String) -> String {
         lists.first { $0.id == list }?.name ?? "Inbox"
     }

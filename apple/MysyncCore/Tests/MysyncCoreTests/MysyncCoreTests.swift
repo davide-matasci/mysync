@@ -101,7 +101,7 @@ final class MysyncCoreTests: XCTestCase {
         let home = try restarted.saveTaskList(id: nil, name: "Home", now: now())
         let weekly = TaskRepeat(every: 1, unit: .week, afterDone: false)
         let bins = try restarted.saveTask(
-            id: nil, typed: TypedTask(title: "Bins", notes: "", list: home, due: "2026-03-02", repeats: weekly), now: now()
+            id: nil, typed: TypedTask(title: "Bins", notes: "", list: home, due: "2026-03-02", repeats: weekly, after: []), now: now()
         )
         try await sync(session, restarted)
         try await sync(Session(info: laptop), onLaptop)
@@ -117,6 +117,18 @@ final class MysyncCoreTests: XCTestCase {
         XCTAssertEqual(task.repeatText, "Every week")
         XCTAssertEqual(try onLaptop.tasksUpcoming(today: "2026-03-10").map(\.id), [bins])
         XCTAssertEqual(onLaptop.notes().count, 1, "a task is not a note")
+
+        // A task waits for another until that one is ticked off.
+        let plain = { (title: String, after: [String]) in
+            TypedTask(title: title, notes: "", list: "", due: "", repeats: nil, after: after)
+        }
+        let paint = try restarted.saveTask(id: nil, typed: plain("Buy paint", []), now: now())
+        let wall = try restarted.saveTask(id: nil, typed: plain("Paint the wall", [paint]), now: now())
+        XCTAssertEqual(restarted.task(id: wall)?.waitingFor, ["Buy paint"])
+        XCTAssertEqual(restarted.task(id: paint)?.blocks, ["Paint the wall"])
+        XCTAssertThrowsError(try restarted.saveTask(id: paint, typed: plain("Buy paint", [wall]), now: now()))
+        try restarted.completeTask(id: paint, now: now(), today: "2026-03-10")
+        XCTAssertEqual(restarted.task(id: wall)?.waitingFor, [])
 
         // Signed out, the device is told so, and keeps its notes.
         try check(response: await send(session.logoutRequest()))

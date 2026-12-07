@@ -5,6 +5,11 @@
 //! one is due next and what two devices ticking it off at once come to are
 //! decided here, once.
 //!
+//! A task can wait for others: it holds their ids, and whether it is still
+//! waiting is worked out from what those tasks are now, never stored. So a
+//! task ticked off, binned or deleted on another device frees the ones that
+//! waited for it, and one reopened or restored holds them again.
+//!
 //! A day is written `2026-03-31`. The core has no clock and no time zone:
 //! the app says what today is where the user is.
 
@@ -14,7 +19,7 @@ use crate::replica::{Content, ItemView};
 use crate::{Error, Replica, Result};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 const TASK: &str = "task";
 const LIST: &str = "list";
@@ -22,6 +27,8 @@ const DUE: &str = "due";
 const DONE: &str = "done";
 const LAST_DONE: &str = "last_done";
 const REPEAT: &str = "repeat";
+/// The ids of the tasks a task waits for.
+const AFTER: &str = "after";
 
 /// Whether an item of this kind is the tasks app's.
 pub(crate) fn is_theirs(kind: &str) -> bool {
@@ -217,6 +224,74 @@ pub struct Task {
     pub unsent: bool,
     /// Set while the task is in the bin: when it was put there.
     pub trashed_at: Option<i64>,
+    /// The ids of the tasks it was told to wait for, those that are still
+    /// there: done, binned or not.
+    pub after: Vec<String>,
+    /// The titles of the tasks it is waiting for now: those of `after`
+    /// still to do. Empty when it is free to be done.
+    pub waiting_for: Vec<String>,
+    /// The titles of the tasks waiting for this one.
+    pub blocks: Vec<String>,
+    /// It waits for a task that waits for it, which two devices can bring
+    /// about between them. Neither waits for the other then.
+    pub in_loop: bool,
+}
+
+/// Whether one task leads to another along what waits for what.
+fn reaches(edges: &[Vec<usize>], from: usize, to: usize) -> bool {
+    let (mut seen, mut next) = (vec![false; edges.len()], vec![from]);
+    while let Some(at) = next.pop() {
+        if at == to {
+            return true;
+        }
+        if !std::mem::replace(&mut seen[at], true) {
+            next.extend(&edges[at]);
+        }
+    }
+    false
+}
+
+/// Works out who waits for whom. A task waits for one that is still to do
+/// and does not repeat: a repeating task is never done.
+fn relate(tasks: &mut [Task]) {
+    let at: BTreeMap<String, usize> = tasks.iter().enumerate().map(|(at, task)| (task.id.clone(), at)).collect();
+    for task in tasks.iter_mut() {
+        let own = task.id.clone();
+        task.after.retain(|id| *id != own && at.contains_key(id));
+    }
+    let edges: Vec<Vec<usize>> = tasks
+        .iter()
+        .map(|task| {
+            let held = task.after.iter().map(|id| at[id]).filter(|&a| tasks[a].open() && tasks[a].repeat.is_none());
+            if task.open() {
+                held.collect()
+            } else {
+                Vec::new()
+            }
+        })
+        .collect();
+    for (waiting, held_by) in edges.iter().enumerate() {
+        for &first in held_by {
+            if reaches(&edges, first, waiting) {
+                tasks[waiting].in_loop = true;
+            } else {
+                let (first_title, waiting_title) = (tasks[first].title.clone(), tasks[waiting].title.clone());
+                tasks[waiting].waiting_for.push(first_title);
+                tasks[first].blocks.push(waiting_title);
+            }
+        }
+    }
+}
+
+fn after_ids(fields: &Fields) -> Vec<String> {
+    let ids = fields.get(AFTER).and_then(Value::as_array).map(|ids| ids.iter().filter_map(Value::as_str));
+    let mut after: Vec<String> = Vec::new();
+    for id in ids.into_iter().flatten() {
+        if !after.iter().any(|known| known == id) {
+            after.push(id.to_string());
+        }
+    }
+    after
 }
 
 impl Task {
@@ -240,6 +315,10 @@ impl Task {
             conflict_of: content.conflict_of.clone(),
             unsent: item.dirty,
             trashed_at: content.fields.get(TRASHED).and_then(Value::as_i64),
+            after: after_ids(&content.fields),
+            waiting_for: Vec::new(),
+            blocks: Vec::new(),
+            in_loop: false,
         }
     }
 
@@ -269,6 +348,9 @@ pub struct Typed {
     /// A day, or empty for none.
     pub due: String,
     pub repeat: Option<Repeat>,
+    /// The ids of the tasks it waits for. Without it they stay as they
+    /// are, so an app that does not know of them does not lose them.
+    pub after: Option<Vec<String>>,
 }
 
 /// A task as a copy of all tasks holds it: what a person can read, and what
@@ -284,6 +366,8 @@ struct ExportedTask {
     /// When it was ticked off, like `2024-06-06T07:08:10.000Z`.
     done: Option<String>,
     last_done: Option<String>,
+    /// The ids of the tasks it waits for.
+    after: Vec<String>,
     created: String,
     updated: String,
 }
@@ -330,7 +414,40 @@ impl Replica {
         let items = self.list();
         let lists: BTreeSet<String> =
             items.iter().filter(|item| item.content.kind == LIST).map(|item| item.id.clone()).collect();
-        items.iter().filter(|item| item.content.kind == TASK).map(|item| Task::of(item, &lists)).collect()
+        let mut tasks: Vec<Task> =
+            items.iter().filter(|item| item.content.kind == TASK).map(|item| Task::of(item, &lists)).collect();
+        relate(&mut tasks);
+        tasks
+    }
+
+    /// The tasks `id` may wait for, as typed: each once, and only tasks
+    /// that are there. One that repeats, or that waits for `id` itself, is
+    /// refused when it is newly asked for.
+    fn after_checked(&self, id: Option<&str>, typed: &[String], had: &[String]) -> Result<Vec<String>> {
+        let tasks = self.every_task();
+        let at = |id: &str| tasks.iter().position(|task| task.id == id);
+        let edges: Vec<Vec<usize>> =
+            tasks.iter().map(|task| task.after.iter().filter_map(|id| at(id)).collect()).collect();
+        let mut after: Vec<String> = Vec::new();
+        for first in typed {
+            let Some(first_at) = at(first) else { continue };
+            if Some(first.as_str()) == id || after.contains(first) {
+                continue;
+            }
+            if !had.contains(first) {
+                let title = &tasks[first_at].title;
+                if tasks[first_at].repeat.is_some() {
+                    return Err(Error::Refused(format!(
+                        "“{title}” repeats and is never done, so nothing can wait for it"
+                    )));
+                }
+                if id.and_then(at).is_some_and(|own| reaches(&edges, first_at, own)) {
+                    return Err(Error::Refused(format!("“{title}” is waiting for this task already")));
+                }
+            }
+            after.push(first.clone());
+        }
+        Ok(after)
     }
 
     fn open_tasks(&self) -> Vec<Task> {
@@ -451,6 +568,14 @@ impl Replica {
             Some(due) => fields.insert(DUE.into(), due.text().into()),
             None => fields.remove(DUE),
         };
+        if let Some(typed) = &typed.after {
+            let after = self.after_checked(id, typed, &after_ids(&fields))?;
+            // Once there, the field stays, empty or not: two devices
+            // changing it at once then merge entry by entry.
+            if !after.is_empty() || fields.contains_key(AFTER) {
+                fields.insert(AFTER.into(), after.into());
+            }
+        }
         match id {
             Some(id) => self.update(id, fields, now).map(|_| id.to_string()),
             None => self.create(TASK, fields, now),
@@ -586,6 +711,7 @@ impl Replica {
                         due: task.due,
                         done: task.done_at.map(crate::export::iso),
                         last_done: task.last_done,
+                        after: task.after,
                         created: crate::export::iso(task.created_at),
                         updated: crate::export::iso(task.updated_at),
                     }
@@ -880,6 +1006,155 @@ mod tests {
         }
     }
 
+    fn waits(replica: &mut Replica, id: &str, after: &[&String]) -> Result<String> {
+        let task = replica.task(id).unwrap();
+        let typed = Typed {
+            title: task.title,
+            due: task.due.unwrap_or_default(),
+            repeat: task.repeat,
+            after: Some(after.iter().map(|id| id.to_string()).collect()),
+            ..Typed::default()
+        };
+        replica.save_task(Some(id), &typed, 50)
+    }
+
+    fn waiting(replica: &Replica, id: &str) -> Vec<String> {
+        replica.task(id).unwrap().waiting_for
+    }
+
+    #[test]
+    fn a_task_waits_for_another_until_that_one_is_done_or_gone() {
+        let mut replica = replica();
+        let home = replica.save_task_list(None, "Home", 1).unwrap();
+        let paint = replica.save_task(None, &Typed { list: home.clone(), ..typed("buy paint", "") }, 1).unwrap();
+        let brush = replica.save_task(None, &typed("buy a brush", ""), 1).unwrap();
+        let wall = replica
+            .save_task(
+                None,
+                &Typed {
+                    after: Some(vec![paint.clone(), brush.clone(), paint.clone(), "nothing".into()]),
+                    ..typed("paint the wall", "2026-03-02")
+                },
+                2,
+            )
+            .unwrap();
+        let task = replica.task(&wall).unwrap();
+        assert_eq!(task.after, [paint.clone(), brush.clone()], "each once, and only tasks that are there");
+        assert_eq!(task.waiting_for, ["buy paint", "buy a brush"]);
+        assert!(!task.in_loop);
+        assert_eq!(replica.task(&paint).unwrap().blocks, ["paint the wall"]);
+        // It is still due, and can be ticked off all the same.
+        assert_eq!(titles(&replica.tasks_due("2026-03-02").unwrap()), ["paint the wall"]);
+
+        // Done: no longer waited for. To do again: waited for again.
+        replica.complete_task(&paint, 3, "2026-03-01").unwrap();
+        assert_eq!(waiting(&replica, &wall), ["buy a brush"]);
+        assert!(replica.task(&paint).unwrap().blocks.is_empty());
+        replica.reopen_task(&paint, 4).unwrap();
+        assert_eq!(waiting(&replica, &wall).len(), 2);
+        // The same in and out of the bin, which is where a deleted list puts its tasks.
+        replica.trash_task(&brush, 5).unwrap();
+        assert_eq!(replica.delete_task_list(&home, 6).unwrap(), 1);
+        assert!(waiting(&replica, &wall).is_empty());
+        assert_eq!(replica.task(&wall).unwrap().after.len(), 2);
+        replica.restore_task(&brush, 7).unwrap();
+        assert_eq!(waiting(&replica, &wall), ["buy a brush"]);
+        // Deleted for good: forgotten.
+        replica.empty_task_bin(8).unwrap();
+        assert_eq!(replica.task(&wall).unwrap().after, std::slice::from_ref(&brush));
+
+        // An app that does not know of waiting leaves it as it is.
+        replica.save_task(Some(&wall), &typed("paint the wall", ""), 9).unwrap();
+        assert_eq!(waiting(&replica, &wall), ["buy a brush"]);
+        // A task that is done waits for nothing.
+        replica.complete_task(&wall, 10, "2026-03-02").unwrap();
+        assert!(waiting(&replica, &wall).is_empty() && replica.task(&brush).unwrap().blocks.is_empty());
+        replica.reopen_task(&wall, 11).unwrap();
+        // Waiting for nothing any more: the field stays, empty.
+        waits(&mut replica, &wall, &[]).unwrap();
+        assert_eq!(replica.get(&wall).unwrap().content.fields[AFTER], json!([]));
+        let text = replica.export_tasks_json();
+        waits(&mut replica, &wall, &[&brush]).unwrap();
+        assert_ne!(replica.export_tasks_json(), text);
+        let exported: Value = serde_json::from_str(&replica.export_tasks_json()).unwrap();
+        assert_eq!(exported["inbox"][1]["after"], json!([brush]));
+    }
+
+    #[test]
+    fn nothing_waits_for_itself_a_repeating_task_or_in_a_circle() {
+        let mut replica = replica();
+        let a = replica.save_task(None, &typed("a", ""), 1).unwrap();
+        let b = replica.save_task(None, &typed("b", ""), 1).unwrap();
+        let c = replica.save_task(None, &typed("c", ""), 1).unwrap();
+        let bins = replica.save_task(None, &repeating("bins", "2026-03-02", every(1, Unit::Week)), 1).unwrap();
+        let refused = |result: Result<String>| match result {
+            Err(Error::Refused(why)) => why,
+            other => panic!("{other:?}"),
+        };
+        waits(&mut replica, &a, &[&a]).unwrap();
+        assert!(replica.task(&a).unwrap().after.is_empty());
+        waits(&mut replica, &b, &[&a]).unwrap();
+        waits(&mut replica, &c, &[&b]).unwrap();
+        assert_eq!(refused(waits(&mut replica, &a, &[&c])), "“c” is waiting for this task already");
+        assert_eq!(
+            refused(waits(&mut replica, &a, &[&bins])),
+            "“bins” repeats and is never done, so nothing can wait for it"
+        );
+        // A repeating task can wait for one that does not repeat.
+        waits(&mut replica, &bins, &[&a]).unwrap();
+        assert_eq!(waiting(&replica, &bins), ["a"]);
+        // A task made to repeat later no longer holds the ones that waited
+        // for it, and they can be saved as they are.
+        replica.save_task(Some(&a), &repeating("a", "2026-03-02", every(1, Unit::Day)), 2).unwrap();
+        assert!(waiting(&replica, &b).is_empty());
+        waits(&mut replica, &b, &[&a]).unwrap();
+        assert_eq!(replica.task(&b).unwrap().after, std::slice::from_ref(&a));
+        assert_eq!(waiting(&replica, &c), ["b"]);
+    }
+
+    #[test]
+    fn two_devices_changing_what_a_task_waits_for_merge_and_a_circle_holds_nobody() {
+        let (mut server, mut one, mut two) = (MemoryServer::default(), Replica::new(KEY), Replica::new(KEY));
+        let a = one.save_task(None, &typed("a", ""), 1).unwrap();
+        let b = one.save_task(None, &typed("b", ""), 1).unwrap();
+        let c = one.save_task(None, &typed("c", ""), 1).unwrap();
+        let d = one.save_task(None, &typed("d", ""), 1).unwrap();
+        waits(&mut one, &d, &[&a]).unwrap();
+        sync(&mut one, &mut server);
+        sync(&mut two, &mut server);
+
+        // Each adds one for d to wait for, and one takes a away: no conflict.
+        waits(&mut one, &d, &[&a, &b]).unwrap();
+        waits(&mut two, &d, &[&c]).unwrap();
+        // And each makes one of a and b wait for the other.
+        waits(&mut one, &a, &[&b]).unwrap();
+        waits(&mut two, &b, &[&a]).unwrap();
+        sync(&mut one, &mut server);
+        let outcome = sync(&mut two, &mut server);
+        assert!(outcome.conflicts.is_empty());
+        sync(&mut one, &mut server);
+        for replica in [&one, &two] {
+            assert_eq!(replica.every_task().len(), 4);
+            let mut after = replica.task(&d).unwrap().after;
+            after.sort();
+            let mut expected = vec![b.clone(), c.clone()];
+            expected.sort();
+            assert_eq!(after, expected);
+            for (id, blocks) in [(&a, vec![]), (&b, vec!["d"])] {
+                let task = replica.task(id).unwrap();
+                assert!(task.in_loop && task.waiting_for.is_empty());
+                assert_eq!(task.blocks, blocks);
+            }
+            let mut held = replica.task(&d).unwrap().waiting_for;
+            held.sort();
+            assert_eq!(held, ["b", "c"]);
+        }
+        // Out of the circle by taking one side away.
+        waits(&mut one, &a, &[]).unwrap();
+        assert_eq!(waiting(&one, &b), ["a"]);
+        assert!(!one.task(&b).unwrap().in_loop && !one.task(&a).unwrap().in_loop);
+    }
+
     #[test]
     fn a_deleted_list_leaves_its_tasks_in_the_bin_and_newcomers_in_the_inbox() {
         let (mut server, mut a, mut b) = (MemoryServer::default(), Replica::new(KEY), Replica::new(KEY));
@@ -939,7 +1214,7 @@ mod tests {
         let plain = |id: &str, title: &str, done: Value, created: &str, updated: &str| {
             json!({
                 "id": id, "title": title, "notes": "", "due": null, "repeat": null, "done": done, "lastDone": null,
-                "created": created, "updated": updated,
+                "after": [], "created": created, "updated": updated,
             })
         };
         let expected = json!({
@@ -952,7 +1227,7 @@ mod tests {
                     {
                         "id": rent, "title": "rent", "notes": "to the landlord", "due": "2026-02-28",
                         "repeat": { "every": 1, "unit": "month", "afterDone": false, "start": "2026-01-31" },
-                        "done": null, "lastDone": "2026-01-31",
+                        "done": null, "lastDone": "2026-01-31", "after": [],
                         "created": "2024-01-02T00:00:00.000Z", "updated": "2024-06-06T07:08:10.000Z",
                     },
                     plain(&paint, "paint", "2024-06-06T07:08:10.000Z".into(), "1970-01-01T00:00:00.002Z", "2024-06-06T07:08:10.000Z"),

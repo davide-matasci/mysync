@@ -65,8 +65,10 @@ pub struct Failure {
 impl From<crate::Error> for Failure {
     fn from(error: crate::Error) -> Failure {
         let mut message = error.to_string();
-        if let Some(first) = message.get(..1) {
-            message = format!("{}{}.", first.to_uppercase(), &message[1..]);
+        // By letter and not by byte: a message can open with a quoted title.
+        let mut letters = message.chars();
+        if let Some(first) = letters.next() {
+            message = format!("{}{}.", first.to_uppercase(), letters.as_str());
         }
         Failure { status: 0, message, unreachable: false, code_required: false, wrong_code: false }
     }
