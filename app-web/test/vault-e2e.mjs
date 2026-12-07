@@ -248,20 +248,20 @@ try {
 
   // The reports: nothing to say at first, then a login saved twice whose
   // password another login has too. The report leads to the login.
-  await b.page.getByRole('button', { name: 'Reports' }).click()
-  await b.page.getByRole('button', { name: 'Duplicates No duplicates found.' }).waitFor()
-  await b.page.getByRole('button', { name: 'Close' }).click()
+  const duplicates = b.page.locator('.sidebar .reports button', { hasText: 'Duplicates' })
+  assert.equal(await duplicates.getAttribute('title'), 'No duplicates found.')
+  assert.equal(await duplicates.locator('.badge').count(), 0)
   await b.page.evaluate(() => window.myvault.vault.saveLogin(null, { name: 'Shop again', username: 'Ann', password: 'x', url: 'https://www.shop.example/account', totp: '', notes: '' }))
-  await b.page.getByRole('button', { name: 'Reports' }).click()
-  await b.page.getByRole('button', { name: /^Duplicates\s*2\s*1 login saved more than once, 1 password used by more than one login\.$/ }).click()
-  assert.deepEqual(await b.page.locator('dialog.reports .found > strong').allInnerTexts(), ['shop.example · ann', 'One password, 2 logins'])
-  assert.ok(!(await b.page.locator('dialog.reports').innerText()).includes('p,w'), 'a report shows no password')
+  await duplicates.locator('.badge', { hasText: '2' }).waitFor()
+  await duplicates.click()
+  await b.page.locator('.report', { hasText: '1 login saved more than once, 1 password used by more than one login.' }).waitFor()
+  assert.deepEqual(await b.page.locator('.report .found > strong').allInnerTexts(), ['shop.example · ann', 'One password, 2 logins'])
+  assert.ok(!(await b.page.locator('.pane').innerText()).includes('p,w'), 'a report shows no password')
+  assert.equal(await b.page.getByRole('button', { name: 'Edit', exact: true }).isVisible(), false)
   await shot(b.page, '9-report')
-  await b.page.getByRole('button', { name: '‹ Reports' }).click()
-  await b.page.getByRole('button', { name: /^Duplicates/ }).click()
-  await b.page.locator('dialog.reports .found .title', { hasText: 'Shop again' }).first().click()
+  await b.page.locator('.report .found .title', { hasText: 'Shop again' }).first().click()
   await b.page.locator('.login h2', { hasText: 'Shop again' }).waitFor()
-  assert.equal(await b.page.locator('dialog.reports').count(), 0)
+  assert.equal(await b.page.locator('.report').count(), 0)
   await saved(b.page)
 
   if (shots) {

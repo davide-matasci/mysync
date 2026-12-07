@@ -1,14 +1,21 @@
 import MysyncCore
 import SwiftUI
 
-/// The reports on the logins: first all of them, then what one found, then a
-/// login it is about. What a report looks for and says is the core's; the web
-/// vault shows the same ones (app-web/src/vault/main.js).
+/// The reports on the logins, opened from under the list of logins: what one
+/// found, then a login it is about; back from a report are all of them. What
+/// a report looks for and says is the core's; the web vault shows the same
+/// ones (app-web/src/vault/main.js).
 struct VaultReportsView: View {
     @ObservedObject var vault: VaultModel
 
-    @State private var path: [Step] = []
+    @State private var path: [Step]
     @Environment(\.dismiss) private var dismiss
+
+    /// `start` is the id of the report to open at once.
+    init(vault: VaultModel, start: String) {
+        self.vault = vault
+        _path = State(initialValue: [.report(start)])
+    }
 
     enum Step: Hashable {
         case report(String)
@@ -21,22 +28,7 @@ struct VaultReportsView: View {
                 Section {
                     ForEach(vault.reports, id: \.id) { report in
                         NavigationLink(value: Step.report(report.id)) {
-                            HStack(spacing: 12) {
-                                VStack(alignment: .leading, spacing: 3) {
-                                    Text(report.title).font(.headline)
-                                    Text(report.summary).font(.subheadline).foregroundStyle(.secondary)
-                                }
-                                Spacer()
-                                if !report.groups.isEmpty {
-                                    Text("\(report.groups.count)")
-                                        .font(.footnote.weight(.semibold))
-                                        .foregroundStyle(.orange)
-                                        .padding(.horizontal, 8)
-                                        .padding(.vertical, 2)
-                                        .background(Color.orange.opacity(0.15), in: Capsule())
-                                }
-                            }
-                            .padding(.vertical, 2)
+                            ReportRow(report: report)
                         }
                     }
                 } footer: {
@@ -94,5 +86,29 @@ private struct VaultReportView: View {
         }
         .navigationTitle(report?.title ?? "")
         .navigationBarTitleDisplayMode(.inline)
+    }
+}
+
+/// A report in a list: its name, what it found, and how many things.
+struct ReportRow: View {
+    let report: LoginReport
+
+    var body: some View {
+        HStack(spacing: 12) {
+            VStack(alignment: .leading, spacing: 3) {
+                Text(report.title).font(.headline)
+                Text(report.summary).font(.subheadline).foregroundStyle(.secondary)
+            }
+            Spacer()
+            if !report.groups.isEmpty {
+                Text("\(report.groups.count)")
+                    .font(.footnote.weight(.semibold))
+                    .foregroundStyle(.orange)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 2)
+                    .background(Color.orange.opacity(0.15), in: Capsule())
+            }
+        }
+        .padding(.vertical, 2)
     }
 }

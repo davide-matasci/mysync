@@ -46,6 +46,8 @@ async function openVault(session) {
   const { records, model: vault } = await openStored(Vault, session, 'myvault', 'logins')
 
   let openId = null
+  /** The report that is open in place of a login, if one is: its id. */
+  let openReport = null
   let inBin = false
   /** While a login is being written: `{ id }`, the id null for a new one. */
   let editing = null
@@ -58,6 +60,8 @@ async function openVault(session) {
   const status = statusButton(vault)
   const search = h('input', { type: 'search', placeholder: 'Search', 'aria-label': 'Search logins', autocomplete: 'off', autocapitalize: 'none', spellcheck: 'false', oninput: () => renderList() })
   const list = h('ul.notes')
+  /** The reports, under the logins: each opens in the pane. */
+  const reports = h('nav.reports', { 'aria-label': 'Reports' })
   const banner = h('div.banner.hidden')
   const toast = h('div.toast.hidden', { role: 'status' })
   const body = h('div.login')
@@ -81,8 +85,9 @@ async function openVault(session) {
       updateNotice('myvault', async () => { if (editing) stopEditing(); await vault.writes }),
       h('header.bar', {}, search, h('button.primary', { type: 'button', onclick: () => edit(null) }, 'New login')),
       list,
+      reports,
       appMenu('vault'),
-      h('footer.bar', {}, status, h('span.spacer'), h('button.link', { type: 'button', onclick: () => showReports() }, 'Reports'), h('button.link', { type: 'button', onclick: () => showSettings() }, 'Settings')),
+      h('footer.bar', {}, status, h('span.spacer'), h('button.link', { type: 'button', onclick: () => showSettings() }, 'Settings')),
     ),
     pane,
     empty,
@@ -108,6 +113,10 @@ async function openVault(session) {
     if (!logins.length) items.push(h('li.none', {}, inBin ? 'The bin is empty.' : search.value.trim() ? 'No login matches.' : vault.fetching ? 'Fetching your logins…' : 'No logins yet.'))
     if (!inBin && binned) items.push(h('li.more', {}, h('button', { type: 'button', onclick: () => { inBin = true; search.value = ''; select(null) } }, `Bin (${binned})`)))
     list.replaceChildren(...items)
+    reports.replaceChildren(h('strong', {}, 'Reports'), ...vault.reports().map((report) =>
+      h('button', { type: 'button', class: report.id === openReport ? 'selected' : '', title: report.summary, onclick: () => showReport(report.id) },
+        h('span', {}, report.title), h('span.spacer'), report.groups.length ? h('span.badge', {}, String(report.groups.length)) : null),
+    ))
   }
 
   function renderBanner() {
@@ -176,6 +185,7 @@ async function openVault(session) {
     clearInterval(codeTimer)
     renderBanner()
     if (editing) return
+    if (openReport) return renderReport()
     const login = vault.login(openId)
     if (!login) return body.replaceChildren()
     body.replaceChildren(
@@ -188,6 +198,7 @@ async function openVault(session) {
   function select(id) {
     if (editing) stopEditing()
     openId = vault.login(id) ? id : null
+    openReport = null
     revealed = false
     shell.dataset.open = openId ? 'note' : 'list'
     renderList()
@@ -200,6 +211,7 @@ async function openVault(session) {
     clearInterval(codeTimer)
     const login = vault.login(id)
     openId = login ? id : null
+    openReport = null
     editing = { id: openId }
     inBin = false
     const input = (name, props = {}) => h('input', { type: 'text', name, autocomplete: 'off', autocapitalize: 'none', spellcheck: 'false', 'data-1p-ignore': true, 'data-lpignore': 'true', value: login?.[name] ?? '', ...props })
@@ -381,53 +393,40 @@ async function openVault(session) {
     }
   }
 
-  /** The reports the core has on the logins: first all of them, then what one found. */
-  function showReports() {
-    const dialog = h('dialog.settings.reports')
-    const close = () => dialog.remove()
-    const heading = h('strong')
-    const back = h('button', { type: 'button', onclick: () => all() }, '‹ Reports')
-    const content = h('div.body')
-    const all = () => {
-      heading.textContent = 'Reports'
-      back.classList.add('hidden')
-      content.replaceChildren(
-        h('p.hint', {}, 'Worked out in this browser from your logins; nothing about them is sent anywhere.'),
-        ...vault.reports().map((report) =>
-          h('button.report', { type: 'button', onclick: () => one(report.id) },
-            h('strong', {}, report.title, report.groups.length ? h('span.badge', {}, String(report.groups.length)) : null),
-            h('span.hint', {}, report.summary),
-          ),
-        ),
-      )
-    }
-    const one = (id) => {
-      const report = vault.reports().find((report) => report.id === id)
-      if (!report) return all()
-      heading.textContent = report.title
-      back.classList.remove('hidden')
-      content.replaceChildren(
-        h('p.hint', {}, report.about),
+  /** What one report found, in the pane where a login would be; `id` is the report's. */
+  function showReport(id) {
+    if (editing) stopEditing()
+    openId = null
+    openReport = id
+    inBin = false
+    revealed = false
+    shell.dataset.open = 'note'
+    renderList()
+    renderBody()
+  }
+
+  function renderReport() {
+    const report = vault.reports().find((report) => report.id === openReport)
+    if (!report) return select(null)
+    body.replaceChildren(
+      h('h2', {}, report.title),
+      h('div.report', {},
+        h('p.hint', {}, report.about, ' Worked out in this browser; nothing about your logins is sent anywhere.'),
         h('p', {}, report.summary),
         ...report.groups.map((group) =>
           h('section.found', {},
             h('strong', {}, group.title),
             h('span.hint', {}, group.detail),
             h('ul', {}, group.logins.map((login) =>
-              h('li', {}, h('button', { type: 'button', onclick: () => { close(); inBin = false; search.value = ''; select(login.id) } },
+              h('li', {}, h('button', { type: 'button', onclick: () => { search.value = ''; select(login.id) } },
                 h('span.title', {}, login.conflictOf && h('span.badge', {}, 'Conflict copy'), login.title),
                 h('span.meta', {}, [login.username, login.host].filter(Boolean).join(' · ') || ' '),
               )),
             )),
           ),
         ),
-      )
-    }
-    dialog.append(h('header.bar', {}, back, heading, h('span.spacer'), h('button', { type: 'button', onclick: close }, 'Close')), content)
-    all()
-    shell.append(dialog)
-    dialog.addEventListener('close', close)
-    dialog.showModal()
+      ),
+    )
   }
 
   function showSettings() {
@@ -513,7 +512,7 @@ async function openVault(session) {
     records.close()
   }
 
-  vault.addEventListener('change', () => { renderList(); tellUnsent() })
+  vault.addEventListener('change', () => { renderList(); tellUnsent(); if (openReport && !editing) renderBody() })
   vault.addEventListener('status', () => tellUnsent())
   vault.addEventListener('fetching', () => renderList())
   vault.addEventListener('synced', ({ detail: outcome }) => {
@@ -523,7 +522,7 @@ async function openVault(session) {
       select(null)
     } else {
       renderList()
-      if (!editing && outcome.changed.includes(openId)) renderBody()
+      if (!editing && (openReport || outcome.changed.includes(openId))) renderBody()
     }
     if (outcome.login_notice) say(outcome.login_notice)
   })

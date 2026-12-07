@@ -13,13 +13,27 @@ struct LoginListView: View {
     @State private var adding = false
     @State private var showBin = false
     @State private var showSettings = false
-    @State private var showReports = false
+    /// The report that is open, if one is.
+    @State private var shownReport: ShownReport?
 
     var body: some View {
         let shown = typed.trimmingCharacters(in: .whitespaces).isEmpty ? vault.logins : vault.find(typed)
         NavigationStack(path: $path) {
-            List(shown, id: \.id) { login in
-                NavigationLink(value: login.id) { LoginRow(login: login) }
+            List {
+                ForEach(shown, id: \.id) { login in
+                    NavigationLink(value: login.id) { LoginRow(login: login) }
+                }
+                // Under the logins, as in the web vault's sidebar; not in the way of a search.
+                if shown.count == vault.logins.count && !vault.logins.isEmpty {
+                    Section {
+                        ForEach(vault.reports, id: \.id) { report in
+                            Button { shownReport = ShownReport(id: report.id) } label: { ReportRow(report: report) }
+                                .tint(.primary)
+                        }
+                    } header: {
+                        Text("Reports")
+                    }
+                }
             }
             .listStyle(.plain)
             .overlay {
@@ -42,7 +56,6 @@ struct LoginListView: View {
                 ToolbarItem(placement: .navigationBarLeading) {
                     Menu {
                         Button { showSettings = true } label: { Label("Settings", systemImage: "gearshape") }
-                        Button { showReports = true } label: { Label("Reports", systemImage: "doc.text.magnifyingglass") }
                         Button { showBin = true } label: { Label("Bin", systemImage: "trash") }
                         Button(action: lock) { Label("Lock", systemImage: "lock") }
                     } label: {
@@ -60,7 +73,7 @@ struct LoginListView: View {
             LoginEditView(vault: vault, id: nil) { path = [$0] }
         }
         .sheet(isPresented: $showBin) { VaultBinView(vault: vault) }
-        .sheet(isPresented: $showReports) { VaultReportsView(vault: vault) }
+        .sheet(item: $shownReport) { VaultReportsView(vault: vault, start: $0.id) }
         .sheet(isPresented: $showSettings) { VaultSettingsView(vault: vault, signOut: signOut) }
         .alert("Sync", isPresented: Binding(get: { vault.notice != nil }, set: { if !$0 { vault.notice = nil } })) {
             Button("OK") {}
@@ -68,6 +81,10 @@ struct LoginListView: View {
             Text(vault.notice ?? "")
         }
     }
+}
+
+private struct ShownReport: Identifiable {
+    let id: String
 }
 
 /// A login in a list: its name, and whose it is.
