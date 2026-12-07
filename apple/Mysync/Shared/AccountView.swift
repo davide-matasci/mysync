@@ -125,7 +125,7 @@ struct AccountView: View {
                 } header: {
                     Text("On the server")
                 } footer: {
-                    Text("Everything your account keeps on the server: your notes, logins, tasks and contacts together.")
+                    Text("Everything your account keeps on the server: your notes, logins, tasks and contacts together, and what the apps keep with them, such as your settings and saved searches.")
                 }
             }
             Section {

@@ -104,7 +104,7 @@ try {
   await account.getByText('Signed in as davide').waitFor()
   await account.getByText('Off: signing in asks for your password only.').waitFor()
   // Nothing is kept on the server yet, and the page says so.
-  await account.getByText('0 items: your notes, passwords, tasks and contacts together.').waitFor()
+  await account.getByText(/^0 items: your notes, passwords, tasks and contacts together/).waitFor()
   await picture(account, 'signed-in')
   await account.reload()
   await account.getByText('Signed in as davide').waitFor()

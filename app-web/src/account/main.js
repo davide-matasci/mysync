@@ -69,11 +69,12 @@ async function showAccount(session, notice = '') {
   showSynced()
 
   // Everything the account keeps on the server, counted there: it cannot
-  // tell a note from a login, so one number for all the apps.
+  // tell a note from a login, nor either from the item an app keeps its
+  // settings in, so one number for all the apps and all they keep.
   const stored = h('span.hint', {}, 'Checking…')
   const setStored = (items) => {
     stored.textContent = items === undefined ? 'This server does not say how many items it holds.'
-      : `${items.toLocaleString()} ${items === 1 ? 'item' : 'items'}: your notes, passwords, tasks and contacts together.`
+      : `${items.toLocaleString()} ${items === 1 ? 'item' : 'items'}: your notes, passwords, tasks and contacts together, and what the apps keep with them, such as your settings and saved searches.`
   }
 
   // An app that has just synced may have added to the count.
