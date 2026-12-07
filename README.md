@@ -127,9 +127,9 @@ entry by entry: one added on each of two devices at once leaves both. It
 reads vCard files (`.vcf`, versions 2.1 to 4.0, as iPhone, Mac and Google
 export them) and writes vCard 3.0; importing the same file twice adds
 nothing. Photos are left out, as there are no attachments yet. The iOS app
-**Mycontacts** is the same on a phone; the plan is for it to also hand the
-contacts to the iPhone's own Contacts app, read-only, through a Contact
-Provider extension (iOS 18).
+**Mycontacts** is the same on a phone, and on iOS 18 or later it can hand
+the contacts to the iPhone's own Contacts app, read-only, through a Contact
+Provider extension; see `apple/README.md`.
 
 **Account page.** `account/` is the place to create an account, change its
 password, turn two-step sign-in on or off, sign out, and sign out every
@@ -174,4 +174,4 @@ still there and that all devices agree.
   others too.
 - Attachments, sharing between accounts.
 - A calendar.
-- Contacts in the iPhone's own Contacts app, and photos of contacts.
+- Photos of contacts.

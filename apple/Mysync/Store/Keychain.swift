@@ -5,8 +5,9 @@ import Security
 /// The session (token and master key) between runs. It is kept in the iOS
 /// Keychain and nowhere else, readable on this device only.
 ///
-/// The notes app and the vault share it: both name the same Keychain group
-/// first in Mysync.entitlements, and an item saved without naming a group
+/// The apps share it: all name the same Keychain group first in their
+/// entitlements (Mysync.entitlements; Mycontacts.entitlements for the
+/// contacts and their extension), and an item saved without naming a group
 /// goes to the first one. So signing in to one app signs the other in, and
 /// signing out of one signs the other out.
 enum Keychain {

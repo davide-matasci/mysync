@@ -15,6 +15,9 @@ struct ContactSettingsView: View {
     /// A file that has been read, while the screen says what is in it.
     @State private var found: FoundContacts?
     @State private var importProblem: String?
+    /// Whether the iPhone's own Contacts app shows the contacts.
+    @State private var inSystem = false
+    @State private var switching = false
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
@@ -43,6 +46,18 @@ struct ContactSettingsView: View {
                     Text("To import, choose a vCard file (.vcf), as the Contacts app, Google and others export them; photos are left out. The export is a vCard file other address books read. It is not encrypted.")
                 }
                 Section {
+                    Toggle(isOn: Binding(get: { inSystem }, set: { show($0) })) {
+                        Label("Show in the Contacts app", systemImage: "person.crop.rectangle.stack")
+                    }
+                    .disabled(!SystemContacts.possible || switching)
+                } header: {
+                    Text("iPhone")
+                } footer: {
+                    Text(SystemContacts.possible
+                        ? "Your contacts appear in the iPhone’s own Contacts app, and Phone, Messages and Mail know their names. They are decrypted on this iPhone only. There they can be read but not changed: change a contact here."
+                        : SystemContacts.why)
+                }
+                Section {
                     NavigationLink {
                         AccountView(
                             account: contacts.account,
@@ -57,6 +72,7 @@ struct ContactSettingsView: View {
                     Text("Password, two-step sign-in and signing out, for all the mysync apps alike.")
                 }
             }
+            .onAppear { inSystem = SystemContacts.isOn }
             .navigationTitle("Settings")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -108,6 +124,20 @@ struct ContactSettingsView: View {
             } catch {
                 importProblem = words(error)
             }
+        }
+    }
+
+    /// Turning it on is the system's to allow: it may ask first.
+    private func show(_ on: Bool) {
+        switching = true
+        Task {
+            do {
+                try await SystemContacts.turn(on: on)
+            } catch {
+                importProblem = words(error)
+            }
+            inSystem = SystemContacts.isOn
+            switching = false
         }
     }
 

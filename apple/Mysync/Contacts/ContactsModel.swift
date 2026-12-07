@@ -81,7 +81,11 @@ final class ContactsModel: SyncedModel {
 
     override func refresh() {
         super.refresh()
-        contacts = replica.contacts()
+        let now = replica.contacts()
+        // Every change is on disk by the time the screens are told of it,
+        // so the iPhone's own Contacts app can be told as well.
+        if now != contacts { SystemContacts.changed() }
+        contacts = now
         bin = replica.contactBin()
     }
 
