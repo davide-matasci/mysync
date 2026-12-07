@@ -5,6 +5,9 @@ the Alpine root of the Linux layer, next to Caddy, which provides HTTPS.
 The same steps work on any Linux machine: drop the `linux --root $A` prefix
 and the `$A` in paths.
 
+It can also run as a myos program, with no Linux layer: see "Natively on
+myos" at the end.
+
 Everything lives in two places:
 
 | Path (inside the Alpine root) | What |
@@ -119,3 +122,63 @@ If the authenticator app for two-step sign-in is lost, turn it off here:
 ```sh
 linux --root /data/alpine sh -c 'MYSYNC_DATA=/var/lib/mysync/mysync.sqlite /opt/mysync/mysync two-step-off USERNAME'
 ```
+
+## Natively on myos, without the Linux layer
+
+The server is also built as a myos program, `mysync-myos-x86_64`
+(`server/myos/README.md`). It needs no Alpine root: everything is under
+`/data/mysync`, and the scripts find that out themselves on myos.
+
+| Path | What |
+| --- | --- |
+| `/data/mysync/` | the binary, `run.sh`, `update.sh` |
+| `/data/mysync/data/` | `env` (settings), `mysync.sqlite` (all data), `mysync.log`, `backups/` |
+
+Install, as root on myos:
+
+```sh
+R=https://raw.githubusercontent.com/my2791/mysync/main/server/deploy
+mkdir -p /data/mysync/data && cd /data/mysync
+curl -fLO https://github.com/my2791/mysync/releases/latest/download/mysync-myos-x86_64
+mv mysync-myos-x86_64 mysync && chmod +x mysync
+curl -fLO $R/run.sh && curl -fLO $R/update.sh
+printf 'MYSYNC_LISTEN=127.0.0.1:3100\nMYSYNC_ORIGINS=https://myapp.matasci.xyz\n' > data/env
+./mysync --version
+sh run.sh &
+sleep 2; curl -s http://127.0.0.1:3100/v1/info
+```
+
+Caddy stays where it is, in the Alpine root, and reaches the server at
+`127.0.0.1:3100` as before. To start it at boot, in `/data/etc/rc.local`:
+
+```sh
+sh /data/mysync/run.sh > /dev/null 2>&1 &
+```
+
+Everything else is the same without the `linux --root /data/alpine` prefix:
+`sh /data/mysync/update.sh`, `sh /data/mysync/run.sh restart`,
+`MYSYNC_DATA=/data/mysync/data/mysync.sqlite /data/mysync/mysync backup FILE`.
+
+### Moving a server from the Linux layer
+
+Move the database itself, not a backup of it: a backup counts as a new
+database, and every device would send everything again.
+
+1. Stop the old server for good: take its line out of `/data/etc/rc.local`,
+   kill its `run.sh` (the loop that restarts it; `ps` shows it), then the
+   server:
+   ```sh
+   kill "$(cat /data/alpine/var/lib/mysync/mysync.pid)"
+   ```
+2. Keep a copy to go back to, then move the database and the settings:
+   ```sh
+   A=/data/alpine/var/lib/mysync
+   cp $A/mysync.sqlite /data/mysync-before-native.sqlite
+   mkdir -p /data/mysync/data
+   mv $A/mysync.sqlite* $A/env /data/mysync/data/
+   ```
+3. Install and start as above, without writing `data/env` again, and put
+   the new line in `/data/etc/rc.local`.
+
+To go back, stop the native server the same way, move the files back and
+start the old one.

@@ -1,6 +1,7 @@
 # Builds the server as one static Linux binary (no libraries needed on the
-# machine it runs on). A pull request only builds and checks it; once merged
-# into main it is published as a release.
+# machine it runs on), and as a native myos one (server/myos). A pull request
+# only builds and checks them; once merged into main they are published as a
+# release.
 name: Server
 
 on:
@@ -50,9 +51,32 @@ jobs:
           path: mysync-linux-x86_64*
           retention-days: 7
 
+  # The same server for myos itself, without its Linux layer. It cannot run
+  # here: server/myos/README.md says how it was tried on myos.
+  myos:
+    name: Build for myos
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - run: sudo apt-get update -qq && sudo apt-get install -y -qq clang lld llvm zstd patch
+      - name: Build
+        env:
+          MYSYNC_COMMIT: ${{ github.sha }}
+        run: |
+          sh server/myos/build.sh x86_64
+          cp target/myos/mysync-myos-x86_64 .
+          file mysync-myos-x86_64
+          sha256sum mysync-myos-x86_64 > mysync-myos-x86_64.sha256
+      - uses: actions/upload-artifact@v7
+        with:
+          name: server-myos
+          path: mysync-myos-x86_64*
+          retention-days: 7
+
   release:
     name: Release
-    needs: build
+    needs: [build, myos]
     if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -61,11 +85,13 @@ jobs:
     steps:
       - uses: actions/download-artifact@v8
         with:
-          name: server
+          pattern: server*
+          merge-multiple: true
       - name: Release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           tag="server-$(date -u +%Y%m%d)-${GITHUB_SHA::7}"
           gh release create "$tag" mysync-linux-x86_64 mysync-linux-x86_64.sha256 \
+            mysync-myos-x86_64 mysync-myos-x86_64.sha256 \
             --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "Server $tag" --notes "Built from $GITHUB_SHA." --latest
