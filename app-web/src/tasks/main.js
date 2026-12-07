@@ -100,8 +100,10 @@ async function openTasks(session) {
     if (done) meta.push(h('span', {}, `Done ${new Date(task.doneAt).toLocaleDateString()}`))
     if (task.repeatText) meta.push(h('span', {}, task.repeatText))
     if (where) meta.push(h('span', {}, listOf(task.list)?.name || 'Inbox'))
+    const waiting = !done && task.waitingFor.length > 0
+    if (waiting) meta.push(h('span.after', {}, `After: ${task.waitingFor.join(', ')}`))
     const tick = h('button.tick', { type: 'button', role: 'checkbox', 'aria-checked': String(done), 'aria-label': `${done ? 'Not done' : 'Done'}: ${task.title}`, onclick: () => (done ? reopen(task) : complete(task)) })
-    return h('li', { class: done ? 'done' : '' },
+    return h('li', { class: done ? 'done' : waiting ? 'waiting' : '' },
       tick,
       h('button.what', { type: 'button', onclick: () => edit(task.id) },
         h('span.title', {}, task.conflictOf && h('span.badge', {}, 'Conflict copy'), task.title),
@@ -262,8 +264,43 @@ async function openTasks(session) {
       showRhythm()
     })
     showRhythm()
+    // What it waits for: the tasks chosen, and a box to find another in.
+    const listName = (each) => listOf(each.list)?.name || 'Inbox'
+    let after = task.after.filter((each) => tasks.task(each))
+    const chosen = h('ul.chosen')
+    const find = h('input', { type: 'search', name: 'find', placeholder: 'Find a task to wait for', 'aria-label': 'Find a task to wait for', autocomplete: 'off' })
+    const found = h('ul.found')
+    const showAfter = () => {
+      // One deleted for good meanwhile, on another device, is waited for no more.
+      after = after.filter((each) => tasks.task(each))
+      chosen.replaceChildren(...after.map((each) => {
+        const first = tasks.task(each)
+        const state = first.trashedAt ? 'in the bin' : first.doneAt ? 'done' : first.repeat ? 'repeats, so it is not waited for' : ''
+        return h('li', { class: state ? 'free' : '' },
+          h('span.name', {}, first.title, state && h('span.hint', {}, ` (${state})`)),
+          h('button', { type: 'button', 'aria-label': `Do not wait for: ${first.title}`, onclick: () => { after = after.filter((other) => other !== each); showAfter(); tellUnsent() } }, 'Remove'))
+      }))
+      const words = find.value.trim().toLowerCase()
+      const fits = (each) => each.id !== id && !each.repeat && !after.includes(each.id) && each.title.toLowerCase().includes(words)
+      const offered = words ? tasks.open().filter(fits) : []
+      found.replaceChildren(
+        ...offered.slice(0, 8).map((each) =>
+          h('li', {}, h('button', { type: 'button', onclick: () => { after = [...after, each.id]; find.value = ''; showAfter(); tellUnsent(); find.focus() } },
+            h('span.name', {}, each.title), h('span.hint', {}, listName(each))))),
+        ...(words && !offered.length ? [h('li.none', {}, 'No task to do with that in its title.')] : []),
+      )
+    }
+    find.addEventListener('input', (event) => { event.stopPropagation(); showAfter() })
+    // Enter in the box takes the first task found, and does not save the form.
+    find.addEventListener('keydown', (event) => {
+      if (event.key !== 'Enter') return
+      event.preventDefault()
+      found.querySelector('button')?.click()
+    })
+    showAfter()
     const message = h('p.message', { role: 'status' })
     const typed = () => ({
+      after,
       title: title.value,
       notes: notes.value,
       list: list.value,
@@ -307,6 +344,9 @@ async function openTasks(session) {
         h('label', {}, 'List', list),
         h('label', {}, 'Due', due),
         h('label', {}, 'Repeats', h('span.repeat', {}, unit, rhythm)),
+        h('div.after', { role: 'group', 'aria-label': 'Waiting for' }, h('span', {}, 'Waiting for'), chosen, find, found),
+        task.inLoop && h('p.hint', {}, 'This task waits for one that waits for it, so neither holds the other. Remove one of the two to set that right.'),
+        task.blocks.length > 0 && h('p.hint', {}, `Waiting for this one: ${task.blocks.join(', ')}.`),
         task.lastDone && h('p.hint', {}, `Last done ${whenText(task.lastDone)}.`),
         message,
         h('div.actions', {}, h('button.danger', { type: 'button', onclick: remove }, 'Delete'), h('span.spacer'), h('button', { type: 'button', onclick: cancel }, 'Cancel'), h('button.primary', { type: 'submit' }, 'Save')),

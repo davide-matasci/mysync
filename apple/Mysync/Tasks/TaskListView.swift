@@ -155,7 +155,7 @@ struct TaskListView: View {
 
     private func add() {
         guard !adding.trimmingCharacters(in: .whitespaces).isEmpty else { return }
-        let typed = TypedTask(title: adding, notes: "", list: list ?? "", due: place == .today ? Day.today : "", repeats: nil)
+        let typed = TypedTask(title: adding, notes: "", list: list ?? "", due: place == .today ? Day.today : "", repeats: nil, after: [])
         do {
             try tasks.save(nil, typed)
             adding = ""
@@ -186,11 +186,13 @@ struct TaskRow: View {
     let open: () -> Void
 
     private var done: Bool { task.doneAt != nil }
+    /// Still to do, and held by another task that is.
+    private var waiting: Bool { !done && !task.waitingFor.isEmpty }
 
     var body: some View {
         HStack(alignment: .top, spacing: 12) {
             Button(action: tick) {
-                Image(systemName: done ? "checkmark.circle.fill" : "circle")
+                Image(systemName: done ? "checkmark.circle.fill" : waiting ? "circle.dashed" : "circle")
                     .font(.title2)
                     .foregroundStyle(done ? Color.mysync : Color.secondary)
             }
@@ -200,7 +202,7 @@ struct TaskRow: View {
                 VStack(alignment: .leading, spacing: 3) {
                     Text(task.title)
                         .strikethrough(done)
-                        .foregroundStyle(done ? Color.secondary : Color.primary)
+                        .foregroundStyle(done || waiting ? Color.secondary : Color.primary)
                     if task.conflictOf != nil {
                         Label("Conflict copy", systemImage: "arrow.triangle.branch")
                             .font(.caption.weight(.semibold))
@@ -218,7 +220,7 @@ struct TaskRow: View {
         .padding(.vertical, 2)
     }
 
-    /// When it is due, how it repeats and where it is, in one line.
+    /// When it is due, how it repeats, where it is and what it waits for, in one line.
     private var details: Text? {
         var parts: [Text] = []
         if let due = task.due, !done {
@@ -226,6 +228,9 @@ struct TaskRow: View {
         }
         if !task.repeatText.isEmpty { parts.append(Text(task.repeatText).foregroundColor(.secondary)) }
         if let listName { parts.append(Text(listName).foregroundColor(.secondary)) }
+        if waiting {
+            parts.append(Text("After: \(task.waitingFor.joined(separator: ", "))").foregroundColor(.secondary))
+        }
         guard var line = parts.first else { return nil }
         for part in parts.dropFirst() {
             line = line + Text(" · ").foregroundColor(.secondary) + part

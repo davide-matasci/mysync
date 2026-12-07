@@ -442,6 +442,14 @@ pub struct TaskItem {
     pub unsent: bool,
     /// Set while the task is in the bin: when it was put there.
     pub trashed_at: Option<i64>,
+    /// The ids of the tasks it was told to wait for, those still there.
+    pub after: Vec<String>,
+    /// The titles of the tasks it is waiting for now; empty when it is free.
+    pub waiting_for: Vec<String>,
+    /// The titles of the tasks waiting for this one.
+    pub blocks: Vec<String>,
+    /// It waits for a task that waits for it; neither holds the other.
+    pub in_loop: bool,
 }
 
 impl From<tasks::Task> for TaskItem {
@@ -461,6 +469,10 @@ impl From<tasks::Task> for TaskItem {
             conflict_of: task.conflict_of,
             unsent: task.unsent,
             trashed_at: task.trashed_at,
+            after: task.after,
+            waiting_for: task.waiting_for,
+            blocks: task.blocks,
+            in_loop: task.in_loop,
         }
     }
 }
@@ -488,6 +500,8 @@ pub struct TypedTask {
     /// A day, or empty for none.
     pub due: String,
     pub repeats: Option<TaskRepeat>,
+    /// The ids of the tasks it waits for.
+    pub after: Vec<String>,
 }
 
 impl From<TypedTask> for tasks::Typed {
@@ -498,6 +512,7 @@ impl From<TypedTask> for tasks::Typed {
             list: typed.list,
             due: typed.due,
             repeat: typed.repeats.map(tasks::Repeat::from),
+            after: Some(typed.after),
         }
     }
 }

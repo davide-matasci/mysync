@@ -32,6 +32,8 @@ form.add input { flex: 1; }
 .tasks .meta { font-size: 0.8rem; color: var(--muted); }
 .tasks .meta:empty { display: none; }
 .tasks .due.late { color: var(--danger); font-weight: 600; }
+.tasks li.waiting .title { color: var(--muted); }
+.tasks li.waiting .tick { border-style: dashed; }
 .tasks li.done .title { color: var(--muted); text-decoration: line-through; }
 .tasks li.binned { align-items: center; }
 .tasks li.binned button { flex-shrink: 0; padding: 0.3rem 0.7rem; font-size: 0.85rem; }
@@ -43,6 +45,20 @@ dialog.task { width: min(30rem, calc(100vw - 2rem)); }
 dialog.settings .fields textarea, dialog.settings .fields select { font-size: 1rem; color: var(--text); }
 dialog.settings .fields .repeat, dialog.settings .fields .rhythm { display: flex; flex-wrap: wrap; gap: 0.5rem; }
 dialog.settings .fields .rhythm input { width: 5rem; }
+dialog.settings .fields .after { display: flex; flex-direction: column; gap: 0.25rem; }
+dialog.settings .fields .after > span { font-size: 0.9rem; color: var(--muted); }
+dialog.settings .fields .after ul { list-style: none; margin: 0; padding: 0; }
+dialog.settings .fields .after ul:empty { display: none; }
+dialog.settings .fields .after li { display: flex; align-items: center; gap: 0.5rem; }
+dialog.settings .fields .after .name { flex: 1; min-width: 0; overflow-wrap: anywhere; user-select: text; -webkit-user-select: text; }
+dialog.settings .fields .after .chosen li { padding: 0.15rem 0; }
+dialog.settings .fields .after .chosen li.free .name { color: var(--muted); }
+dialog.settings .fields .after .chosen button { flex-shrink: 0; align-self: auto; padding: 0.2rem 0.6rem; font-size: 0.8rem; }
+dialog.settings .fields .after .found { border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+dialog.settings .fields .after .found button { display: flex; align-items: baseline; gap: 0.5rem; width: 100%; border: 0; border-radius: 0; padding: 0.45rem 0.7rem; text-align: left; align-self: auto; }
+dialog.settings .fields .after .found button:hover { background: color-mix(in srgb, var(--accent) 12%, transparent); }
+dialog.settings .fields .after .found .none { padding: 0.45rem 0.7rem; color: var(--muted); font-size: 0.9rem; }
+dialog.settings .fields .after .hint { flex-shrink: 0; font-size: 0.8rem; color: var(--muted); }
 dialog.settings .fields .actions { display: flex; align-items: center; gap: 0.5rem; }
 dialog.settings .fields .actions button { align-self: auto; }
 

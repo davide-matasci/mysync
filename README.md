@@ -105,7 +105,13 @@ days, weeks, months or years, on fixed days or counted from the day it was
 last done. Ticking a repeating task off moves it to its next time after
 today, however many it missed, so it is one task for ever, and ticking it
 off on two devices at once leaves one task, due at the later of the two
-days. Deleting a list puts its tasks in the bin.
+days. Deleting a list puts its tasks in the bin. A task can wait for
+others, in any list: it holds their ids, and whether it is still waiting is
+worked out from what they are now, so one that is ticked off, binned or
+deleted frees it on every device. A waiting task is shown greyed with what
+it waits for, and can be ticked off all the same. Nothing waits for a task
+that repeats, and a circle, which two devices can make between them, holds
+nobody.
 
 **Account page.** `account/` is the place to create an account, change its
 password, turn two-step sign-in on or off, sign out, and sign out every

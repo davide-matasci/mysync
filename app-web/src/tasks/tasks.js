@@ -66,7 +66,16 @@ export class Tasks extends Synced {
     return JSON.parse(this.replica.task_bin())
   }
 
-  /** Writes a task, a new one without `id`; `typed` is `{ title, notes, list, due, repeat }`. */
+  /** Everything still to do, whichever list it is in, by title. */
+  open() {
+    const all = ['', ...this.lists().map((list) => list.id)].flatMap((list) => this.tasksIn(list))
+    return all.sort((a, b) => a.title.localeCompare(b.title))
+  }
+
+  /**
+   * Writes a task, a new one without `id`; `typed` is `{ title, notes, list, due, repeat, after }`.
+   * `after` is the ids of the tasks it waits for; without it they stay as they are.
+   */
   saveTask(id, typed) {
     const saved = core(() => this.replica.save_task(id || '', JSON.stringify(typed), Date.now()))
     this.changed()
