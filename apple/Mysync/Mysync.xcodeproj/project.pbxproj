@@ -52,9 +52,9 @@
 /* End PBXFileReference section */
 
 /* Begin PBXFileSystemSynchronizedRootGroup section */
-		A10000000000000000000003 /* Sources */ = {
+		A10000000000000000000003 /* Notes */ = {
 			isa = PBXFileSystemSynchronizedRootGroup;
-			path = Sources;
+			path = Notes;
 			sourceTree = "<group>";
 		};
 		A10000000000000000000015 /* Shared */ = {
@@ -136,7 +136,7 @@
 		A10000000000000000000000 = {
 			isa = PBXGroup;
 			children = (
-				A10000000000000000000003 /* Sources */,
+				A10000000000000000000003 /* Notes */,
 				B10000000000000000000003 /* Vault */,
 				C10000000000000000000003 /* Tasks */,
 				D10000000000000000000003 /* Contacts */,
@@ -179,7 +179,7 @@
 			dependencies = (
 			);
 			fileSystemSynchronizedGroups = (
-				A10000000000000000000003 /* Sources */,
+				A10000000000000000000003 /* Notes */,
 				A10000000000000000000015 /* Shared */,
 				A10000000000000000000016 /* Store */,
 			);

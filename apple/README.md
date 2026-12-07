@@ -42,7 +42,7 @@ the contacts. All are SwiftUI,
 iOS 16 or later. The project file is written by hand (no generator): it names
 its folders, so a new Swift file needs no change to it.
 
-- `Sources/` is the notes app, `Vault/` the vault, `Tasks/` the tasks,
+- `Notes/` is the notes app, `Vault/` the vault, `Tasks/` the tasks,
   `Contacts/` the contacts.
 - `Shared/` is in all four: the replica on this device and its sync
   (`SyncedModel`, under each app's own model), the sign-in screen, the account screen (password,
