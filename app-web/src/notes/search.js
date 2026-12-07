@@ -1,13 +1,19 @@
-// Searches: a tree of conditions on a note's title, text and tags.
+// Searches: a tree of conditions on a note's title, text and tags, and on how
+// many tags it has and how long its title is.
 //
 //   group:     { kind: 'group', op: 'and' | 'or', not, items: [group | condition] }
 //   condition: { kind: 'cond', field: 'any' | 'title' | 'content' | 'tag', not, value }
+//   counting:  { kind: 'cond', field: 'tagcount' | 'titlelength', cmp: 'eq' | 'lt' | 'gt' | 'le' | 'ge', not, value }
+//              where the value is a whole number, as text
 //
 // This is only the form; what a search finds is decided in the core (notes.rs).
 
 import { h } from '../dom.js'
 
-export const FIELDS = [['any', 'Anywhere'], ['title', 'Title'], ['content', 'Content'], ['tag', 'Tag']]
+export const FIELDS = [['any', 'Anywhere'], ['title', 'Title'], ['content', 'Content'], ['tag', 'Tag'], ['tagcount', 'Tag count'], ['titlelength', 'Title length']]
+/** The fields that compare a number, each with what the number counts. */
+export const COUNTS = { tagcount: 'Number of tags', titlelength: 'Number of characters' }
+export const COMPARISONS = [['eq', '=', 'Exactly'], ['lt', '<', 'Fewer than'], ['gt', '>', 'More than'], ['le', '≤', 'At most'], ['ge', '≥', 'At least']]
 
 export const newCondition = () => ({ kind: 'cond', field: 'any', not: false, value: '' })
 export const newGroup = () => ({ kind: 'group', op: 'and', not: false, items: [newCondition()] })
@@ -31,10 +37,29 @@ export function createSearchBuilder({ tags, onChange }) {
     h('button.q-remove', { type: 'button', 'aria-label': 'Remove', title: 'Remove', onclick: structure(() => { parent.items.splice(parent.items.indexOf(node), 1) }) }, '×')
 
   function condition(node, parent) {
-    const field = h('select', { 'aria-label': 'Where to look', onchange: structure(() => { node.field = field.value; node.value = '' }) },
+    const field = h('select', { 'aria-label': 'Where to look', onchange: structure(() => {
+      node.field = field.value
+      node.value = ''
+      if (field.value in COUNTS) node.cmp = 'eq'
+      else delete node.cmp
+    }) },
       FIELDS.map(([value, label]) => h('option', { value, selected: value === node.field }, label)))
     let value
-    if (node.field === 'tag') {
+    let comparison
+    if (node.field in COUNTS) {
+      comparison = h('select.q-cmp', { 'aria-label': 'How to compare', onchange: () => { node.cmp = comparison.value; onChange() } },
+        COMPARISONS.map(([cmp, sign, title]) => h('option', { value: cmp, title, selected: cmp === (node.cmp ?? 'eq') }, sign)))
+      value = h('input.q-value', {
+        type: 'text', inputmode: 'numeric', pattern: '[0-9]*', value: node.value, placeholder: 'Number', 'aria-label': COUNTS[node.field], autocomplete: 'off',
+        oninput: () => {
+          // Only digits: anything else would make the line say nothing.
+          const digits = value.value.replace(/\D/g, '')
+          if (digits !== value.value) value.value = digits
+          node.value = digits
+          onChange()
+        },
+      })
+    } else if (node.field === 'tag') {
       const known = tags()
       if (node.value && !known.includes(node.value)) known.unshift(node.value)
       value = h('select.q-value', { 'aria-label': 'Tag', onchange: () => { node.value = value.value; onChange() } },
@@ -47,7 +72,7 @@ export function createSearchBuilder({ tags, onChange }) {
         oninput: () => { node.value = value.value; onChange() },
       })
     }
-    return h('div.q-cond', {}, notButton(node), field, value, removeButton(node, parent))
+    return h('div.q-cond', {}, notButton(node), field, comparison, value, removeButton(node, parent))
   }
 
   function group(node, parent) {

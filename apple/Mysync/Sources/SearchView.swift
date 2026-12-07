@@ -9,6 +9,8 @@ final class QueryNode: Identifiable {
     var op = "and"
     var not = false
     var field = "any"
+    /// How a counting line compares: eq, lt, gt, le or ge.
+    var cmp = "eq"
     var value = ""
     var items: [QueryNode] = []
 
@@ -34,6 +36,7 @@ final class QueryNode: Identifiable {
         not = fields["not"] as? Bool ?? false
         op = fields["op"] as? String ?? "and"
         field = fields["field"] as? String ?? "any"
+        cmp = fields["cmp"] as? String ?? "eq"
         value = fields["value"] as? String ?? ""
         items = (fields["items"] as? [Any] ?? []).compactMap { QueryNode(json: $0) }
     }
@@ -43,10 +46,14 @@ final class QueryNode: Identifiable {
         self.init(json: try? JSONSerialization.jsonObject(with: data))
     }
 
+    /// Whether the line compares a number (of tags, of characters in the title).
+    var counts: Bool { countNames[field] != nil }
+
     private var fields: [String: Any] {
-        isGroup
-            ? ["kind": "group", "op": op, "not": not, "items": items.map(\.fields)]
-            : ["kind": "cond", "field": field, "not": not, "value": value]
+        if isGroup { return ["kind": "group", "op": op, "not": not, "items": items.map(\.fields)] }
+        var fields: [String: Any] = ["kind": "cond", "field": field, "not": not, "value": value]
+        if counts { fields["cmp"] = cmp }
+        return fields
     }
 
     var json: String {
@@ -145,7 +152,13 @@ struct SearchView: View {
     }
 }
 
-private let fieldNames = [("any", "Anywhere"), ("title", "Title"), ("content", "Content"), ("tag", "Tag")]
+private let fieldNames = [
+    ("any", "Anywhere"), ("title", "Title"), ("content", "Content"), ("tag", "Tag"),
+    ("tagcount", "Tag count"), ("titlelength", "Title length"),
+]
+/// The fields that compare a number, each with what the number counts.
+private let countNames = ["tagcount": "Number of tags", "titlelength": "Number of characters"]
+private let comparisons = [("eq", "=", "Exactly"), ("lt", "<", "Fewer than"), ("gt", ">", "More than"), ("le", "≤", "At most"), ("ge", "≥", "At least")]
 
 private struct QueryGroupView: View {
     let node: QueryNode
@@ -197,12 +210,24 @@ private struct QueryConditionView: View {
     var body: some View {
         HStack(spacing: 8) {
             NotButton(node: node, changed: changed)
-            Picker("Where to look", selection: Binding(get: { node.field }, set: { node.field = $0; node.value = ""; changed() })) {
+            Picker("Where to look", selection: Binding(get: { node.field }, set: { node.field = $0; node.value = ""; node.cmp = "eq"; changed() })) {
                 ForEach(fieldNames, id: \.0) { Text($0.1).tag($0.0) }
             }
             .labelsHidden()
             .fixedSize()
-            if node.field == "tag" {
+            if node.counts {
+                Picker("How to compare", selection: Binding(get: { node.cmp }, set: { node.cmp = $0; changed() })) {
+                    ForEach(comparisons, id: \.0) { Text($0.1).accessibilityLabel($0.2).tag($0.0) }
+                }
+                .labelsHidden()
+                .fixedSize()
+                // Only digits: anything else would make the line say nothing.
+                TextField("Number", text: Binding(get: { node.value }, set: { node.value = $0.filter { "0123456789".contains($0) }; changed() }))
+                    .keyboardType(.numberPad)
+                    .textFieldStyle(.roundedBorder)
+                    .frame(minWidth: 44)
+                    .accessibilityLabel(countNames[node.field] ?? "Number")
+            } else if node.field == "tag" {
                 // A tag the search names stays offered when no note has it any more.
                 let known = (node.value.isEmpty || tags.contains(node.value) ? [] : [node.value]) + tags
                 Picker("Tag", selection: Binding(get: { node.value }, set: { node.value = $0; changed() })) {
