@@ -17,6 +17,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 const KIND: &str = "contact";
+/// The field that says a contact is the user's own card: when that was said.
+const ME: &str = "me";
 
 /// Whether an item of this kind is the contacts app's.
 pub(crate) fn is_theirs(kind: &str) -> bool {
@@ -92,6 +94,13 @@ pub struct Contact {
     pub unsent: bool,
     /// Set while the contact is in the bin: when it was put there.
     pub trashed_at: Option<i64>,
+    /// Whether this is the user's own card. One contact at most is, and it
+    /// leads the list.
+    pub me: bool,
+    /// When it was said to be the user's own, if it was: two devices can say
+    /// so of two contacts at once, and then the later one is.
+    #[serde(skip)]
+    me_since: Option<i64>,
 }
 
 fn one_line(text: &str) -> String {
@@ -171,6 +180,8 @@ impl Contact {
             conflict_of: content.conflict_of.clone(),
             unsent,
             trashed_at: content.fields.get(TRASHED).and_then(Value::as_i64),
+            me: false,
+            me_since: content.fields.get(ME).and_then(Value::as_i64),
         };
         contact.title = title_of(&contact.typed());
         contact
@@ -326,8 +337,20 @@ fn list<T: Serialize>(entries: &[T]) -> Value {
 }
 
 impl Replica {
+    /// All of them, the bin's too. The one marked as the user's own is
+    /// found here: the one marked last, of those not in the bin.
     fn every_contact(&self) -> impl Iterator<Item = Contact> {
-        self.list().into_iter().filter(|item| item.content.kind == KIND).map(|item| Contact::of(&item))
+        let mut contacts: Vec<Contact> =
+            self.list().into_iter().filter(|item| item.content.kind == KIND).map(|item| Contact::of(&item)).collect();
+        let me = contacts
+            .iter()
+            .filter(|contact| contact.trashed_at.is_none() && contact.me_since.is_some())
+            .max_by_key(|contact| (contact.me_since, contact.id.clone()))
+            .map(|contact| contact.id.clone());
+        for contact in &mut contacts {
+            contact.me = me.as_ref() == Some(&contact.id);
+        }
+        contacts.into_iter()
     }
 
     fn contact_fields(&self, id: &str) -> Result<Fields> {
@@ -335,10 +358,10 @@ impl Replica {
         Ok(item.content.fields)
     }
 
-    /// Every contact that is not in the bin, by name.
+    /// Every contact that is not in the bin, by name, after the user's own.
     pub fn contacts(&self) -> Vec<Contact> {
         let mut contacts: Vec<Contact> = self.every_contact().filter(|contact| contact.trashed_at.is_none()).collect();
-        contacts.sort_by_cached_key(|contact| (contact.title.to_lowercase(), contact.id.clone()));
+        contacts.sort_by_cached_key(|contact| (!contact.me, contact.title.to_lowercase(), contact.id.clone()));
         contacts
     }
 
@@ -350,7 +373,29 @@ impl Replica {
     }
 
     pub fn contact(&self, id: &str) -> Option<Contact> {
-        self.get(id).filter(|item| item.content.kind == KIND).map(|item| Contact::of(&item))
+        self.every_contact().find(|contact| contact.id == id)
+    }
+
+    /// Says that a contact is the user's own card, or that it is not after
+    /// all. There is one at most: saying it of one takes it from the other.
+    pub fn set_my_contact(&mut self, id: &str, mine: bool, now: i64) -> Result<()> {
+        let mut fields = self.contact_fields(id)?;
+        if mine {
+            let others: Vec<String> = self
+                .every_contact()
+                .filter(|contact| contact.me_since.is_some() && contact.id != id)
+                .map(|contact| contact.id)
+                .collect();
+            for other in others {
+                let mut fields = self.contact_fields(&other)?;
+                fields.remove(ME);
+                self.update(&other, fields, now)?;
+            }
+            fields.insert(ME.into(), now.into());
+        } else if fields.remove(ME).is_none() {
+            return Ok(());
+        }
+        self.update(id, fields, now).map(|_| ())
     }
 
     /// The contacts a search finds: those with every word of it somewhere in
@@ -1037,6 +1082,58 @@ mod tests {
         assert_eq!(titles(&replica.contacts()), ["Ada"]);
         assert_eq!(replica.empty_contact_bin(5).unwrap(), 1);
         assert!(replica.contact(&bob).is_none() && replica.bin().len() == 1);
+    }
+
+    #[test]
+    fn one_contact_is_the_users_own_and_leads_the_list() {
+        let mut replica = replica();
+        let ada = replica.save_contact(None, &named("Ada", ""), 1).unwrap();
+        let bob = replica.save_contact(None, &named("Bob", ""), 1).unwrap();
+        let zoe = replica.save_contact(None, &named("Zoe", ""), 1).unwrap();
+        assert!(replica.contacts().iter().all(|contact| !contact.me));
+
+        replica.set_my_contact(&zoe, true, 2).unwrap();
+        assert_eq!(titles(&replica.contacts()), ["Zoe", "Ada", "Bob"]);
+        assert!(replica.contact(&zoe).unwrap().me && !replica.contact(&ada).unwrap().me);
+        assert_eq!(titles(&replica.find_contacts("o")), ["Zoe", "Bob"]);
+
+        // Saying it of another takes it from the first; an edit keeps it.
+        replica.set_my_contact(&bob, true, 3).unwrap();
+        replica.save_contact(Some(&bob), &named("Bob", "Builder"), 4).unwrap();
+        assert_eq!(titles(&replica.contacts()), ["Bob Builder", "Ada", "Zoe"]);
+        assert_eq!(replica.contacts().iter().filter(|contact| contact.me).count(), 1);
+
+        // In the bin it is nobody's card; taken back out it is again.
+        replica.trash_contact(&bob, 5).unwrap();
+        assert!(replica.contacts().iter().all(|contact| !contact.me) && !replica.contact_bin()[0].me);
+        replica.restore_contact(&bob, 6).unwrap();
+        assert!(replica.contacts()[0].me);
+
+        replica.set_my_contact(&bob, false, 7).unwrap();
+        assert_eq!(titles(&replica.contacts()), ["Ada", "Bob Builder", "Zoe"]);
+        assert!(replica.set_my_contact("nothing", true, 8).is_err());
+    }
+
+    #[test]
+    fn two_devices_saying_it_of_two_contacts_leave_the_later_one() {
+        let mut server = MemoryServer::default();
+        let mut one = Replica::load(KEY, std::iter::empty()).unwrap();
+        let mut two = Replica::load(KEY, std::iter::empty()).unwrap();
+        let ada = one.save_contact(None, &named("Ada", ""), 1).unwrap();
+        let bob = one.save_contact(None, &named("Bob", ""), 1).unwrap();
+        sync(&mut one, &mut server);
+        sync(&mut two, &mut server);
+
+        one.set_my_contact(&ada, true, 2).unwrap();
+        two.set_my_contact(&bob, true, 3).unwrap();
+        sync(&mut one, &mut server);
+        sync(&mut two, &mut server);
+        sync(&mut one, &mut server);
+        for replica in [&one, &two] {
+            let mine: Vec<String> = replica.contacts().into_iter().filter(|c| c.me).map(|c| c.title).collect();
+            assert_eq!(mine, ["Bob"]);
+            assert_eq!(titles(&replica.contacts()), ["Bob", "Ada"]);
+        }
     }
 
     #[test]

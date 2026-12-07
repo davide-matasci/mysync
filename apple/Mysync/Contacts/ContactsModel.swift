@@ -31,6 +31,12 @@ final class ContactsModel: SyncedModel {
         return saved
     }
 
+    /// Says that a contact is the user's own card, or no longer is. One at
+    /// most is; it leads the list.
+    func setMine(_ id: String, _ mine: Bool) {
+        change { try replica.setMyContact(id: id, mine: mine, now: now()) }
+    }
+
     /// Deleting: the contact goes to the bin and stays there.
     func trash(_ id: String) {
         change { try replica.trashContact(id: id, now: now()) }

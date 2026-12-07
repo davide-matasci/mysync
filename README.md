@@ -127,7 +127,9 @@ about contacts (`core/src/contacts.rs`). A contact has a name, a company
 and job title, a middle name and a nickname, phone numbers, email addresses, postal addresses
 and websites, each with a label ("mobile", "work", or one of your own), a
 birthday, with or without its year, and notes. Numbers and addresses merge
-entry by entry: one added on each of two devices at once leaves both. It
+entry by entry: one added on each of two devices at once leaves both. One
+contact can be marked as yours ("This is me"); it leads the list, and saying
+it of another takes it from the first. It
 reads vCard files (`.vcf`, versions 2.1 to 4.0, as iPhone, Mac and Google
 export them) and writes vCard 3.0; importing the same file twice adds
 nothing. Photos are left out, as there are no attachments yet. The iOS app
