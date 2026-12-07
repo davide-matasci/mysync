@@ -335,7 +335,10 @@ impl Replica {
     pub fn note_sync_notice(&self, outcome: &crate::SyncOutcome) -> String {
         // What belongs to another app is that app's to say.
         let login = |id: &String| {
-            self.get(id).is_some_and(|item| item.content.kind == "login" || crate::tasks::is_theirs(&item.content.kind))
+            self.get(id).is_some_and(|item| {
+                let kind = item.content.kind.as_str();
+                kind == "login" || crate::tasks::is_theirs(kind) || crate::contacts::is_theirs(kind)
+            })
         };
         let refused = outcome.refused.iter().filter(|id| !login(id)).count();
         if outcome.conflicts.iter().any(|c| !login(&c.id) || !login(&c.copy_id)) {

@@ -141,7 +141,7 @@ export function passwordForm({ link, parent, say }) {
     h('label', {}, 'Current password', current),
     h('label', {}, 'New password', next),
     h('label', {}, 'Repeat new password', repeat),
-    h('p.hint', {}, 'Nobody can reset this password for you: if you forget it, your notes, logins and tasks cannot be recovered.'),
+    h('p.hint', {}, 'Nobody can reset this password for you: if you forget it, your notes, logins, tasks and contacts cannot be recovered.'),
   ], 'Change password', async (message) => {
     const problem = new_password_problem(next.value, repeat.value)
     if (problem) return (message.textContent = problem), false

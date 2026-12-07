@@ -5,6 +5,7 @@
 //! server's tests. The server itself only ever sees opaque encrypted blobs.
 
 pub mod client;
+pub mod contacts;
 pub mod crypto;
 pub mod export;
 pub mod import;

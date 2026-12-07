@@ -1,7 +1,7 @@
 # mysync
 
-Self-hosted, end-to-end-encrypted sync for personal data. Notes first;
-calendar and contacts are meant to follow on the same foundation.
+Self-hosted, end-to-end-encrypted sync for personal data: notes, passwords,
+tasks and contacts. A calendar is meant to follow on the same foundation.
 
 The server stores only encrypted blobs and cannot read them. The rule that
 shapes everything else: **an edit is never silently lost.**
@@ -12,7 +12,7 @@ shapes everything else: **an edit is never silently lost.**
 | --- | --- |
 | `core/` | Rust. The data model, the encryption and the sync rules. Used unchanged by the browser (as WebAssembly), by the iOS apps and by the server's tests. |
 | `server/` | Rust. Accounts and an append-only store of encrypted items (SQLite), in one binary. Runs on your own machine. |
-| `app-web/` | The browser apps: thin JavaScript interfaces over `core`. Each app has its own folder: the notes, with a Markdown editor (CodeMirror), in `app-web/src/notes`, the password vault in `app-web/src/vault`, the tasks in `app-web/src/tasks` and the account page in `app-web/src/account`; what they share (sign-in, storage, sync, the shell, the base styles) is directly in `app-web/src`. Static files, hosted anywhere (GitHub Pages, for one). |
+| `app-web/` | The browser apps: thin JavaScript interfaces over `core`. Each app has its own folder: the notes, with a Markdown editor (CodeMirror), in `app-web/src/notes`, the password vault in `app-web/src/vault`, the tasks in `app-web/src/tasks`, the contacts in `app-web/src/contacts` and the account page in `app-web/src/account`; what they share (sign-in, storage, sync, the shell, the base styles) is directly in `app-web/src`. Static files, hosted anywhere (GitHub Pages, for one). |
 | `native/` | Rust. The core's interface for Swift, from which `scripts/build-apple.sh` makes the Swift package. |
 | `apple/` | The Swift package and the three iOS apps, notes, password vault and tasks; see `apple/README.md`. |
 
@@ -25,7 +25,7 @@ Every item is sealed with XChaCha20-Poly1305 under the master key, bound to its
 own id. If the password is forgotten, the data cannot be recovered.
 
 **Items.** Everything is an item: an id and an encrypted payload. The type
-("note", "login", "task"; later "event", "contact") is inside the payload, so the server does
+("note", "login", "task", "contact"; later "event") is inside the payload, so the server does
 not even know what kind of thing it is storing.
 
 **Sync.** Each account has a counter; every accepted change gets the next
@@ -84,10 +84,10 @@ MYSYNC_SERVER=https://sync.example.org sh scripts/build-web.sh   # -> app-web/di
 
 `MYSYNC_SERVER` is optional; it is the server address the sign-in screens
 start with. `app-web/dist` is one site: the notes at `notes/`, the password
-vault at `vault/`, the tasks at `tasks/`, the account page at `account/`; the
+vault at `vault/`, the tasks at `tasks/`, the contacts at `contacts/`, the account page at `account/`; the
 address alone leads to the account page. It must be served over HTTPS, or from
-localhost. All of them show one menu (Notes, Passwords, Tasks, Account;
-`app-web/src/menu.js`). The notes, the vault and the tasks share what is under
+localhost. All of them show one menu (Notes, Passwords, Tasks, Contacts, Account;
+`app-web/src/menu.js`). The notes, the vault, the tasks and the contacts share what is under
 their screens: the sync (`sync.js`) and the
 starting up, status line and leaving (`shell.js`).
 
@@ -118,9 +118,21 @@ it waits for, and can be ticked off all the same. Nothing waits for a task
 that repeats, and a circle, which two devices can make between them, holds
 nobody.
 
+**Contacts.** `contacts/` is a fourth web app, over what the core knows
+about contacts (`core/src/contacts.rs`). A contact has a name, a company
+and job title, a nickname, phone numbers, email addresses, postal addresses
+and websites, each with a label ("mobile", "work", or one of your own), a
+birthday, with or without its year, and notes. Numbers and addresses merge
+entry by entry: one added on each of two devices at once leaves both. It
+reads vCard files (`.vcf`, versions 2.1 to 4.0, as iPhone, Mac and Google
+export them) and writes vCard 3.0; importing the same file twice adds
+nothing. Photos are left out, as there are no attachments yet. There is no
+iOS app yet; the plan is one that also hands the contacts to the iPhone's
+own Contacts app, read-only, through a Contact Provider extension (iOS 18).
+
 **Account page.** `account/` is the place to create an account, change its
 password, turn two-step sign-in on or off, sign out, and sign out every
-other device, for the notes and the vault alike. Too many wrong passwords or codes are refused for a while.
+other device, for all the apps alike. Too many wrong passwords or codes are refused for a while.
 
 **One sign-in.** The three are pages of one site and share its sign-in:
 signing in to one signs in to all, in every open tab, and so does signing
@@ -146,6 +158,7 @@ cargo test                            # core rules, server, randomised multi-dev
 node app-web/test/e2e.mjs             # two browsers, web app and server on separate origins
 node app-web/test/vault-e2e.mjs       # the password vault, beside the notes app
 node app-web/test/tasks-e2e.mjs       # the tasks, beside the notes app
+node app-web/test/contacts-e2e.mjs    # the contacts, beside the notes app
 node app-web/test/account-e2e.mjs     # the account page, and the apps as one site
 ```
 
@@ -159,4 +172,5 @@ still there and that all devices agree.
   from another device's account page; changing the password ends all the
   others too.
 - Attachments, sharing between accounts.
-- Calendar and contacts.
+- A calendar.
+- Contacts on iOS, and photos of contacts.

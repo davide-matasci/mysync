@@ -33,7 +33,7 @@ html, body { height: 100%; margin: 0; }
 /* An app, not a page: a long press on its buttons, labels and headings selects nothing and brings up no callout.
    What is content stays selectable: fields, the note editor, history previews and what the vault keeps. */
 body { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; -webkit-tap-highlight-color: transparent; }
-input, textarea, [contenteditable], .cm-content, .preview, .secret, .login h2, .row .value { -webkit-user-select: text; user-select: text; -webkit-touch-callout: default; }
+input, textarea, [contenteditable], .cm-content, .preview, .secret, .login h2, .contact h2, .row .value { -webkit-user-select: text; user-select: text; -webkit-touch-callout: default; }
 body { background: var(--bg); overscroll-behavior: none; }
 #app { height: 100dvh; }
 .hidden { display: none !important; }

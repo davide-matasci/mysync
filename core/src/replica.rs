@@ -158,6 +158,8 @@ pub struct SyncOutcome {
     pub login_notice: String,
     /// The same for the tasks.
     pub task_notice: String,
+    /// The same for the contacts.
+    pub contact_notice: String,
 }
 
 /// A record for the device's own storage. `value: None` means remove it.

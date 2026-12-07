@@ -1,4 +1,4 @@
-// The one menu of the mysync apps: Notes, Passwords, Tasks, Account. Every app and
+// The one menu of the mysync apps: Notes, Passwords, Tasks, Contacts, Account. Every app and
 // the account page show this same one. The apps are folders of one site,
 // side by side.
 
@@ -8,6 +8,7 @@ const pages = [
   ['notes', 'Notes'],
   ['vault', 'Passwords'],
   ['tasks', 'Tasks'],
+  ['contacts', 'Contacts'],
   ['account', 'Account'],
 ]
 
@@ -17,12 +18,12 @@ const pages = [
  */
 export function accountSetting() {
   return [
-    h('div.option', {}, h('span', {}, h('strong', {}, 'Account'), h('span.hint', {}, 'Password, two-step sign-in and signing out, for your notes, your passwords and your tasks alike.'))),
+    h('div.option', {}, h('span', {}, h('strong', {}, 'Account'), h('span.hint', {}, 'Password, two-step sign-in and signing out, for your notes, your passwords, your tasks and your contacts alike.'))),
     h('a.button', { href: '../account/' }, 'Open the account page'),
   ]
 }
 
-/** `here` is the page that shows the menu: 'notes', 'vault', 'tasks' or 'account'. */
+/** `here` is the page that shows the menu: 'notes', 'vault', 'tasks', 'contacts' or 'account'. */
 export function appMenu(here) {
   return h('nav.apps', { 'aria-label': 'mysync' },
     pages.map(([id, name]) => h('a', { href: `../${id}/`, 'aria-current': id === here && 'page' }, name)),
