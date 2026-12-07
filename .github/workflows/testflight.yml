@@ -3,7 +3,7 @@
 # TestFlight → Run workflow.
 #
 # It needs, in the repository's settings (Secrets and variables → Actions):
-#   variable MYSYNC_TEAM    the Apple Developer team that signs the apps
+#   MYSYNC_TEAM             the Apple Developer team that signs the apps (a variable or a secret)
 #   secret ASC_KEY_P8       an App Store Connect API key: what the .p8 file holds
 #   secret ASC_KEY_ID       that key's ID
 #   secret ASC_ISSUER_ID    the issuer ID shown above the keys
@@ -40,7 +40,7 @@ jobs:
 
       - name: Archive and upload
         env:
-          MYSYNC_TEAM: ${{ vars.MYSYNC_TEAM }}
+          MYSYNC_TEAM: ${{ vars.MYSYNC_TEAM || secrets.MYSYNC_TEAM }}
           ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
           ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
           ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}

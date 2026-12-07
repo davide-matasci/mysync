@@ -181,7 +181,7 @@ the project.
 Without a Mac: the **TestFlight** workflow on GitHub (Actions → TestFlight →
 Run workflow) does steps 2 and 3, for all four or for one. It signs in with
 an App Store Connect API key; the top of `.github/workflows/testflight.yml`
-names the variable and the three secrets it needs.
+names the four settings it needs.
 
 ## Using it in an app
 
