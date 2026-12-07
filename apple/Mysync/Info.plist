@@ -9,6 +9,11 @@
 		<key>NSAllowsLocalNetworking</key>
 		<true/>
 	</dict>
+	<!-- For Apple's export question: the encryption is all standard
+	     algorithms (Argon2, XChaCha20-Poly1305 and the like), none of our
+	     own making, so no documents are owed with a build. -->
+	<key>ITSAppUsesNonExemptEncryption</key>
+	<false/>
 	<!-- Background refresh: iOS wakes each app now and then to sync while
 	     it is out of sight (Shared/BackgroundSync.swift). -->
 	<key>UIBackgroundModes</key>
