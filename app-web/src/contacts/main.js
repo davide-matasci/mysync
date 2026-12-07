@@ -198,6 +198,7 @@ async function openContacts(session) {
     const family = input('family', { autocapitalize: 'words' })
     const company = input('company', { autocapitalize: 'words' })
     const job = input('job', { autocapitalize: 'sentences' })
+    const middle = input('middle', { autocapitalize: 'words' })
     const nickname = input('nickname', { autocapitalize: 'words' })
     const birthday = input('birthday', { placeholder: '1990-05-17, or --05-17 without the year', inputmode: 'text', autocapitalize: 'none' })
     const notes = h('textarea', { name: 'notes', rows: '4' }, contact?.notes ?? '')
@@ -229,8 +230,8 @@ async function openContacts(session) {
       const value = h('input.value', { type: 'text', 'aria-label': what[0].toUpperCase() + what.slice(1), autocomplete: 'off', autocapitalize: 'none', spellcheck: 'false', 'data-1p-ignore': true, 'data-lpignore': 'true', value: entry.value ?? '', ...props })
       return [[label, value], () => ({ label: label.value, value: value.value })]
     }
-    const phones = many('phones', 'phone number', contact?.phones ?? [{ label: 'mobile' }], simple('phone number', { inputmode: 'tel', placeholder: 'Number' }))
-    const emails = many('emails', 'email address', contact?.emails ?? [{}], simple('email address', { inputmode: 'email', placeholder: 'Email address' }))
+    const phones = many('phones', 'phone number', contact?.phones ?? [], simple('phone number', { inputmode: 'tel', placeholder: 'Number' }))
+    const emails = many('emails', 'email address', contact?.emails ?? [], simple('email address', { inputmode: 'email', placeholder: 'Email address' }))
     const websites = many('websites', 'website', contact?.websites ?? [], simple('website', { inputmode: 'url', placeholder: 'example.org' }))
     const addresses = many('addresses', 'address', contact?.addresses ?? [], (entry) => {
       const label = labelInput('address', entry.label ?? '')
@@ -242,7 +243,7 @@ async function openContacts(session) {
     })
 
     const typed = () => ({
-      given: given.value, family: family.value, nickname: nickname.value, company: company.value, job: job.value,
+      given: given.value, family: family.value, middle: middle.value, nickname: nickname.value, company: company.value, job: job.value,
       phones: phones.read(), emails: emails.read(), websites: websites.read(), addresses: addresses.read(),
       birthday: birthday.value, notes: notes.value,
     })
@@ -299,7 +300,8 @@ async function openContacts(session) {
         h('fieldset', {}, h('legend', {}, 'Email'), emails.block),
         h('fieldset', {}, h('legend', {}, 'Address'), addresses.block),
         h('fieldset', {}, h('legend', {}, 'Website'), websites.block),
-        h('div.pair', {}, h('label', {}, 'Nickname', nickname), h('label', {}, 'Birthday', birthday)),
+        h('div.pair', {}, h('label', {}, 'Middle name', middle), h('label', {}, 'Nickname', nickname)),
+        h('label', {}, 'Birthday', birthday),
         h('label', {}, 'Notes', notes),
         message,
         h('div.actions', {}, h('button', { type: 'button', onclick: cancel }, 'Cancel'), h('button.primary', { type: 'submit' }, 'Save')),

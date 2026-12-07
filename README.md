@@ -120,7 +120,7 @@ nobody.
 
 **Contacts.** `contacts/` is a fourth web app, over what the core knows
 about contacts (`core/src/contacts.rs`). A contact has a name, a company
-and job title, a nickname, phone numbers, email addresses, postal addresses
+and job title, a middle name and a nickname, phone numbers, email addresses, postal addresses
 and websites, each with a label ("mobile", "work", or one of your own), a
 birthday, with or without its year, and notes. Numbers and addresses merge
 entry by entry: one added on each of two devices at once leaves both. It

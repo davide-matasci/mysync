@@ -32,6 +32,7 @@ private struct Place: Identifiable, Equatable {
 private struct Draft: Equatable {
     var given = ""
     var family = ""
+    var middle = ""
     var nickname = ""
     var company = ""
     var job = ""
@@ -45,7 +46,8 @@ private struct Draft: Equatable {
     init() {}
 
     init(_ typed: TypedContact) {
-        (given, family, nickname, company, job) = (typed.given, typed.family, typed.nickname, typed.company, typed.job)
+        (given, family, middle, nickname) = (typed.given, typed.family, typed.middle, typed.nickname)
+        (company, job) = (typed.company, typed.job)
         phones = typed.phones.map { Line(label: $0.label, value: $0.value) }
         emails = typed.emails.map { Line(label: $0.label, value: $0.value) }
         websites = typed.websites.map { Line(label: $0.label, value: $0.value) }
@@ -62,7 +64,7 @@ private struct Draft: Equatable {
             lines.filter { !$0.value.trimmingCharacters(in: .whitespaces).isEmpty }.map { ContactEntry(label: $0.label, value: $0.value) }
         }
         return TypedContact(
-            given: given, family: family, nickname: nickname, company: company, job: job,
+            given: given, family: family, middle: middle, nickname: nickname, company: company, job: job,
             phones: entries(phones), emails: entries(emails), websites: entries(websites),
             addresses: addresses.filter(\.filled).map {
                 ContactAddress(label: $0.label, street: $0.street, city: $0.city, region: $0.region, postcode: $0.postcode, country: $0.country)
@@ -126,6 +128,9 @@ struct ContactEditView: View {
                     Button { draft.websites.append(Line(label: "home")) } label: { Label("Add website", systemImage: "plus.circle.fill") }
                 }
                 Section {
+                    TextField("Middle name", text: $draft.middle)
+                        .textContentType(.middleName)
+                        .textInputAutocapitalization(.words)
                     TextField("Nickname", text: $draft.nickname)
                         .textInputAutocapitalization(.words)
                     TextField("Birthday", text: $draft.birthday, prompt: Text("Birthday, as 1990-05-17"))
@@ -166,10 +171,6 @@ struct ContactEditView: View {
         .onAppear {
             if let id, let contact = contacts.contact(id) {
                 draft = Draft(contact.typed)
-            } else {
-                // A new contact starts with room for a number and an address to write to.
-                draft.phones = [Line(label: "mobile")]
-                draft.emails = [Line(label: "home")]
             }
             before = draft.typed
         }

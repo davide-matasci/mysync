@@ -139,7 +139,7 @@ struct Provided {
     /// Changes whenever something the system is given changes.
     private static func fingerprint(_ contact: Contact) -> String {
         let typed = contact.typed
-        var parts = [contact.title, typed.given, typed.family, typed.nickname, typed.company, typed.job, typed.birthday]
+        var parts = [contact.title, typed.given, typed.family, typed.middle, typed.nickname, typed.company, typed.job, typed.birthday]
         for entry in typed.phones + typed.emails + typed.websites {
             parts += [entry.label, entry.value]
         }
@@ -159,6 +159,7 @@ func systemContact(_ contact: Contact) -> CNMutableContact {
     let made = CNMutableContact()
     made.givenName = typed.given
     made.familyName = typed.family
+    made.middleName = typed.middle
     made.nickname = typed.nickname
     made.organizationName = typed.company
     made.jobTitle = typed.job
