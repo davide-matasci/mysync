@@ -44,7 +44,7 @@ struct TaskSettingsView: View {
                         Label("Account", systemImage: "person.crop.circle")
                     }
                 } footer: {
-                    Text("Password, two-step sign-in and signing out, for mynotes, myvault and mytasks alike.")
+                    Text("Password, two-step sign-in and signing out, for all the mysync apps alike.")
                 }
             }
             .navigationTitle("Settings")

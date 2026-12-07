@@ -3,7 +3,8 @@ import MysyncCore
 
 /// What an account keeps on this device, for every app: the core's replica,
 /// stored as the core asks to have it stored, and the sync. The notes
-/// (NotesModel), the logins (VaultModel) and the tasks (TasksModel) are each
+/// (NotesModel), the logins (VaultModel), the tasks (TasksModel) and the
+/// contacts (ContactsModel) are each
 /// a layer of their own on top of this. The web apps' counterpart is app-web/src/sync.js.
 @MainActor
 class SyncedModel: ObservableObject {

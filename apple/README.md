@@ -36,19 +36,21 @@ MYSYNC_TEST_SERVER=http://127.0.0.1:3199 swift test
 
 ## The iOS apps
 
-`Mysync/` holds three apps in one Xcode project: **Mysync**, the notes,
-**Myvault**, the password vault, and **Mytasks**, the tasks. All are SwiftUI,
+`Mysync/` holds four apps in one Xcode project: **Mysync**, the notes,
+**Myvault**, the password vault, **Mytasks**, the tasks, and **Mycontacts**,
+the contacts. All are SwiftUI,
 iOS 16 or later. The project file is written by hand (no generator): it names
-four folders, so a new Swift file needs no change to it.
+five folders, so a new Swift file needs no change to it.
 
-- `Sources/` is the notes app, `Vault/` the vault, `Tasks/` the tasks.
-- `Shared/` is in all three: the replica on this device and its sync
+- `Sources/` is the notes app, `Vault/` the vault, `Tasks/` the tasks,
+  `Contacts/` the contacts.
+- `Shared/` is in all four: the replica on this device and its sync
   (`SyncedModel`, under each app's own model), the sign-in screen, the account screen (password,
   two-step sign-in, signing out), the Keychain, the record store and the
   colours.
 
 Build the package first, then open `Mysync/Mysync.xcodeproj`, choose the
-scheme (Mysync, Myvault or Mytasks) and run it on a simulator, or:
+scheme (Mysync, Myvault, Mytasks or Mycontacts) and run it on a simulator, or:
 
 ```sh
 xcodebuild build -project apple/Mysync/Mysync.xcodeproj -scheme Myvault \

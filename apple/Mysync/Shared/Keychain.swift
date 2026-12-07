@@ -63,19 +63,20 @@ enum Keychain {
 
 /// The mysync apps, as the account screen names them.
 enum SyncedApp: String, CaseIterable, Codable {
-    case notes, vault, tasks
+    case notes, vault, tasks, contacts
 
     var name: String {
         switch self {
         case .notes: "Notes"
         case .vault: "Passwords"
         case .tasks: "Tasks"
+        case .contacts: "Contacts"
         }
     }
 }
 
 /// When each app last synced on this device, so that the account screen of
-/// every app can say it for all three, as the web's account page does. In
+/// every app can say it for all of them, as the web's account page does. In
 /// the Keychain because it is the one place the apps share.
 enum SyncTimes {
     private static let item: [String: Any] = [

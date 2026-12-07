@@ -9,7 +9,7 @@
 //! records [`Replica::drain_persist`] hands it, and it carries each
 //! [`Request`] to the server and brings the [`Response`] back.
 
-use mysync_core::{client, crypto, import, notes, reports, tables, tasks, vault};
+use mysync_core::{client, contacts, crypto, import, notes, reports, tables, tasks, vault};
 use std::sync::{Arc, Mutex, MutexGuard};
 
 uniffi::setup_scaffolding!();
@@ -193,6 +193,8 @@ pub struct SyncOutcome {
     pub login_notice: String,
     /// The same for the tasks.
     pub task_notice: String,
+    /// The same for the contacts.
+    pub contact_notice: String,
 }
 
 impl From<mysync_core::SyncOutcome> for SyncOutcome {
@@ -209,6 +211,7 @@ impl From<mysync_core::SyncOutcome> for SyncOutcome {
             note_notice: outcome.note_notice,
             login_notice: outcome.login_notice,
             task_notice: outcome.task_notice,
+            contact_notice: outcome.contact_notice,
         }
     }
 }
@@ -375,6 +378,159 @@ impl From<reports::Report> for LoginReport {
                 .collect(),
         }
     }
+}
+
+/// A number, an email address or a website of a contact, and what it is
+/// ("mobile", "work", or a label of the user's own).
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct ContactEntry {
+    pub label: String,
+    pub value: String,
+}
+
+/// Where a contact lives or works. The street may be several lines.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct ContactAddress {
+    pub label: String,
+    pub street: String,
+    pub city: String,
+    pub region: String,
+    pub postcode: String,
+    pub country: String,
+}
+
+fn entries(entries: Vec<contacts::Labelled>) -> Vec<ContactEntry> {
+    entries.into_iter().map(|entry| ContactEntry { label: entry.label, value: entry.value }).collect()
+}
+
+fn labelled(entries: Vec<ContactEntry>) -> Vec<contacts::Labelled> {
+    entries.into_iter().map(|entry| contacts::Labelled { label: entry.label, value: entry.value }).collect()
+}
+
+/// What a person fills in for a contact.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct TypedContact {
+    pub given: String,
+    pub family: String,
+    pub nickname: String,
+    pub company: String,
+    pub job: String,
+    pub phones: Vec<ContactEntry>,
+    pub emails: Vec<ContactEntry>,
+    pub websites: Vec<ContactEntry>,
+    pub addresses: Vec<ContactAddress>,
+    /// `1990-05-17`, or `--05-17` when the year is not known; empty for none.
+    pub birthday: String,
+    pub notes: String,
+}
+
+impl From<TypedContact> for contacts::Typed {
+    fn from(typed: TypedContact) -> contacts::Typed {
+        contacts::Typed {
+            given: typed.given,
+            family: typed.family,
+            nickname: typed.nickname,
+            company: typed.company,
+            job: typed.job,
+            phones: labelled(typed.phones),
+            emails: labelled(typed.emails),
+            websites: labelled(typed.websites),
+            addresses: typed
+                .addresses
+                .into_iter()
+                .map(|a| contacts::Address {
+                    label: a.label,
+                    street: a.street,
+                    city: a.city,
+                    region: a.region,
+                    postcode: a.postcode,
+                    country: a.country,
+                })
+                .collect(),
+            birthday: typed.birthday,
+            notes: typed.notes,
+        }
+    }
+}
+
+impl From<contacts::Typed> for TypedContact {
+    fn from(typed: contacts::Typed) -> TypedContact {
+        TypedContact {
+            given: typed.given,
+            family: typed.family,
+            nickname: typed.nickname,
+            company: typed.company,
+            job: typed.job,
+            phones: entries(typed.phones),
+            emails: entries(typed.emails),
+            websites: entries(typed.websites),
+            addresses: typed
+                .addresses
+                .into_iter()
+                .map(|a| ContactAddress {
+                    label: a.label,
+                    street: a.street,
+                    city: a.city,
+                    region: a.region,
+                    postcode: a.postcode,
+                    country: a.country,
+                })
+                .collect(),
+            birthday: typed.birthday,
+            notes: typed.notes,
+        }
+    }
+}
+
+/// One contact.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct Contact {
+    pub id: String,
+    /// What to show as its name: the person's, else the company's, else
+    /// whatever there is.
+    pub title: String,
+    /// What was filled in for it.
+    pub typed: TypedContact,
+    pub created_at: i64,
+    pub updated_at: i64,
+    /// Set on a conflict copy: the id of the contact it collided with.
+    pub conflict_of: Option<String>,
+    /// Not yet on the server.
+    pub unsent: bool,
+    /// Set while the contact is in the bin: when it was put there.
+    pub trashed_at: Option<i64>,
+}
+
+impl From<contacts::Contact> for Contact {
+    fn from(contact: contacts::Contact) -> Contact {
+        Contact {
+            typed: contact.typed().into(),
+            id: contact.id,
+            title: contact.title,
+            created_at: contact.created_at,
+            updated_at: contact.updated_at,
+            conflict_of: contact.conflict_of,
+            unsent: contact.unsent,
+            trashed_at: contact.trashed_at,
+        }
+    }
+}
+
+fn all_contacts(contacts: Vec<contacts::Contact>) -> Vec<Contact> {
+    contacts.into_iter().map(Contact::from).collect()
+}
+
+/// One version of a contact the server has.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct ContactVersion {
+    pub rev: u64,
+    /// Milliseconds since 1970, by the server's clock.
+    pub at: i64,
+    pub deleted: bool,
+    /// Missing for a deletion, and for a version that cannot be read.
+    pub contact: Option<Contact>,
+    /// What this version changed, in words.
+    pub what: String,
 }
 
 /// What a person fills in for a login.
@@ -699,6 +855,17 @@ pub fn read_backup(file: Vec<u8>, now: i64) -> Result<Arc<Backup>> {
     Ok(Arc::new(Backup(import::read_backup(&file, now)?)))
 }
 
+/// The contacts of a vCard file, read but not yet imported.
+#[derive(uniffi::Object)]
+pub struct ContactFile(contacts::ContactFile);
+
+/// Reads the file the user chose: a vCard file (`.vcf`), as address books
+/// export them.
+#[uniffi::export]
+pub fn read_vcards(file: Vec<u8>) -> Result<Arc<ContactFile>> {
+    Ok(Arc::new(ContactFile(contacts::read_vcards(&file)?)))
+}
+
 /// The logins of another password manager's file, read but not yet imported.
 #[derive(uniffi::Object)]
 pub struct LoginFile(vault::LoginFile);
@@ -869,6 +1036,67 @@ impl Replica {
     }
 
     // ---- The password vault ----
+
+    /// Every contact that is not in the bin, by name.
+    pub fn contacts(&self) -> Vec<Contact> {
+        all_contacts(lock(&self.0).contacts())
+    }
+
+    /// The contacts in the bin, the most recently binned first.
+    pub fn contact_bin(&self) -> Vec<Contact> {
+        all_contacts(lock(&self.0).contact_bin())
+    }
+
+    pub fn contact(&self, id: String) -> Option<Contact> {
+        lock(&self.0).contact(&id).map(Contact::from)
+    }
+
+    /// The contacts that fit what was typed in the search field.
+    pub fn find_contacts(&self, text: String) -> Vec<Contact> {
+        all_contacts(lock(&self.0).find_contacts(&text))
+    }
+
+    /// Stores what was filled in: a new contact when `id` is missing,
+    /// otherwise that contact changed. Gives back the contact's id.
+    pub fn save_contact(&self, id: Option<String>, typed: TypedContact, now: i64) -> Result<String> {
+        Ok(lock(&self.0).save_contact(id.as_deref(), &typed.into(), now)?)
+    }
+
+    /// Makes a contact what it was in an earlier version. That is one more
+    /// change: the versions in between stay in the history.
+    pub fn revert_contact(&self, id: String, version: TypedContact, now: i64) -> Result<()> {
+        Ok(lock(&self.0).revert_contact(&id, &version.into(), now)?)
+    }
+
+    /// Deleting: the contact goes to the bin and stays there.
+    pub fn trash_contact(&self, id: String, now: i64) -> Result<()> {
+        Ok(lock(&self.0).trash_contact(&id, now)?)
+    }
+
+    pub fn restore_contact(&self, id: String, now: i64) -> Result<()> {
+        Ok(lock(&self.0).restore_contact(&id, now)?)
+    }
+
+    /// Deletes the contacts in the bin for good; says how many.
+    pub fn empty_contact_bin(&self, now: i64) -> Result<u32> {
+        Ok(lock(&self.0).empty_contact_bin(now)? as u32)
+    }
+
+    /// What importing the file would do, in words.
+    pub fn contact_import_summary(&self, file: &ContactFile) -> ImportSummary {
+        summary(lock(&self.0).contact_import_summary(&file.0))
+    }
+
+    /// Brings in the contacts of the file that are not here yet; says how many.
+    pub fn import_contacts(&self, file: &ContactFile, now: i64) -> Result<u32> {
+        Ok(lock(&self.0).import_contacts(&file.0, now)? as u32)
+    }
+
+    /// Every contact that is not in the bin as a vCard file other address
+    /// books read. Nothing in it is encrypted.
+    pub fn export_contacts_vcf(&self) -> String {
+        lock(&self.0).export_contacts_vcf()
+    }
 
     /// Every login that is not in the bin, by name.
     pub fn logins(&self) -> Vec<Login> {
@@ -1146,6 +1374,22 @@ impl Session {
             .collect())
     }
 
+    /// Every version of a contact the server has, newest first; the request
+    /// is [`Session::history_request`].
+    pub fn contact_history(&self, replica: &Replica, id: String, response: Response) -> Result<Vec<ContactVersion>> {
+        let versions = self.0.contact_history(&lock(&replica.0), &id, &response.into())?;
+        Ok(versions
+            .into_iter()
+            .map(|v| ContactVersion {
+                rev: v.rev,
+                at: v.at,
+                deleted: v.deleted,
+                contact: v.contact.map(Contact::from),
+                what: v.what,
+            })
+            .collect())
+    }
+
     /// Every version of a login the server has, newest first; the request
     /// is [`Session::history_request`].
     pub fn login_history(&self, replica: &Replica, id: String, response: Response) -> Result<Vec<LoginVersion>> {
@@ -1231,6 +1475,30 @@ mod tests {
         assert_eq!((again.notes().len(), again.bin().len(), again.empty_bin(7).unwrap()), (0, 1, 1));
         assert!(matches!(again.trash(id, 8), Err(MysyncError::Failed { status: 0, .. })));
         assert!(Replica::new("not a key".into(), vec![]).is_err());
+    }
+
+    #[test]
+    fn contacts_go_through_the_bindings() {
+        let replica = Replica::new(crypto::encode(&[7; 32]), vec![]).unwrap();
+        let vcf = "BEGIN:VCARD\nVERSION:3.0\nN:Lovelace;Ada;;;\nTEL;TYPE=CELL:079 1\nADR;TYPE=HOME:;;1 Main St;London;;W1;UK\nEND:VCARD\n";
+        let file = read_vcards(vcf.as_bytes().to_vec()).unwrap();
+        assert_eq!(replica.contact_import_summary(&file).action, "Import 1 contact");
+        assert_eq!(replica.import_contacts(&file, 1).unwrap(), 1);
+        let ada = replica.contacts().remove(0);
+        assert_eq!((ada.title.as_str(), ada.typed.phones[0].label.as_str()), ("Ada Lovelace", "mobile"));
+        assert_eq!(ada.typed.addresses[0].city, "London");
+        let mut typed = ada.typed.clone();
+        typed.birthday = "10.12.1815".into();
+        assert!(replica.save_contact(Some(ada.id.clone()), typed.clone(), 2).is_err());
+        typed.birthday = "1815-12-10".into();
+        assert_eq!(replica.save_contact(Some(ada.id.clone()), typed, 2).unwrap(), ada.id);
+        assert_eq!((replica.find_contacts("0791".into()).len(), replica.notes().len()), (1, 0));
+        replica.revert_contact(ada.id.clone(), ada.typed.clone(), 3).unwrap();
+        assert_eq!(replica.contact(ada.id.clone()).unwrap().typed, ada.typed);
+        replica.trash_contact(ada.id.clone(), 4).unwrap();
+        assert!(replica.export_contacts_vcf().is_empty());
+        assert_eq!((replica.contact_bin().len(), replica.empty_contact_bin(5).unwrap()), (1, 1));
+        assert!(read_vcards(b"nothing".to_vec()).is_err());
     }
 
     #[test]

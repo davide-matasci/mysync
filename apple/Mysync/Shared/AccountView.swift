@@ -41,7 +41,7 @@ struct Account {
 }
 
 /// What signing out does, said before it is done. `kept` is what this app
-/// holds ("notes", "logins", "tasks").
+/// holds ("notes", "logins", "tasks", "contacts").
 func signOutWarning(unsent: some BinaryInteger, kept: String) -> String {
     let lost = unsent == 0 ? "" : "\(unsent) change\(unsent == 1 ? "" : "s") not yet on the server will be lost. "
     return lost + "The other mysync apps on this device are signed out too. Your \(kept) stay on the server."
