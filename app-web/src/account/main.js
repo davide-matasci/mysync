@@ -1,5 +1,5 @@
 // The account page: where an account is made, and where its password and
-// its two-step sign-in are changed, for the notes, the vault and the tasks alike. Its
+// its two-step sign-in are changed, for the notes, the vault, the tasks and the contacts alike. Its
 // sign-in is the site's: signed in here is signed in to the apps.
 
 import init, { Session } from '../core/mysync_core.js'
@@ -12,7 +12,7 @@ import { loadSession, saveSession, syncedIn, syncedWhen, watchSession, watchSync
 const root = document.getElementById('app')
 
 // The apps: as the browser knows them, the page each is on, and its name.
-const APPS = [['mysync', 'notes', 'Notes'], ['myvault', 'vault', 'Passwords'], ['mytasks', 'tasks', 'Tasks']]
+const APPS = [['mysync', 'notes', 'Notes'], ['myvault', 'vault', 'Passwords'], ['mytasks', 'tasks', 'Tasks'], ['mycontacts', 'contacts', 'Contacts']]
 const show = (...content) => root.replaceChildren(...content)
 
 async function boot() {
@@ -28,14 +28,14 @@ function showSignIn(last, notice = '') {
   show(signInForm({
     here: 'account',
     title: 'mysync account',
-    intro: 'One account for your notes, your passwords and your tasks. Signing in here signs you in to all of them.',
+    intro: 'One account for your notes, your passwords, your tasks and your contacts. Signing in here signs you in to all of them.',
     last,
     notice,
-    create: 'Your password encrypts your notes, logins and tasks on your device before they are sent. Nobody can reset it for you: if you forget it, they cannot be recovered.',
+    create: 'Your password encrypts your notes, logins, tasks and contacts on your device before they are sent. Nobody can reset it for you: if you forget it, they cannot be recovered.',
     async enter(server, username, password, code, creating) {
       const session = await (creating ? createAccount(server, username, password) : signIn(server, username, password, code))
       saveSession(session)
-      await showAccount(session, creating ? 'Your account is made, and you are signed in to your notes, passwords and tasks.' : '')
+      await showAccount(session, creating ? 'Your account is made, and you are signed in to your notes, passwords, tasks and contacts.' : '')
     },
   }))
 }
@@ -71,7 +71,7 @@ async function showAccount(session, notice = '') {
 
   const othersButton = h('button', { type: 'button' }, 'Sign them out')
   othersButton.onclick = async () => {
-    if (!confirm('Sign out every other device and browser?\n\nThey keep their notes, logins and tasks, and ask for your password again.')) return
+    if (!confirm('Sign out every other device and browser?\n\nThey keep their notes, logins, tasks and contacts, and ask for your password again.')) return
     othersButton.disabled = true
     try {
       await signOutOthers(link)
@@ -90,7 +90,7 @@ async function showAccount(session, notice = '') {
     h('h1', {}, 'mysync account'),
     h('p.who', {}, 'Signed in as ', h('strong', {}, session.username), ' on ', new URL(session.server).host, '.'),
     h('section', {},
-      h('span', {}, h('strong', {}, 'Password'), h('span.hint', {}, 'The one password for your notes, your passwords and your tasks. Changing it signs your other devices out.')),
+      h('span', {}, h('strong', {}, 'Password'), h('span.hint', {}, 'The one password for your notes, your passwords, your tasks and your contacts. Changing it signs your other devices out.')),
       h('button', { type: 'button', onclick: () => passwordForm({ link, parent: page, say }) }, 'Change…'),
     ),
     h('section', {}, h('span', {}, h('strong', {}, 'Two-step sign-in'), twoStepState), twoStepButton),

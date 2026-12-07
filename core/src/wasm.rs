@@ -3,6 +3,7 @@
 //! through `native/src/lib.rs`.
 
 use crate::client;
+use crate::contacts;
 use crate::crypto;
 use crate::notes::{self, Query};
 use crate::tables;
@@ -118,6 +119,15 @@ pub fn totp_code(key: &str, now: f64) -> JsResult<Option<String>> {
     vault::totp_code(key, now as i64).map(|code| to_json(&code)).transpose()
 }
 
+/// The contacts of a vCard file, read but not yet imported.
+#[wasm_bindgen]
+pub struct ContactFile(contacts::ContactFile);
+
+#[wasm_bindgen]
+pub fn read_vcards(file: &[u8]) -> JsResult<ContactFile> {
+    contacts::read_vcards(file).map(ContactFile).map_err(|error| fail(error.into()))
+}
+
 /// The logins of another password manager's file, read but not yet imported.
 #[wasm_bindgen]
 pub struct LoginFile(vault::LoginFile);
@@ -159,6 +169,11 @@ impl Session {
 
     pub fn history(&self, replica: &Replica, id: &str, response: &str) -> JsResult<String> {
         sent(self.0.history(&replica.0, id, &answer(response)?))
+    }
+
+    /// Every version of a contact the server has; the request is `history_request`.
+    pub fn contact_history(&self, replica: &Replica, id: &str, response: &str) -> JsResult<String> {
+        sent(self.0.contact_history(&replica.0, id, &answer(response)?))
     }
 
     /// Every version of a login the server has; the request is `history_request`.
@@ -467,6 +482,66 @@ impl Replica {
     /// Deletes a list; its tasks go to the bin. Says how many.
     pub fn delete_task_list(&mut self, id: &str, now: f64) -> JsResult<u32> {
         Ok(self.0.delete_task_list(id, now as i64)? as u32)
+    }
+
+    /// Every contact that is not in the bin, by name.
+    pub fn contacts(&self) -> JsResult<String> {
+        to_json(&self.0.contacts())
+    }
+
+    pub fn contact_bin(&self) -> JsResult<String> {
+        to_json(&self.0.contact_bin())
+    }
+
+    pub fn contact(&self, id: &str) -> JsResult<Option<String>> {
+        self.0.contact(id).map(|contact| to_json(&contact)).transpose()
+    }
+
+    /// The contacts a search finds.
+    pub fn find_contacts(&self, text: &str) -> JsResult<String> {
+        to_json(&self.0.find_contacts(text))
+    }
+
+    /// Writes a contact, a new one when `id` is empty; `typed_json` is
+    /// `{ given, family, nickname, company, job, phones, emails, websites,
+    /// addresses, birthday, notes }`. Says which contact it is.
+    pub fn save_contact(&mut self, id: &str, typed_json: &str, now: f64) -> JsResult<String> {
+        let typed: contacts::Typed = serde_json::from_str(typed_json)?;
+        self.0.save_contact((!id.is_empty()).then_some(id), &typed, now as i64).map_err(|error| fail(error.into()))
+    }
+
+    pub fn trash_contact(&mut self, id: &str, now: f64) -> JsResult<()> {
+        Ok(self.0.trash_contact(id, now as i64)?)
+    }
+
+    pub fn restore_contact(&mut self, id: &str, now: f64) -> JsResult<()> {
+        Ok(self.0.restore_contact(id, now as i64)?)
+    }
+
+    pub fn empty_contact_bin(&mut self, now: f64) -> JsResult<u32> {
+        Ok(self.0.empty_contact_bin(now as i64)? as u32)
+    }
+
+    /// Puts a contact back the way a version from its history had it;
+    /// `version_json` is that version's `contact`.
+    pub fn revert_contact(&mut self, id: &str, version_json: &str, now: f64) -> JsResult<()> {
+        let typed: contacts::Typed = serde_json::from_str(version_json)?;
+        self.0.revert_contact(id, &typed, now as i64).map_err(|error| fail(error.into()))
+    }
+
+    /// What importing the file would do: `{ headline, facts, fresh, action }`.
+    pub fn contact_import_summary(&self, file: &ContactFile) -> JsResult<String> {
+        to_json(&self.0.contact_import_summary(&file.0))
+    }
+
+    /// Brings in the contacts of the file that are not here yet; says how many.
+    pub fn import_contacts(&mut self, file: &ContactFile, now: f64) -> JsResult<u32> {
+        Ok(self.0.import_contacts(&file.0, now as i64)? as u32)
+    }
+
+    /// Every contact as a vCard file; nothing in it is encrypted.
+    pub fn export_contacts_vcf(&self) -> String {
+        self.0.export_contacts_vcf()
     }
 
     /// Every login as a CSV file; nothing in it is encrypted.

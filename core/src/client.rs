@@ -5,6 +5,7 @@
 //! its platform offers for that. What an account is, how signing in goes and
 //! what an error means is then the same in every app.
 
+use crate::contacts::{self, Contact};
 use crate::crypto::{self, KdfParams};
 use crate::notes::Note;
 use crate::protocol::{LoginRequest, LoginResponse, PasswordRequest, RegisterRequest, Revision, SyncResponse};
@@ -284,6 +285,16 @@ pub struct LoginVersion {
     pub what: String,
 }
 
+/// One version of a contact the server has; as [`Version`] is for a note.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct ContactVersion {
+    pub rev: u64,
+    pub at: i64,
+    pub deleted: bool,
+    pub contact: Option<Contact>,
+    pub what: String,
+}
+
 /// What a version changed. `older` is the version before it: `None` when
 /// there is none, `Some(None)` when that one has no note to compare with.
 fn what_changed(deleted: bool, note: Option<&Note>, older: Option<Option<&Note>>) -> String {
@@ -366,6 +377,7 @@ impl Session {
                 outcome.note_notice = replica.note_sync_notice(&outcome);
                 outcome.login_notice = replica.login_sync_notice(&outcome);
                 outcome.task_notice = replica.task_sync_notice(&outcome);
+                outcome.contact_notice = replica.contact_sync_notice(&outcome);
                 Ok(outcome)
             }
             Err(failure) => {
@@ -433,6 +445,30 @@ impl Session {
         for at in 0..versions.len() {
             let older = versions.get(at + 1).map(|older| older.login.as_ref());
             versions[at].what = vault::what_changed(versions[at].deleted, versions[at].login.as_ref(), older);
+        }
+        Ok(versions)
+    }
+
+    /// Every version of a contact the server has, newest first; the request
+    /// is the one for a note's history.
+    pub fn contact_history(&self, replica: &Replica, id: &str, response: &Response) -> Result<Vec<ContactVersion>> {
+        let revisions: Vec<Revision> = response.read()?;
+        let mut versions: Vec<ContactVersion> = revisions
+            .into_iter()
+            .map(|revision| ContactVersion {
+                rev: revision.rev,
+                at: revision.created_at,
+                deleted: revision.deleted,
+                contact: (!revision.deleted)
+                    .then(|| replica.decrypt(id, &revision.blob).ok())
+                    .flatten()
+                    .map(|content| Contact::read(id, &content, false)),
+                what: String::new(),
+            })
+            .collect();
+        for at in 0..versions.len() {
+            let older = versions.get(at + 1).map(|older| older.contact.as_ref());
+            versions[at].what = contacts::what_changed(versions[at].deleted, versions[at].contact.as_ref(), older);
         }
         Ok(versions)
     }
