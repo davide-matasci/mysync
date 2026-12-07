@@ -13,6 +13,8 @@
 		D10000000000000000000010 /* MysyncCore in Frameworks */ = {isa = PBXBuildFile; productRef = D10000000000000000000009 /* MysyncCore */; };
 		D10000000000000000000020 /* MycontactsProvider.appex in Embed ExtensionKit Extensions */ = {isa = PBXBuildFile; fileRef = E10000000000000000000002 /* MycontactsProvider.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 		E10000000000000000000010 /* MysyncCore in Frameworks */ = {isa = PBXBuildFile; productRef = E10000000000000000000009 /* MysyncCore */; };
+		B10000000000000000000020 /* MyvaultAutoFill.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = F10000000000000000000002 /* MyvaultAutoFill.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
+		F10000000000000000000010 /* MysyncCore in Frameworks */ = {isa = PBXBuildFile; productRef = F10000000000000000000009 /* MysyncCore */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -22,6 +24,13 @@
 			proxyType = 1;
 			remoteGlobalIDString = E1000000000000000000000B;
 			remoteInfo = MycontactsProvider;
+		};
+		B10000000000000000000021 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = A1000000000000000000000C /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = F1000000000000000000000B;
+			remoteInfo = MyvaultAutoFill;
 		};
 /* End PBXContainerItemProxy section */
 
@@ -37,6 +46,17 @@
 			name = "Embed ExtensionKit Extensions";
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		B10000000000000000000022 /* Embed Foundation Extensions */ = {
+			isa = PBXCopyFilesBuildPhase;
+			buildActionMask = 2147483647;
+			dstPath = "";
+			dstSubfolderSpec = 13;
+			files = (
+				B10000000000000000000020 /* MyvaultAutoFill.appex in Embed Foundation Extensions */,
+			);
+			name = "Embed Foundation Extensions";
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXCopyFilesBuildPhase section */
 
 /* Begin PBXFileReference section */
@@ -49,6 +69,9 @@
 		D10000000000000000000014 /* Mycontacts.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = Mycontacts.entitlements; sourceTree = "<group>"; };
 		E10000000000000000000002 /* MycontactsProvider.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.extensionkit-extension"; includeInIndex = 0; path = MycontactsProvider.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 		E10000000000000000000004 /* ContactsProvider.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = ContactsProvider.plist; sourceTree = "<group>"; };
+		B10000000000000000000014 /* Myvault.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = Myvault.entitlements; sourceTree = "<group>"; };
+		F10000000000000000000002 /* MyvaultAutoFill.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = MyvaultAutoFill.appex; sourceTree = BUILT_PRODUCTS_DIR; };
+		F10000000000000000000004 /* AutoFill.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = AutoFill.plist; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFileSystemSynchronizedRootGroup section */
@@ -85,6 +108,11 @@
 		A10000000000000000000016 /* Store */ = {
 			isa = PBXFileSystemSynchronizedRootGroup;
 			path = Store;
+			sourceTree = "<group>";
+		};
+		F10000000000000000000003 /* AutoFill */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			path = AutoFill;
 			sourceTree = "<group>";
 		};
 /* End PBXFileSystemSynchronizedRootGroup section */
@@ -130,6 +158,14 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		F10000000000000000000006 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				F10000000000000000000010 /* MysyncCore in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXFrameworksBuildPhase section */
 
 /* Begin PBXGroup section */
@@ -141,12 +177,15 @@
 				C10000000000000000000003 /* Tasks */,
 				D10000000000000000000003 /* Contacts */,
 				E10000000000000000000003 /* ContactsProvider */,
+				F10000000000000000000003 /* AutoFill */,
 				A10000000000000000000015 /* Shared */,
 				A10000000000000000000016 /* Store */,
 				A10000000000000000000004 /* Info.plist */,
 				A10000000000000000000014 /* Mysync.entitlements */,
 				D10000000000000000000014 /* Mycontacts.entitlements */,
 				E10000000000000000000004 /* ContactsProvider.plist */,
+				B10000000000000000000014 /* Myvault.entitlements */,
+				F10000000000000000000004 /* AutoFill.plist */,
 				A10000000000000000000001 /* Products */,
 			);
 			sourceTree = "<group>";
@@ -159,6 +198,7 @@
 				C10000000000000000000002 /* Mytasks.app */,
 				D10000000000000000000002 /* Mycontacts.app */,
 				E10000000000000000000002 /* MycontactsProvider.appex */,
+				F10000000000000000000002 /* MyvaultAutoFill.appex */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -198,10 +238,12 @@
 				B10000000000000000000005 /* Sources */,
 				B10000000000000000000006 /* Frameworks */,
 				B10000000000000000000007 /* Resources */,
+				B10000000000000000000022 /* Embed Foundation Extensions */,
 			);
 			buildRules = (
 			);
 			dependencies = (
+				B10000000000000000000023 /* PBXTargetDependency */,
 			);
 			fileSystemSynchronizedGroups = (
 				B10000000000000000000003 /* Vault */,
@@ -292,6 +334,30 @@
 			productReference = E10000000000000000000002 /* MycontactsProvider.appex */;
 			productType = "com.apple.product-type.extensionkit-extension";
 		};
+		F1000000000000000000000B /* MyvaultAutoFill */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = F10000000000000000000013 /* Build configuration list for PBXNativeTarget "MyvaultAutoFill" */;
+			buildPhases = (
+				F10000000000000000000005 /* Sources */,
+				F10000000000000000000006 /* Frameworks */,
+				F10000000000000000000007 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			fileSystemSynchronizedGroups = (
+				F10000000000000000000003 /* AutoFill */,
+				A10000000000000000000016 /* Store */,
+			);
+			name = MyvaultAutoFill;
+			packageProductDependencies = (
+				F10000000000000000000009 /* MysyncCore */,
+			);
+			productName = MyvaultAutoFill;
+			productReference = F10000000000000000000002 /* MyvaultAutoFill.appex */;
+			productType = "com.apple.product-type.app-extension";
+		};
 /* End PBXNativeTarget section */
 
 /* Begin PBXProject section */
@@ -323,6 +389,7 @@
 				C1000000000000000000000B /* Mytasks */,
 				D1000000000000000000000B /* Mycontacts */,
 				E1000000000000000000000B /* MycontactsProvider */,
+				F1000000000000000000000B /* MyvaultAutoFill */,
 			);
 		};
 /* End PBXProject section */
@@ -357,6 +424,13 @@
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 		E10000000000000000000007 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		F10000000000000000000007 /* Resources */ = {
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
@@ -401,6 +475,13 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		F10000000000000000000005 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXSourcesBuildPhase section */
 
 /* Begin PBXTargetDependency section */
@@ -408,6 +489,11 @@
 			isa = PBXTargetDependency;
 			target = E1000000000000000000000B /* MycontactsProvider */;
 			targetProxy = D10000000000000000000021 /* PBXContainerItemProxy */;
+		};
+		B10000000000000000000023 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = F1000000000000000000000B /* MyvaultAutoFill */;
+			targetProxy = B10000000000000000000021 /* PBXContainerItemProxy */;
 		};
 /* End PBXTargetDependency section */
 
@@ -500,7 +586,7 @@
 		B10000000000000000000011 /* Debug */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
-				CODE_SIGN_ENTITLEMENTS = Mysync.entitlements;
+				CODE_SIGN_ENTITLEMENTS = Myvault.entitlements;
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 1;
 				"EXCLUDED_ARCHS[sdk=iphonesimulator*]" = x86_64;
@@ -582,7 +668,7 @@
 		B1000000000000000000001A /* Release */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
-				CODE_SIGN_ENTITLEMENTS = Mysync.entitlements;
+				CODE_SIGN_ENTITLEMENTS = Myvault.entitlements;
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 1;
 				"EXCLUDED_ARCHS[sdk=iphonesimulator*]" = x86_64;
@@ -711,6 +797,56 @@
 			};
 			name = Release;
 		};
+		F10000000000000000000011 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_ENTITLEMENTS = Myvault.entitlements;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				"EXCLUDED_ARCHS[sdk=iphonesimulator*]" = x86_64;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = AutoFill.plist;
+				INFOPLIST_KEY_CFBundleDisplayName = myvault;
+				INFOPLIST_KEY_NSFaceIDUsageDescription = "Face ID unlocks your logins.";
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				MARKETING_VERSION = 0.1;
+				PRODUCT_BUNDLE_IDENTIFIER = xyz.matasci.myvault.autofill;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SKIP_INSTALL = YES;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Debug;
+		};
+		F1000000000000000000001A /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_ENTITLEMENTS = Myvault.entitlements;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				"EXCLUDED_ARCHS[sdk=iphonesimulator*]" = x86_64;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = AutoFill.plist;
+				INFOPLIST_KEY_CFBundleDisplayName = myvault;
+				INFOPLIST_KEY_NSFaceIDUsageDescription = "Face ID unlocks your logins.";
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				MARKETING_VERSION = 0.1;
+				PRODUCT_BUNDLE_IDENTIFIER = xyz.matasci.myvault.autofill;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SKIP_INSTALL = YES;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Release;
+		};
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
@@ -768,6 +904,15 @@
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;
 		};
+		F10000000000000000000013 /* Build configuration list for PBXNativeTarget "MyvaultAutoFill" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				F10000000000000000000011 /* Debug */,
+				F1000000000000000000001A /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
 /* End XCConfigurationList section */
 
 /* Begin XCLocalSwiftPackageReference section */
@@ -795,6 +940,10 @@
 			productName = MysyncCore;
 		};
 		E10000000000000000000009 /* MysyncCore */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = MysyncCore;
+		};
+		F10000000000000000000009 /* MysyncCore */ = {
 			isa = XCSwiftPackageProductDependency;
 			productName = MysyncCore;
 		};

@@ -7,7 +7,8 @@ import Security
 ///
 /// The apps share it: all name the same Keychain group first in their
 /// entitlements (Mysync.entitlements; Mycontacts.entitlements for the
-/// contacts and their extension), and an item saved without naming a group
+/// contacts and their extension, Myvault.entitlements for the vault and
+/// its AutoFill extension), and an item saved without naming a group
 /// goes to the first one. So signing in to one app signs the other in, and
 /// signing out of one signs the other out.
 enum Keychain {

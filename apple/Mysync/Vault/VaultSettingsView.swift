@@ -1,5 +1,7 @@
+import AuthenticationServices
 import MysyncCore
 import SwiftUI
+import UIKit
 import UniformTypeIdentifiers
 
 /// Bringing logins in and out, and the way to the account.
@@ -16,6 +18,8 @@ struct VaultSettingsView: View {
     /// A file that has been read, while the screen says what is in it.
     @State private var found: FoundLogins?
     @State private var importProblem: String?
+    /// Whether myvault is turned on under AutoFill & Passwords in the iPhone's Settings.
+    @State private var autoFillOn = false
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
@@ -44,6 +48,22 @@ struct VaultSettingsView: View {
                     Text("To import, choose the unencrypted .json or .csv export of Bitwarden, or the .csv export of 1Password, Chrome, Firefox or Safari; delete that file afterwards. Bitwarden’s .json brings its cards, identities and notes too. The export is a .csv file other password managers read; cards and identities are written in it as notes.")
                 }
                 Section {
+                    HStack {
+                        Label("AutoFill", systemImage: "keyboard")
+                        Spacer()
+                        Text(autoFillOn ? "On" : "Off").foregroundStyle(.secondary)
+                    }
+                    if #available(iOS 17.0, *) {
+                        if !autoFillOn {
+                            Button("Turn on in Settings") {
+                                ASSettingsHelper.openCredentialProviderAppSettings { _ in }
+                            }
+                        }
+                    }
+                } footer: {
+                    Text("Fills in your logins in Safari and in other apps, from the keyboard. Turn myvault on in the iPhone’s Settings, under General, AutoFill & Passwords. Filling in asks for Face ID, Touch ID or the passcode each time. To suggest logins over the keyboard, iOS keeps the website and user name of each; passwords stay in the vault.")
+                }
+                Section {
                     NavigationLink {
                         AccountView(
                             account: vault.account,
@@ -59,6 +79,9 @@ struct VaultSettingsView: View {
                 }
             }
             .navigationTitle("Settings")
+            .onAppear(perform: readAutoFill)
+            // Coming back from the iPhone's Settings, where it is turned on.
+            .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in readAutoFill() }
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
@@ -116,6 +139,13 @@ struct VaultSettingsView: View {
             } catch {
                 importProblem = words(error)
             }
+        }
+    }
+
+    private func readAutoFill() {
+        ASCredentialIdentityStore.shared.getState { state in
+            let on = state.isEnabled
+            Task { @MainActor in autoFillOn = on }
         }
     }
 

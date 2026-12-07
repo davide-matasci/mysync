@@ -44,7 +44,7 @@ jobs:
           cd apple/MysyncCore
           MYSYNC_TEST_SERVER=http://127.0.0.1:3199 swift test
 
-      - name: Build the four iOS apps for the simulator, unsigned (Mycontacts with its extension)
+      - name: Build the four iOS apps for the simulator, unsigned (Mycontacts and Myvault with their extensions)
         run: |
           for app in Mysync Myvault Mytasks Mycontacts; do
             xcodebuild build -project apple/Mysync/Mysync.xcodeproj -scheme "$app" \

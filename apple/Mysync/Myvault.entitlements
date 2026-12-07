@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<!-- The Keychain group all the mysync apps keep the session in; the
+	     vault's AutoFill extension reads the key from it. -->
+	<key>keychain-access-groups</key>
+	<array>
+		<string>$(AppIdentifierPrefix)xyz.matasci.mysync.shared</string>
+	</array>
+	<!-- The folder the vault and its AutoFill extension share: the logins'
+	     records, still encrypted. -->
+	<key>com.apple.security.application-groups</key>
+	<array>
+		<string>group.xyz.matasci.mysync</string>
+	</array>
+	<!-- Lets the extension fill in passwords, and the vault tell iOS which
+	     logins to suggest over the keyboard. -->
+	<key>com.apple.developer.authentication-services.autofill-credential-provider</key>
+	<true/>
+</dict>
+</plist>

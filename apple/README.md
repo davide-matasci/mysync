@@ -47,10 +47,12 @@ its folders, so a new Swift file needs no change to it.
 - `Shared/` is in all four: the replica on this device and its sync
   (`SyncedModel`, under each app's own model), the sign-in screen, the account screen (password,
   two-step sign-in, signing out) and the colours.
-- `Store/` is in all four and in the contacts' extension: the Keychain and
+- `Store/` is in all four and in the two extensions: the Keychain and
   the record store.
 - `ContactsProvider/` is the extension that hands the contacts to the
   iPhone's own Contacts app; see below.
+- `AutoFill/` is the extension that fills in the vault's passwords in
+  Safari and in other apps; see below.
 
 Build the package first, then open `Mysync/Mysync.xcodeproj`, choose the
 scheme (Mysync, Myvault, Mytasks or Mycontacts) and run it on a simulator, or:
@@ -94,6 +96,41 @@ minute. The lock is a door, not a second key: the key is in the Keychain
 either way, because the notes app needs it without asking. A device with no
 passcode cannot lock the vault. A password or code copied from a login
 leaves the clipboard after a minute and is not handed to other devices.
+
+### Filling in passwords from the vault (AutoFill)
+
+Myvault carries a Credential Provider extension (`AutoFill/`, target
+**MyvaultAutoFill**). Turn it on in the iPhone's or iPad's Settings →
+General → AutoFill & Passwords → **myvault** (the vault's settings say
+whether it is on, and from iOS 17 have a button that leads there). After
+that:
+
+- On a sign-in form, the key over the keyboard opens the vault's logins,
+  those of the site first, with a search field.
+- The logins of the site are suggested right over the keyboard. For that
+  the vault hands iOS the website and user name of every login with a
+  website, after every change and every sync; iOS keeps that list itself,
+  as it does for every password manager. Passwords and keys for one-time
+  codes are never in it. Signing out empties it.
+- From iOS 18, a field that asks for a one-time code is offered the code of
+  a login that has a key for one.
+- Only logins are offered: no cards, identities or notes.
+
+Every fill asks for Face ID, Touch ID or the passcode first, like the
+vault's own lock, also for a suggestion tapped over the keyboard; the
+extension reads neither the key nor a record before that. It then reads
+what the app keeps: the encrypted records, which the vault now stores in
+the folder the two share (the App Group `group.xyz.matasci.mysync`, in a
+`vault` folder of its own; the app moves them there when it is first
+opened after the update), and the key from the shared Keychain group. They
+are decrypted in the extension's memory, on the device; nothing readable
+is written anywhere. The extension never changes a login and never talks
+to the server: it fills in what the app last synced.
+
+Myvault and MyvaultAutoFill are signed with `Myvault.entitlements`: the
+Keychain group, the App Group and AutoFill Credential Provider. Without
+the App Group (an unsigned build, or a team that cannot register it) the
+vault works as before and the extension says to open myvault first.
 
 The tasks app opens on what is due today, and what shows from today or a day before. A tick can be taken back for a few
 seconds, also for a task that repeats. It does not alert: what is due shows
@@ -141,7 +178,7 @@ after 7 days; running it again from Xcode renews it and keeps the notes.
    If Xcode says the bundle identifier is not available, change
    `xyz.matasci.mynotes` to something of your own, such as
    `xyz.matasci.mynotes.dev`. Do the same for the targets **Myvault**,
-   **Mytasks**, **Mycontacts** and **MycontactsProvider**, with the same team: the apps share a sign-in only when one
+   **Mytasks**, **Mycontacts**, **MycontactsProvider** and **MyvaultAutoFill**, with the same team: the apps share a sign-in only when one
    team signs them all.
 4. Connect the iPhone by cable, unlock it and tap **Trust**.
 5. On the iPhone: Settings → Privacy & Security → **Developer Mode** → on. It
@@ -164,7 +201,7 @@ identifiers (or your own identifiers, as above).
 1. Once, in [App Store Connect](https://appstoreconnect.apple.com) → Apps →
    **+** → New App: one record for each of the four apps, platform iOS, with
    the app's bundle identifier (`xyz.matasci.mynotes`, `.myvault`, `.mytasks`,
-   `.mycontacts`). The extension needs no record. A name must be free in the
+   `.mycontacts`). The extensions need no record. A name must be free in the
    whole App Store, so it may have to differ from the name under the icon.
 2. `sh scripts/build-apple.sh`
 3. `MYSYNC_TEAM=XXXXXXXXXX sh scripts/testflight.sh upload` archives the four
