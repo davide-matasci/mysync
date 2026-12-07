@@ -40,7 +40,7 @@ export class Vault extends Synced {
     return JSON.parse(this.replica.login_reports())
   }
 
-  /** Writes a login, a new one without `id`; `typed` is `{ name, username, password, url, totp, notes }`, with `kind` and `details` (`[{ key, value }]`) for a card, an identity or a note. */
+  /** Writes a login, a new one without `id`; `typed` is `{ name, username, email, phone, password, url, totp, notes }`, with `kind` and `details` (`[{ key, value }]`) for a card, an identity or a note. */
   saveLogin(id, typed) {
     const saved = core(() => this.replica.save_login(id || '', JSON.stringify(typed), Date.now()))
     this.changed()

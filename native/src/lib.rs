@@ -328,6 +328,11 @@ pub struct Login {
     /// What to show as the name.
     pub title: String,
     pub username: String,
+    /// The email address and the phone number the account goes by; a login's only.
+    pub email: String,
+    pub phone: String,
+    /// What to sign in with: the username, without one the email, without that the phone.
+    pub account: String,
     pub password: String,
     /// The website, as typed.
     pub url: String,
@@ -359,6 +364,9 @@ impl From<vault::Login> for Login {
             name: login.name,
             title: login.title,
             username: login.username,
+            email: login.email,
+            phone: login.phone,
+            account: login.account,
             password: login.password,
             url: login.url,
             host: login.host,
@@ -588,6 +596,8 @@ pub struct TypedLogin {
     pub details: Vec<LoginDetail>,
     pub name: String,
     pub username: String,
+    pub email: String,
+    pub phone: String,
     pub password: String,
     pub url: String,
     pub totp: String,
@@ -601,6 +611,8 @@ impl From<TypedLogin> for vault::Typed {
             details: typed.details.into_iter().map(vault::Detail::from).collect(),
             name: typed.name,
             username: typed.username,
+            email: typed.email,
+            phone: typed.phone,
             password: typed.password,
             url: typed.url,
             totp: typed.totp,
@@ -1203,6 +1215,8 @@ impl Replica {
             details: version.details,
             name: version.name,
             username: version.username,
+            email: version.email,
+            phone: version.phone,
             password: version.password,
             url: version.url,
             totp: version.totp,
@@ -1606,6 +1620,8 @@ mod tests {
             details: vec![],
             name: "Bank".into(),
             username: "ann".into(),
+            email: "ann@example.org".into(),
+            phone: String::new(),
             password: password.into(),
             url: "bank.example".into(),
             totp: totp.into(),
@@ -1616,6 +1632,7 @@ mod tests {
         assert!(replica.save_login(Some(id.clone()), typed("two", "not a key!"), 3).is_err());
         let login = replica.login(id.clone()).unwrap();
         assert_eq!((login.password.as_str(), login.host.as_str()), ("two", "bank.example"));
+        assert_eq!((login.email.as_str(), login.account.as_str()), ("ann@example.org", "ann"));
         assert_eq!(totp_code(login.totp, 0).unwrap().code.len(), 6);
         assert_eq!((replica.find_logins("bank".into()).len(), replica.notes().len()), (1, 0));
         replica.save_login(None, typed("two", ""), 3).unwrap();

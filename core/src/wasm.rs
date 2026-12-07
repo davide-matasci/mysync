@@ -387,7 +387,7 @@ impl Replica {
     }
 
     /// Writes a login, a new one when `id` is empty; `typed_json` is
-    /// `{ name, username, password, url, totp, notes }`, with `kind` and
+    /// `{ name, username, email, phone, password, url, totp, notes }`, with `kind` and
     /// `details` (`[{ key, value }]`) for a card, an identity or a note.
     /// Says which login it is.
     pub fn save_login(&mut self, id: &str, typed_json: &str, now: f64) -> JsResult<String> {

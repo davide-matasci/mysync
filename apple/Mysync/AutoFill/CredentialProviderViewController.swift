@@ -96,7 +96,8 @@ final class CredentialProviderViewController: ASCredentialProviderViewController
         case .notFound:
             cancel(ASExtensionError.credentialIdentityNotFound.rawValue)
         case let .password(login):
-            let credential = ASPasswordCredential(user: login.username, password: login.password)
+            // What the login signs in with: its username, without one its email, without that its phone.
+            let credential = ASPasswordCredential(user: login.account, password: login.password)
             extensionContext.completeRequest(withSelectedCredential: credential, completionHandler: nil)
         case let .code(login):
             // The code of this moment, worked out by the core as in the app.

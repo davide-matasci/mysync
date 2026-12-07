@@ -151,6 +151,8 @@ async function openVault(session) {
   function fields(login, { live }) {
     const rows = []
     if (login.username) rows.push(row('Username', h('span.value', {}, login.username), copyButton('username', login.username)))
+    if (login.email) rows.push(row('Email', h('span.value', {}, login.email), copyButton('email', login.email)))
+    if (login.phone) rows.push(row('Phone', h('span.value', {}, login.phone), copyButton('phone', login.phone)))
     if (login.password) {
       const value = h('span.value.secret-text', {}, revealed && live ? login.password : '••••••••••')
       const toggle = h('button', { type: 'button', onclick: () => {
@@ -240,6 +242,8 @@ async function openVault(session) {
     const input = (name, props = {}) => h('input', { type: 'text', name, autocomplete: 'off', autocapitalize: 'none', spellcheck: 'false', 'data-1p-ignore': true, 'data-lpignore': 'true', value: login[name] ?? '', ...props })
     const name = input('name', { placeholder: 'Such as the name of the site', autocapitalize: 'sentences', maxlength: '200' })
     const username = input('username')
+    const email = input('email', { inputmode: 'email' })
+    const phone = input('phone', { inputmode: 'tel' })
     const password = secretInput({ name: 'password', class: 'secret-input', value: login.password ?? '' })
     const url = input('url', { inputmode: 'url', placeholder: 'example.org' })
     const totp = input('totp', { class: 'secret-input', placeholder: 'Leave empty if the site has none' })
@@ -274,7 +278,7 @@ async function openVault(session) {
       password.value = generatePassword({ length: Number(length.value) || 20, upper: upper.checked, digits: digits.checked, symbols: symbols.checked })
       reveal(true)
     }
-    const typed = () => ({ kind, name: name.value, username: username.value, password: password.value, url: url.value, totp: totp.value, notes: notes.value, details: details.map(({ key, input }) => ({ key, value: input.value })) })
+    const typed = () => ({ kind, name: name.value, username: username.value, email: email.value, phone: phone.value, password: password.value, url: url.value, totp: totp.value, notes: notes.value, details: details.map(({ key, input }) => ({ key, value: input.value })) })
     const before = JSON.stringify({ ...typed(), name: vault.login(id)?.name ?? '', notes: vault.login(id)?.notes ?? '' })
     editing.changed = () => JSON.stringify(typed()) !== before
     // Writes what is in the form. `forced` is for when the form is about to
@@ -317,6 +321,8 @@ async function openVault(session) {
         h('label', {}, 'Name', name),
         ...(isLogin ? [
           h('label', {}, 'Username', username),
+          h('label', {}, 'Email', email),
+          h('label', {}, 'Phone', phone),
           h('label', {}, 'Password', h('span.with-button', {}, password, showButton)),
           h('div.make', {}, h('button', { type: 'button', onclick: make }, 'Make one up'), h('label', {}, 'Length', length), upperRow, digitsRow, symbolsRow),
           h('label', {}, 'Website', url),
@@ -457,7 +463,7 @@ async function openVault(session) {
             h('ul', {}, group.logins.map((login) =>
               h('li', {}, h('button', { type: 'button', onclick: () => { search.value = ''; select(login.id) } },
                 h('span.title', {}, login.conflictOf && h('span.badge', {}, 'Conflict copy'), login.title),
-                h('span.meta', {}, [login.username, login.host].filter(Boolean).join(' · ') || ' '),
+                h('span.meta', {}, [login.account, login.host].filter(Boolean).join(' · ') || ' '),
               )),
             )),
           ),

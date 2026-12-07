@@ -65,7 +65,7 @@ enum AutoFillSuggestions {
         guard login.kind == "login", let site = login.link else { return nil }
         let (password, code) = (!login.password.isEmpty, !login.totp.isEmpty)
         guard password || code else { return nil }
-        return Entry(id: login.id, site: site, user: login.username.isEmpty ? login.title : login.username, password: password, code: code)
+        return Entry(id: login.id, site: site, user: login.account.isEmpty ? login.title : login.account, password: password, code: code)
     }
 
     private nonisolated static func service(_ entry: Entry) -> ASCredentialServiceIdentifier {

@@ -121,6 +121,12 @@ pub struct Login {
     /// The lines of a card or an identity, the empty ones too; none for a login or a note.
     pub details: Vec<Detail>,
     pub username: String,
+    /// The email address and the phone number the account goes by, beside or
+    /// instead of a username; a login's only.
+    pub email: String,
+    pub phone: String,
+    /// What to sign in with: the username, without one the email, without that the phone.
+    pub account: String,
     pub password: String,
     /// The address as typed.
     pub url: String,
@@ -173,6 +179,10 @@ impl Login {
         let username = string("username");
         let host = host_of(&url);
         let kind = kind_of(&string(TYPE));
+        // An identity has an email and a phone of its own, among its lines.
+        let own = |name: &str| if kind == LOGIN { string(name) } else { String::new() };
+        let (email, phone) = (own("email"), own("phone"));
+        let account = first_of(&[&username, &email, &phone]).to_string();
         let mut details = details_of(kind);
         for detail in &mut details {
             detail.value = string(&detail.key);
@@ -196,9 +206,7 @@ impl Login {
                 if full_name.is_empty() { detail("email").into() } else { full_name.clone() },
             ),
             NOTE => (["", ""], String::new()),
-            _ => {
-                ([host.as_str(), username.as_str()], if username.is_empty() { host.clone() } else { username.clone() })
-            }
+            _ => ([host.as_str(), account.as_str()], if account.is_empty() { host.clone() } else { account.clone() }),
         };
         let title =
             std::iter::once(name.trim()).chain(named).find(|text| !text.is_empty()).unwrap_or("Untitled").to_string();
@@ -212,6 +220,9 @@ impl Login {
             host,
             name,
             username,
+            email,
+            phone,
+            account,
             password: string("password"),
             url,
             totp: string("totp"),
@@ -229,7 +240,7 @@ impl Login {
     }
 
     fn is_blank(&self) -> bool {
-        [&self.name, &self.username, &self.password, &self.url, &self.totp, &self.notes]
+        [&self.name, &self.username, &self.email, &self.phone, &self.password, &self.url, &self.totp, &self.notes]
             .into_iter()
             .chain(self.details.iter().map(|detail| &detail.value))
             .all(|text| text.trim().is_empty())
@@ -238,7 +249,8 @@ impl Login {
     /// Whether every word of a search is somewhere in the login. The password
     /// is not searched: typing part of one must not show which login has it.
     fn has(&self, words: &[String]) -> bool {
-        let mut all = format!("{}\n{}\n{}\n{}", self.name, self.username, self.url, self.notes);
+        let mut all =
+            format!("{}\n{}\n{}\n{}\n{}\n{}", self.name, self.username, self.email, self.phone, self.url, self.notes);
         // Nor is what a card or an identity hides.
         for detail in self.details.iter().filter(|detail| !detail.secret) {
             all.push('\n');
@@ -260,10 +272,17 @@ pub struct Typed {
     pub details: Vec<Detail>,
     pub name: String,
     pub username: String,
+    pub email: String,
+    pub phone: String,
     pub password: String,
     pub url: String,
     pub totp: String,
     pub notes: String,
+}
+
+/// The first of them that says something.
+fn first_of<'a>(texts: &[&'a str]) -> &'a str {
+    texts.iter().map(|text| text.trim()).find(|text| !text.is_empty()).unwrap_or_default()
 }
 
 impl Typed {
@@ -287,6 +306,8 @@ impl Typed {
         }
         fields.extend([
             ("username", self.username.trim().into()),
+            ("email", self.email.trim().into()),
+            ("phone", self.phone.trim().into()),
             ("password", self.password.clone()),
             ("url", self.url.trim().into()),
             ("totp", totp.into()),
@@ -302,7 +323,9 @@ impl Typed {
     fn same_as(&self, login: &Login) -> bool {
         kind_of(&self.kind) == login.kind
             && self.name.trim() == login.name
-            && self.username.trim() == login.username
+            // A file has one column for all three, so an email that went out as the
+            // username is the same login when it comes back.
+            && first_of(&[&self.username, &self.email, &self.phone]) == login.account
             && self.password == login.password
             && self.url.trim() == login.url
             // A card, an identity or a note is what is written in it.
@@ -321,7 +344,7 @@ impl Replica {
     pub fn logins(&self) -> Vec<Login> {
         let mut logins: Vec<Login> = self.every_login().filter(|login| login.trashed_at.is_none()).collect();
         logins.sort_by(|a, b| {
-            (a.title.to_lowercase(), &a.username, &a.id).cmp(&(b.title.to_lowercase(), &b.username, &b.id))
+            (a.title.to_lowercase(), &a.account, &a.id).cmp(&(b.title.to_lowercase(), &b.account, &b.id))
         });
         logins
     }
@@ -338,7 +361,7 @@ impl Replica {
     }
 
     /// The logins a search finds: those with every word of it in their name,
-    /// username, address or notes. An empty search finds them all.
+    /// username, email, phone, address or notes. An empty search finds them all.
     pub fn find_logins(&self, text: &str) -> Vec<Login> {
         let words: Vec<String> = text.split_whitespace().map(str::to_lowercase).collect();
         self.logins().into_iter().filter(|login| login.has(&words)).collect()
@@ -501,7 +524,9 @@ impl Replica {
     /// Every login that is not in the bin as a CSV file, in the columns
     /// Bitwarden uses, which most password managers read. Nothing in it is encrypted.
     /// Such a file has logins and notes only, so a card or an identity is
-    /// written as a note with its lines on top.
+    /// written as a note with its lines on top. It has one column for who
+    /// signs in: the username, or without one the email or the phone. What
+    /// does not fit there is written on top of the notes, so nothing is lost.
     pub fn export_logins_csv(&self) -> String {
         let mut file = String::from(
             "folder,favorite,type,name,notes,fields,reprompt,login_uri,login_username,login_password,login_totp\n",
@@ -510,6 +535,11 @@ impl Replica {
             let mut notes = String::new();
             for detail in login.details.iter().filter(|detail| !detail.value.is_empty()) {
                 notes.push_str(&format!("{}: {}\n", detail.label, detail.value));
+            }
+            for (label, value) in [("Email", &login.email), ("Phone", &login.phone)] {
+                if !value.is_empty() && *value != login.account {
+                    notes.push_str(&format!("{label}: {value}\n"));
+                }
             }
             notes.push_str(&login.notes);
             let row = [
@@ -521,7 +551,7 @@ impl Replica {
                 "",
                 "",
                 &login.url,
-                &login.username,
+                &login.account,
                 &login.password,
                 &login.totp,
             ];
@@ -558,6 +588,8 @@ pub fn what_changed(deleted: bool, login: Option<&Login>, older: Option<Option<&
     let pairs = [
         ("name", &login.name, &older.name),
         ("username", &login.username, &older.username),
+        ("email", &login.email, &older.email),
+        ("phone", &login.phone, &older.phone),
         ("password", &login.password, &older.password),
         ("website", &login.url, &older.url),
         ("one-time code key", &login.totp, &older.totp),
@@ -936,6 +968,8 @@ fn read_csv(text: &str) -> Result<LoginFile> {
             details: Vec::new(),
             name: cell(name),
             username: cell(username),
+            email: String::new(),
+            phone: String::new(),
             password: cell(Some(password)),
             url: cell(url),
             totp: cell(totp),
@@ -1243,6 +1277,62 @@ mod tests {
         assert!(replica.login(&empty).is_none());
         replica.trash_login(&card.id, 6).unwrap();
         assert_eq!(replica.login_bin().len(), 1);
+    }
+
+    #[test]
+    fn a_login_goes_by_username_email_or_phone() {
+        let mut replica = replica();
+        let with = |username: &str, email: &str, phone: &str| Typed {
+            email: email.into(),
+            phone: phone.into(),
+            ..typed("", username, "pw", "shop.example")
+        };
+        let all = replica.save_login(None, &with("ann", " ann@example.org ", "+41 79 000"), 1).unwrap();
+        let mail = replica.save_login(None, &with("", "bea@example.org", "+41 78 111"), 1).unwrap();
+        let phone = replica.save_login(None, &with("", "", "+41 77 222"), 1).unwrap();
+        let read = |replica: &Replica, id: &str| replica.login(id).unwrap();
+        assert_eq!(
+            (read(&replica, &all).email.as_str(), read(&replica, &all).account.as_str()),
+            ("ann@example.org", "ann")
+        );
+        assert_eq!(
+            [read(&replica, &all).subtitle, read(&replica, &mail).subtitle, read(&replica, &phone).subtitle],
+            ["ann", "bea@example.org", "+41 77 222"]
+        );
+        // All three are searched.
+        assert_eq!(replica.find_logins("bea@").len(), 1);
+        assert_eq!(replica.find_logins("+41").len(), 3);
+        assert_eq!(replica.find_logins("78 111").len(), 1);
+
+        // An app from before there were such fields writes what it knows over what is
+        // there (see `save_login`), so they stay.
+        let mut fields = replica.get(&all).unwrap().content.fields;
+        fields.insert("name".into(), "Shop".into());
+        replica.update(&all, fields, 2).unwrap();
+        assert_eq!((read(&replica, &all).name.as_str(), read(&replica, &all).phone.as_str()), ("Shop", "+41 79 000"));
+        let before = read(&replica, &all);
+        replica
+            .save_login(Some(&all), &Typed { phone: String::new(), ..with("ann", "ann@example.org", "") }, 3)
+            .unwrap();
+        assert_eq!(what_changed(false, Some(&read(&replica, &all)), Some(Some(&before))), "Changed: name, phone");
+
+        // An identity's email is one of its lines, not a login's email.
+        let me = Typed {
+            kind: "identity".into(),
+            details: vec![Detail { key: "email".into(), value: "me@example.org".into(), ..Detail::default() }],
+            ..Typed::default()
+        };
+        let me = replica.save_login(None, &me, 4).unwrap();
+        assert_eq!((read(&replica, &me).email.as_str(), read(&replica, &me).account.as_str()), ("", ""));
+
+        // A file has one column: the email or the phone goes there when there is no
+        // username, the rest in the notes, and the file read again brings nothing new.
+        let csv = replica.export_logins_csv();
+        assert!(csv.contains(",login,,Email: ann@example.org,,,shop.example,ann,"));
+        assert!(csv.contains(",login,,Phone: +41 78 111,,,shop.example,bea@example.org,"));
+        assert!(csv.contains(",login,,,,,shop.example,+41 77 222,"));
+        let back = read_logins(csv.as_bytes()).unwrap();
+        assert_eq!(replica.login_import_summary(&back).fresh, 1, "only the identity, which went out as a note");
     }
 
     #[test]

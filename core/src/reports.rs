@@ -61,11 +61,12 @@ fn sharing<K: Ord + Clone>(logins: &[Login], key: impl Fn(&Login) -> Option<K>) 
 }
 
 /// Where a login is for and whose it is: the site (or, without one, the
-/// name) and the username, whatever the capitals. Nothing for a login that
+/// name) and what it signs in with (the username, or without one the email
+/// or the phone), whatever the capitals. Nothing for a login that
 /// has neither site nor name.
 fn account(login: &Login) -> Option<(String, String)> {
     let place = if login.host.is_empty() { login.name.trim().to_lowercase() } else { login.host.clone() };
-    (!place.is_empty()).then(|| (place, login.username.to_lowercase()))
+    (!place.is_empty()).then(|| (place, login.account.to_lowercase()))
 }
 
 fn count(n: usize, one: &str, many: &str) -> String {
@@ -147,6 +148,15 @@ mod tests {
         replica.save_login(None, &typed("Shop", "ann", "shared", "shop.example"), 1).unwrap();
         replica.save_login(None, &typed("Shop (old)", "ann", "shared", "shop.example"), 1).unwrap();
         replica.save_login(None, &typed("Mail", "ann", "shared", "mail.example"), 1).unwrap();
+        // One account by its email alone, saved twice; another by its phone is not the same.
+        let by = |email: &str, phone: &str| Typed {
+            email: email.into(),
+            phone: phone.into(),
+            ..typed("", "", "", "news.example")
+        };
+        replica.save_login(None, &by("Ann@example.org", ""), 1).unwrap();
+        replica.save_login(None, &by("ann@example.org", "+41 79 000"), 1).unwrap();
+        replica.save_login(None, &by("", "+41 79 000"), 1).unwrap();
         // Nothing to say about these: logins without a password, one of its own, one in the bin.
         replica.save_login(None, &typed("", "", "", "a.example"), 1).unwrap();
         replica.save_login(None, &typed("", "x", "", "b.example"), 1).unwrap();
@@ -155,9 +165,17 @@ mod tests {
         replica.trash_login(&binned, 2).unwrap();
 
         let found = report(&replica);
-        assert_eq!(found.summary, "2 logins saved more than once, 1 password used by more than one login.");
+        assert_eq!(found.summary, "3 logins saved more than once, 1 password used by more than one login.");
         let said: Vec<_> = found.groups.iter().map(|g| (g.title.as_str(), g.logins.len())).collect();
-        assert_eq!(said, [("bank.example · ann", 2), ("shop.example · ann", 2), ("One password, 3 logins", 3)]);
+        assert_eq!(
+            said,
+            [
+                ("bank.example · ann", 2),
+                ("news.example · ann@example.org", 2),
+                ("shop.example · ann", 2),
+                ("One password, 3 logins", 3)
+            ]
+        );
         assert!(found.groups[0].detail.contains("the same password"));
         let all =
             serde_json::to_string(&found.groups.iter().map(|g| (&g.title, &g.detail)).collect::<Vec<_>>()).unwrap();
@@ -169,7 +187,7 @@ mod tests {
         let shop = replica.find_logins("old")[0].id.clone();
         replica.save_login(Some(&shop), &typed("Shop (old)", "ann", "older", "shop.example"), 3).unwrap();
         let found = report(&replica);
-        assert_eq!(found.summary, "2 logins saved more than once.");
-        assert!(found.groups[1].detail.contains("different passwords"));
+        assert_eq!(found.summary, "3 logins saved more than once.");
+        assert!(found.groups[2].detail.contains("different passwords"));
     }
 }
