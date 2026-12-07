@@ -57,7 +57,7 @@ export async function openStored(Model, session, app, what) {
   let records
   try {
     records = await openRecords(session, app)
-    return { records, model: new Model({ session, records, stored: await records.all() }) }
+    return { records, model: new Model({ session, records, stored: await records.all(), app }) }
   } catch (error) {
     // The sign-in is the whole site's and stays: the other pages have
     // nothing to do with what went wrong here.

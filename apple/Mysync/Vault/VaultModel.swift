@@ -7,6 +7,8 @@ import MysyncCore
 /// counterpart is app-web/src/vault/vault.js.
 @MainActor
 final class VaultModel: SyncedModel {
+    override var app: SyncedApp { .vault }
+
     /// Every login that is not in the bin, by name.
     @Published private(set) var logins: [Login] = []
     /// The logins in the bin, the most recently binned first.

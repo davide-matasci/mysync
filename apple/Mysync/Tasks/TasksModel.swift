@@ -62,6 +62,8 @@ struct Undoable: Equatable {
 /// counterpart is app-web/src/tasks/tasks.js.
 @MainActor
 final class TasksModel: SyncedModel {
+    override var app: SyncedApp { .tasks }
+
     /// The lists, by name. The inbox is not one of them: it is always there.
     @Published private(set) var lists: [TaskList] = []
     /// Everything due today or overdue, whichever list it is in.

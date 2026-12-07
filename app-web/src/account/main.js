@@ -7,9 +7,12 @@ import { createAccount, maySignOut, signIn, signOut, signOutOthers, signedOutByS
 import { passwordForm, signInForm, twoStepForm } from '../account-forms.js'
 import { h } from '../dom.js'
 import { appMenu } from '../menu.js'
-import { loadSession, saveSession, watchSession } from '../storage.js'
+import { loadSession, saveSession, syncedIn, syncedWhen, watchSession, watchSynced } from '../storage.js'
 
 const root = document.getElementById('app')
+
+// The apps: as the browser knows them, the page each is on, and its name.
+const APPS = [['mysync', 'notes', 'Notes'], ['myvault', 'vault', 'Passwords'], ['mytasks', 'tasks', 'Tasks']]
 const show = (...content) => root.replaceChildren(...content)
 
 async function boot() {
@@ -57,6 +60,15 @@ async function showAccount(session, notice = '') {
     twoStepButton.onclick = () => twoStepForm({ link, parent: page, say, on, changed: setTwoStep })
   }
 
+  // Each app syncs on its own, whenever it is open: when each last did here.
+  const synced = h('span.hint.synced')
+  const showSynced = () => synced.replaceChildren(...APPS.map(([app, page, name]) => {
+    const at = syncedIn(app, session)
+    return h('span', {}, h('a', { href: `../${page}/` }, name), at ? `: synced ${syncedWhen(at)}` : ': not synced yet')
+  }))
+  showSynced()
+  watchSynced(showSynced)
+
   const othersButton = h('button', { type: 'button' }, 'Sign them out')
   othersButton.onclick = async () => {
     if (!confirm('Sign out every other device and browser?\n\nThey keep their notes, logins and tasks, and ask for your password again.')) return
@@ -82,6 +94,7 @@ async function showAccount(session, notice = '') {
       h('button', { type: 'button', onclick: () => passwordForm({ link, parent: page, say }) }, 'Change…'),
     ),
     h('section', {}, h('span', {}, h('strong', {}, 'Two-step sign-in'), twoStepState), twoStepButton),
+    h('section', {}, h('span', {}, h('strong', {}, 'This browser'), synced)),
     h('section', {},
       h('span', {}, h('strong', {}, 'Other devices'), h('span.hint', {}, 'For a phone that is lost or a browser left signed in: ends every sign-in but this one. If someone may know your password, change it instead.')),
       othersButton,

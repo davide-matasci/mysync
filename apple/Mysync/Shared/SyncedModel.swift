@@ -49,6 +49,11 @@ class SyncedModel: ObservableObject {
         refresh()
     }
 
+    /// Which app this is, for the account screen's sync times.
+    var app: SyncedApp { fatalError("a layer says which app it is") }
+    /// When the time was last written: once a minute is enough for what it shows.
+    private var lastWritten: Date?
+
     /// The account's own requests, for the account screen.
     var account: Account { Account(session: session) }
 
@@ -149,6 +154,11 @@ class SyncedModel: ObservableObject {
             connection = .ok
             // More to send or to fetch, as after a large import or on a new device.
             if outcome.more { again = true } else { first = false }
+            let now = Date()
+            if now.timeIntervalSince(lastWritten ?? .distantPast) >= 60 {
+                SyncTimes.save(app, at: now, for: info)
+                lastWritten = now
+            }
             refresh()
             synced(outcome)
         } catch let MysyncError.Failed(status, message, unreachable, _, _) {
@@ -178,6 +188,7 @@ class SyncedModel: ObservableObject {
         let request = session.logoutRequest()
         Task.detached { _ = await send(request) }
         store.erase()
+        SyncTimes.clear()
     }
 
     /// What the account holds is still on its way to this device for the
@@ -192,4 +203,19 @@ class SyncedModel: ObservableObject {
         let status = syncStatus(unsent: unsent, syncing: syncing, fetching: fetching, offline: connection == .offline, problem: problem)
         return status.kind == "ok" ? nil : status.text
     }
+}
+
+/// "at 21:30", "yesterday at 21:30", "on 3 Dec at 21:30": when, in a few
+/// words, as the web apps say it too.
+func syncedWhen(_ date: Date, now: Date = Date()) -> String {
+    let calendar = Calendar.current
+    let time = date.formatted(date: .omitted, time: .shortened)
+    if date > now || calendar.isDate(date, inSameDayAs: now) { return "at \(time)" }
+    if let yesterday = calendar.date(byAdding: .day, value: -1, to: now), calendar.isDate(date, inSameDayAs: yesterday) {
+        return "yesterday at \(time)"
+    }
+    let day = calendar.isDate(date, equalTo: now, toGranularity: .year)
+        ? date.formatted(.dateTime.day().month(.abbreviated))
+        : date.formatted(.dateTime.day().month(.abbreviated).year())
+    return "on \(day) at \(time)"
 }

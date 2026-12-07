@@ -138,6 +138,12 @@ try {
   await new Promise((r) => setTimeout(r, 500))
   assert.equal(await vault.locator('.sidebar').isVisible(), true, 'the notes did not take the vault\'s tab')
 
+  // The account page says when each app last synced in this browser, as each does.
+  await account.locator('.synced', { hasText: /Notes: synced at \d/ }).waitFor()
+  await account.locator('.synced', { hasText: /Passwords: synced at \d/ }).waitFor()
+  assert.match(await account.locator('.synced').innerText(), /Tasks: not synced yet/)
+  await picture(account, 'last-synced')
+
   // The menu leads from the vault to the account page and back, signed in all along.
   await vault.locator('nav.apps').getByRole('link', { name: 'Account' }).click()
   await vault.getByText('Signed in as davide').waitFor()
@@ -180,6 +186,7 @@ try {
   await notes.getByRole('button', { name: 'Sign in' }).waitFor()
   await account.getByRole('button', { name: 'Sign in' }).waitFor()
   await eventually(async () => assert.deepEqual(await databases(), []), 'nothing of the account is left')
+  assert.deepEqual(await account.evaluate(() => Object.keys(localStorage).filter((key) => key.startsWith('mysync.synced.'))), [])
   assert.equal(await account.getByLabel('Username').inputValue(), 'davide')
 
   // A wrong password is told; the right one opens the account, and the apps.
