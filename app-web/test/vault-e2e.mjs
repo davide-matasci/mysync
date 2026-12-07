@@ -264,6 +264,51 @@ try {
   assert.equal(await b.page.locator('.report').count(), 0)
   await saved(b.page)
 
+  // Bitwarden's own file brings its cards, identities and notes; what a card hides stays hidden until asked for.
+  const bitwarden = { name: 'bitwarden.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify({ encrypted: false, items: [
+    { type: 3, name: 'Everyday card', notes: 'limit 500', card: { cardholderName: 'Ann Lee', brand: 'Visa', number: '4111111111111111', expMonth: '4', expYear: '2030', code: '123' } },
+    { type: 4, name: 'Me', identity: { firstName: 'Ann', lastName: 'Lee', email: 'ann@example.org', city: 'Bern', ssn: '756.1234' } },
+    { type: 2, name: 'Alarm', notes: 'The code is 4711', secureNote: { type: 0 } },
+    { type: 5, name: 'A key', sshKey: {} },
+  ] })) }
+  await b.page.getByRole('button', { name: 'Settings' }).click()
+  await b.page.getByLabel('File of logins').setInputFiles(bitwarden)
+  await b.page.getByText('1 card, 1 identity, 1 note in this file.').waitFor()
+  await b.page.getByText('1 entry is of a kind the vault does not keep').waitFor()
+  await b.page.getByRole('button', { name: 'Import 3 items' }).click()
+  await b.page.getByText('3 items imported.').waitFor()
+  await b.page.locator('.notes li', { hasText: 'Visa •••• 1111' }).getByRole('button').click()
+  await b.page.locator('.login h2', { hasText: 'Everyday card' }).waitFor()
+  assert.deepEqual(await b.page.locator('.row .label').allInnerTexts().then((labels) => labels.map((label) => label.toLowerCase())), ['cardholder', 'brand', 'number', 'expiry month', 'expiry year', 'security code', 'notes'])
+  assert.ok(!(await b.page.locator('.login').innerText()).includes('4111111111111111'))
+  await b.page.getByRole('button', { name: 'Show number' }).click()
+  assert.ok((await b.page.locator('.login').innerText()).includes('4111111111111111'))
+  await shot(b.page, '10-card')
+  // A card is changed in a form of its own lines.
+  await b.page.getByRole('button', { name: 'Edit', exact: true }).click()
+  await b.page.locator('form.edit h2', { hasText: 'Edit card' }).waitFor()
+  assert.equal(await field(b.page, 'password').count() + await field(b.page, 'kind').count(), 0)
+  await field(b.page, 'code').fill('456')
+  await b.page.getByRole('button', { name: 'Save' }).click()
+  await b.page.locator('.login h2', { hasText: 'Everyday card' }).waitFor()
+  assert.equal((await logins(b.page)).find((login) => login.kind === 'card').details.find((detail) => detail.key === 'code').value, '456')
+  // A new entry says what it is in the form; what was typed stays when that changes.
+  await b.page.getByRole('button', { name: 'New login' }).first().click()
+  await field(b.page, 'name').fill('Spare key')
+  await field(b.page, 'kind').selectOption('identity')
+  await field(b.page, 'firstName').waitFor()
+  await field(b.page, 'kind').selectOption('note')
+  await b.page.locator('form.edit h2', { hasText: 'New note' }).waitFor()
+  assert.equal(await field(b.page, 'name').inputValue(), 'Spare key')
+  assert.equal(await field(b.page, 'username').count() + await field(b.page, 'firstName').count(), 0)
+  await field(b.page, 'notes').fill('Under the third flowerpot')
+  await b.page.getByRole('button', { name: 'Save' }).click()
+  await b.page.locator('.row .value', { hasText: 'Under the third flowerpot' }).waitFor()
+  assert.deepEqual((await logins(b.page)).map((login) => login.kind).sort(), ['card', 'identity', 'login', 'login', 'login', 'login', 'login', 'note', 'note'])
+  // Only logins are in the reports.
+  assert.equal(await duplicates.locator('.badge').innerText(), '2')
+  await saved(b.page)
+
   if (shots) {
     // On a phone: the list, then the login alone.
     await a.page.setViewportSize({ width: 390, height: 760 })

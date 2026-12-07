@@ -1,7 +1,7 @@
 // The logins on this device: the same replica and sync as the notes app
 // (notes.js), with what the core knows about logins on top.
 
-import { read_logins, totp_code, generate_password } from '../core/mysync_core.js'
+import { login_details, read_logins, totp_code, generate_password } from '../core/mysync_core.js'
 import { core } from '../api.js'
 import { Synced } from '../sync.js'
 
@@ -13,6 +13,9 @@ export const totpCode = (key) => {
 
 /** A random password; `options` is `{ length, upper, digits, symbols }`. */
 export const generatePassword = (options) => generate_password(JSON.stringify(options))
+
+/** The lines a new `card` or `identity` has, all empty: `[{ key, label, value, secret }]`; none for a `login` or a `note`. */
+export const loginDetails = (kind) => JSON.parse(login_details(kind))
 
 /** Reads another password manager's file; fails with the reason when it is not one. */
 export const readLogins = (bytes) => core(() => read_logins(bytes))
@@ -37,7 +40,7 @@ export class Vault extends Synced {
     return JSON.parse(this.replica.login_reports())
   }
 
-  /** Writes a login, a new one without `id`; `typed` is `{ name, username, password, url, totp, notes }`. */
+  /** Writes a login, a new one without `id`; `typed` is `{ name, username, password, url, totp, notes }`, with `kind` and `details` (`[{ key, value }]`) for a card, an identity or a note. */
   saveLogin(id, typed) {
     const saved = core(() => this.replica.save_login(id || '', JSON.stringify(typed), Date.now()))
     this.changed()

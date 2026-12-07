@@ -37,7 +37,8 @@ pub struct Group {
 impl Replica {
     /// Every report on the logins that are not in the bin.
     pub fn login_reports(&self) -> Vec<Report> {
-        let logins = self.logins();
+        // A card or a note has no account and no password to share.
+        let logins: Vec<Login> = self.logins().into_iter().filter(|login| login.kind == crate::vault::LOGIN).collect();
         vec![duplicates(&logins)]
     }
 }

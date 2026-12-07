@@ -8,11 +8,14 @@ import { leaveSignedOut, openStored, show, showTakenOver, startApp, statusButton
 import { saveSession, setUnsent } from '../storage.js'
 import { claimTab, releaseTab } from '../tab.js'
 import { updateNotice } from '../update.js'
-import { Vault, generatePassword, readLogins, totpCode } from './vault.js'
+import { Vault, generatePassword, loginDetails, readLogins, totpCode } from './vault.js'
 
 // What an earlier version kept, when the vault had a sign-in of its own.
 const LOCKED = 'myvault.locked'
 const CLEAR_CLIPBOARD_AFTER = 30 * 1000
+
+/** What the vault keeps, and what each is called. */
+const KINDS = { login: 'login', card: 'card', identity: 'identity', note: 'note' }
 
 // An earlier version's own sign-in is ended; the site's is used from now on.
 function endOldSignIn() {
@@ -101,7 +104,7 @@ async function openVault(session) {
       h('li', { class: login.id === openId ? 'selected' : '' },
         h('button', { type: 'button', onclick: () => select(login.id) },
           h('span.title', {}, login.conflictOf && h('span.badge', {}, 'Conflict copy'), login.title),
-          h('span.meta', {}, login.unsent && h('span.unsent', { title: 'Not yet on the server' }, '● '), login.username || login.host || ' '),
+          h('span.meta', {}, login.unsent && h('span.unsent', { title: 'Not yet on the server' }, '● '), login.subtitle || (login.kind === 'note' ? 'Note' : ' ')),
         ),
       ),
     )
@@ -176,6 +179,21 @@ async function openVault(session) {
       const value = login.link ? h('a.value', { href: login.link, target: '_blank', rel: 'noopener noreferrer' }, login.url) : h('span.value', {}, login.url)
       rows.push(row('Website', value, copyButton('website', login.url)))
     }
+    // The lines of a card or an identity: what they are called is the core's to say.
+    for (const detail of login.details.filter((detail) => detail.value)) {
+      const what = detail.label.toLowerCase()
+      if (detail.secret) {
+        const value = h('span.value.secret-text', {}, '••••••••••')
+        const toggle = h('button', { type: 'button', 'aria-label': `Show ${what}`, onclick: () => {
+          const shown = toggle.textContent === 'Hide'
+          value.textContent = shown ? '••••••••••' : detail.value
+          toggle.textContent = shown ? 'Show' : 'Hide'
+        } }, 'Show')
+        rows.push(row(detail.label, value, toggle, copyButton(what, detail.value, true)))
+      } else {
+        rows.push(row(detail.label, h('span.value', {}, detail.value), copyButton(what, detail.value)))
+      }
+    }
     if (login.notes) rows.push(row('Notes', h('span.value', {}, login.notes)))
     if (!rows.length) rows.push(h('p.hint', {}, 'Nothing is filled in.'))
     return h('div.rows', {}, rows)
@@ -205,22 +223,38 @@ async function openVault(session) {
     renderBody()
   }
 
-  /** The form a login is written in; `id` is null for a new one. */
-  function edit(id) {
+  /**
+   * The form a login is written in; `id` is null for a new one, which is of
+   * `kind` and starts with what `carried` has of a form of another kind.
+   */
+  function edit(id, kind = 'login', carried = {}) {
     if (editing) stopEditing()
     clearInterval(codeTimer)
-    const login = vault.login(id)
-    openId = login ? id : null
+    const login = vault.login(id) ?? carried
+    kind = KINDS[login.kind ?? kind] ?? 'login'
+    const isLogin = kind === 'login'
+    openId = vault.login(id) ? id : null
     openReport = null
     editing = { id: openId }
     inBin = false
-    const input = (name, props = {}) => h('input', { type: 'text', name, autocomplete: 'off', autocapitalize: 'none', spellcheck: 'false', 'data-1p-ignore': true, 'data-lpignore': 'true', value: login?.[name] ?? '', ...props })
+    const input = (name, props = {}) => h('input', { type: 'text', name, autocomplete: 'off', autocapitalize: 'none', spellcheck: 'false', 'data-1p-ignore': true, 'data-lpignore': 'true', value: login[name] ?? '', ...props })
     const name = input('name', { placeholder: 'Such as the name of the site', autocapitalize: 'sentences', maxlength: '200' })
     const username = input('username')
-    const password = secretInput({ name: 'password', class: 'secret-input', value: login?.password ?? '' })
+    const password = secretInput({ name: 'password', class: 'secret-input', value: login.password ?? '' })
     const url = input('url', { inputmode: 'url', placeholder: 'example.org' })
     const totp = input('totp', { class: 'secret-input', placeholder: 'Leave empty if the site has none' })
-    const notes = h('textarea', { name: 'notes', rows: '4' }, login?.notes ?? '')
+    const notes = h('textarea', { name: 'notes', rows: isLogin ? '4' : '8' }, login.notes ?? '')
+    // The lines of a card or an identity, as the core lists them.
+    const details = (login.details ?? loginDetails(kind)).map((detail) => ({
+      key: detail.key,
+      label: detail.label,
+      input: h('input', { type: 'text', name: detail.key, autocomplete: 'off', autocapitalize: 'none', spellcheck: 'false', 'data-1p-ignore': true, 'data-lpignore': 'true', class: detail.secret ? 'secret-input' : '', value: detail.value }),
+    }))
+    // What a new one is, is chosen in the form; the name and the notes stay.
+    const kindPicker = h('select', { name: 'kind', 'aria-label': 'What to add', onchange: () => {
+      editing = null
+      edit(null, kindPicker.value, { name: name.value, notes: notes.value })
+    } }, Object.keys(KINDS).map((each) => h('option', { value: each, selected: each === kind }, each[0].toUpperCase() + each.slice(1))))
     const message = h('p.message', { role: 'status' })
     const showButton = h('button', { type: 'button', onclick: () => reveal(password.type === 'password') }, 'Show')
     const reveal = (on) => {
@@ -240,8 +274,8 @@ async function openVault(session) {
       password.value = generatePassword({ length: Number(length.value) || 20, upper: upper.checked, digits: digits.checked, symbols: symbols.checked })
       reveal(true)
     }
-    const typed = () => ({ name: name.value, username: username.value, password: password.value, url: url.value, totp: totp.value, notes: notes.value })
-    const before = JSON.stringify(typed())
+    const typed = () => ({ kind, name: name.value, username: username.value, password: password.value, url: url.value, totp: totp.value, notes: notes.value, details: details.map(({ key, input }) => ({ key, value: input.value })) })
+    const before = JSON.stringify({ ...typed(), name: vault.login(id)?.name ?? '', notes: vault.login(id)?.notes ?? '' })
     editing.changed = () => JSON.stringify(typed()) !== before
     // Writes what is in the form. `forced` is for when the form is about to
     // go without the user's say (the page closes, the site is signed out): then a
@@ -278,19 +312,22 @@ async function openVault(session) {
     renderBanner()
     body.replaceChildren(
       h('form.edit', { onsubmit, autocomplete: 'off', oninput: tellUnsent, onclick: tellUnsent },
-        h('h2', {}, login ? 'Edit login' : 'New login'),
+        h('h2', {}, `${openId ? 'Edit' : 'New'} ${kind}`),
+        openId ? null : h('label', {}, 'Type', kindPicker),
         h('label', {}, 'Name', name),
-        h('label', {}, 'Username', username),
-        h('label', {}, 'Password', h('span.with-button', {}, password, showButton)),
-        h('div.make', {}, h('button', { type: 'button', onclick: make }, 'Make one up'), h('label', {}, 'Length', length), upperRow, digitsRow, symbolsRow),
-        h('label', {}, 'Website', url),
-        h('label', {}, 'Key for one-time codes', totp, h('span.hint', {}, 'The key a site shows when you set up an authenticator app (next to the QR code), or an address that starts with otpauth://.')),
+        ...(isLogin ? [
+          h('label', {}, 'Username', username),
+          h('label', {}, 'Password', h('span.with-button', {}, password, showButton)),
+          h('div.make', {}, h('button', { type: 'button', onclick: make }, 'Make one up'), h('label', {}, 'Length', length), upperRow, digitsRow, symbolsRow),
+          h('label', {}, 'Website', url),
+          h('label', {}, 'Key for one-time codes', totp, h('span.hint', {}, 'The key a site shows when you set up an authenticator app (next to the QR code), or an address that starts with otpauth://.')),
+        ] : details.map(({ label, input }) => h('label', {}, label, input))),
         h('label', {}, 'Notes', notes),
         message,
         h('div.actions', {}, h('button', { type: 'button', onclick: cancel }, 'Cancel'), h('button.primary', { type: 'submit' }, 'Save')),
       ),
     )
-    ;(login ? password : name).focus()
+    ;(openId && isLogin ? password : name).focus()
   }
 
   /** Leaves the form; what was typed is kept, as an edit must never be lost. */
@@ -437,9 +474,9 @@ async function openVault(session) {
       picker,
       h('header.bar', {}, h('strong', {}, 'Settings'), h('span.spacer'), h('button', { type: 'button', onclick: close }, 'Close')),
       h('div.body', {},
-        h('div.option', {}, h('span', {}, h('strong', {}, 'Import logins'), h('span.hint', {}, 'From Bitwarden (.json or .csv, not encrypted), 1Password, Chrome, Firefox or Safari (.csv). Delete the file afterwards: it is not encrypted.'))),
+        h('div.option', {}, h('span', {}, h('strong', {}, 'Import logins'), h('span.hint', {}, 'From Bitwarden (.json or .csv, not encrypted), 1Password, Chrome, Firefox or Safari (.csv). Bitwarden’s .json brings its cards, identities and notes too. Delete the file afterwards: it is not encrypted.'))),
         h('button', { type: 'button', onclick: () => picker.click() }, 'Choose a file…'),
-        h('div.option', {}, h('span', {}, h('strong', {}, 'Export all logins'), h('span.hint', {}, 'A .csv file that other password managers can read. Every password is in it, readable by anyone who opens it.'))),
+        h('div.option', {}, h('span', {}, h('strong', {}, 'Export all logins'), h('span.hint', {}, 'A .csv file that other password managers can read. Every password is in it, readable by anyone who opens it. Cards and identities are written as notes.'))),
         h('button', { type: 'button', onclick: () => { close(); exportLogins() } }, 'Export…'),
         h('hr'),
         accountSetting(),
@@ -476,7 +513,7 @@ async function openVault(session) {
       read.free()
       close()
       renderList()
-      say(`${howMany(added)} imported. Delete the file now: it is not encrypted.`)
+      say(`${added} ${added === 1 ? 'item' : 'items'} imported. Delete the file now: it is not encrypted.`)
     } }, summary.action)
     content.replaceChildren(
       h('p', {}, summary.headline),

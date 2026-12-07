@@ -282,10 +282,47 @@ pub struct NoteVersion {
     pub what: String,
 }
 
-/// One login of the password vault.
+/// One line of a card or an identity in the vault.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct LoginDetail {
+    /// Which line it is: `number`, `firstName`.
+    pub key: String,
+    /// What to call it.
+    pub label: String,
+    pub value: String,
+    /// Hidden until asked for.
+    pub secret: bool,
+}
+
+impl From<vault::Detail> for LoginDetail {
+    fn from(detail: vault::Detail) -> LoginDetail {
+        LoginDetail { key: detail.key, label: detail.label, value: detail.value, secret: detail.secret }
+    }
+}
+
+impl From<LoginDetail> for vault::Detail {
+    fn from(detail: LoginDetail) -> vault::Detail {
+        vault::Detail { key: detail.key, label: detail.label, value: detail.value, secret: detail.secret }
+    }
+}
+
+/// The lines a new entry of the vault has, all empty: those of a `card` or
+/// an `identity`; none for a `login` or a `note`.
+#[uniffi::export]
+pub fn login_details(kind: String) -> Vec<LoginDetail> {
+    vault::details_of(&kind).into_iter().map(LoginDetail::from).collect()
+}
+
+/// One login of the password vault, or a card, an identity or a note kept with them.
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct Login {
     pub id: String,
+    /// What it is: `login`, `card`, `identity` or `note`.
+    pub kind: String,
+    /// What to show under the name in a list.
+    pub subtitle: String,
+    /// The lines of a card or an identity, the empty ones too.
+    pub details: Vec<LoginDetail>,
     /// What the user typed as the name; may be empty.
     pub name: String,
     /// What to show as the name.
@@ -316,6 +353,9 @@ impl From<vault::Login> for Login {
     fn from(login: vault::Login) -> Login {
         Login {
             id: login.id,
+            kind: login.kind,
+            subtitle: login.subtitle,
+            details: login.details.into_iter().map(LoginDetail::from).collect(),
             name: login.name,
             title: login.title,
             username: login.username,
@@ -539,6 +579,10 @@ pub struct ContactVersion {
 /// What a person fills in for a login.
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct TypedLogin {
+    /// `login`, `card`, `identity` or `note`; empty keeps what it is.
+    pub kind: String,
+    /// The lines of a card or an identity.
+    pub details: Vec<LoginDetail>,
     pub name: String,
     pub username: String,
     pub password: String,
@@ -550,6 +594,8 @@ pub struct TypedLogin {
 impl From<TypedLogin> for vault::Typed {
     fn from(typed: TypedLogin) -> vault::Typed {
         vault::Typed {
+            kind: typed.kind,
+            details: typed.details.into_iter().map(vault::Detail::from).collect(),
             name: typed.name,
             username: typed.username,
             password: typed.password,
@@ -1144,6 +1190,8 @@ impl Replica {
     /// change: the versions in between stay in the history.
     pub fn revert_login(&self, id: String, version: Login, now: i64) -> Result<()> {
         let typed = TypedLogin {
+            kind: version.kind,
+            details: version.details,
             name: version.name,
             username: version.username,
             password: version.password,
@@ -1541,6 +1589,8 @@ mod tests {
     fn logins_go_through_the_bindings() {
         let replica = Replica::new(crypto::encode(&[7; 32]), vec![]).unwrap();
         let typed = |password: &str, totp: &str| TypedLogin {
+            kind: String::new(),
+            details: vec![],
             name: "Bank".into(),
             username: "ann".into(),
             password: password.into(),
@@ -1558,6 +1608,18 @@ mod tests {
         replica.save_login(None, typed("two", ""), 3).unwrap();
         let reports = replica.login_reports();
         assert_eq!((reports[0].id.as_str(), reports[0].groups[0].logins.len()), ("duplicates", 2));
+
+        // A card: its lines are the core's to list, and come back filled in.
+        let mut details = login_details("card".into());
+        assert_eq!(details.len(), 6);
+        details[2].value = "4111111111111111".into();
+        let card = TypedLogin { kind: "card".into(), details, ..typed("", "") };
+        let card = replica.save_login(None, card, 3).unwrap();
+        let card = replica.login(card).unwrap();
+        assert_eq!((card.kind.as_str(), card.subtitle.as_str()), ("card", "•••• 1111"));
+        assert!(card.details[2].secret && login_details("note".into()).is_empty());
+        replica.trash_login(card.id, 4).unwrap();
+        assert_eq!(replica.empty_login_bin(4).unwrap(), 1);
 
         replica.trash_login(id, 4).unwrap();
         assert_eq!((replica.logins().len(), replica.login_bin().len()), (1, 1));

@@ -41,7 +41,7 @@ struct VaultSettingsView: View {
                 } header: {
                     Text("Other password managers")
                 } footer: {
-                    Text("To import, choose the unencrypted .json or .csv export of Bitwarden, or the .csv export of 1Password, Chrome, Firefox or Safari; delete that file afterwards. The export is a .csv file other password managers read.")
+                    Text("To import, choose the unencrypted .json or .csv export of Bitwarden, or the .csv export of 1Password, Chrome, Firefox or Safari; delete that file afterwards. Bitwarden’s .json brings its cards, identities and notes too. The export is a .csv file other password managers read; cards and identities are written in it as notes.")
                 }
                 Section {
                     NavigationLink {
@@ -86,7 +86,8 @@ struct VaultSettingsView: View {
             .alert(found?.summary.headline ?? "", isPresented: Binding(get: { found != nil }, set: { if !$0 { found = nil } }), presenting: found) { found in
                 if found.summary.fresh > 0 {
                     Button(found.summary.action) {
-                        finished("Imported \(count(vault.importLogins(found.file))).")
+                        let added = vault.importLogins(found.file)
+                        finished("Imported \(added) item\(added == 1 ? "" : "s").")
                     }
                 }
                 Button(found.summary.fresh > 0 ? "Cancel" : "OK", role: .cancel) {}

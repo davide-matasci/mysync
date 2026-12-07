@@ -4,6 +4,11 @@
 //! apps never see one and the vault never sees a note. What a login is, how a
 //! password is made up, what an authenticator would show and how another
 //! password manager's file is read are decided here, once.
+//!
+//! The vault also keeps payment cards, identities and notes. Each is stored
+//! as a login that says what it is (`type`), so the bin, the history and the
+//! sync treat it like any other; what it holds beside a name and notes is a
+//! list of [`Detail`]s that is written down here, for every app to show.
 
 use crate::crypto;
 use crate::import::Summary;
@@ -16,15 +21,105 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 const KIND: &str = "login";
+/// The field that says what an entry is, when it is not a login.
+const TYPE: &str = "type";
+pub const LOGIN: &str = "login";
+pub const CARD: &str = "card";
+pub const IDENTITY: &str = "identity";
+pub const NOTE: &str = "note";
+
+/// What a card holds: the field it is kept in, what to call it, and whether
+/// it is hidden until asked for.
+const CARD_LINES: &[(&str, &str, bool)] = &[
+    ("cardholder", "Cardholder", false),
+    ("brand", "Brand", false),
+    ("number", "Number", true),
+    ("expMonth", "Expiry month", false),
+    ("expYear", "Expiry year", false),
+    ("code", "Security code", true),
+];
+
+/// What an identity holds.
+const IDENTITY_LINES: &[(&str, &str, bool)] = &[
+    ("title", "Title", false),
+    ("firstName", "First name", false),
+    ("middleName", "Middle name", false),
+    ("lastName", "Last name", false),
+    ("identityUsername", "Username", false),
+    ("company", "Company", false),
+    ("email", "Email", false),
+    ("phone", "Phone", false),
+    ("address1", "Address", false),
+    ("address2", "Address, line 2", false),
+    ("address3", "Address, line 3", false),
+    ("city", "City", false),
+    ("state", "State or province", false),
+    ("postalCode", "Postal code", false),
+    ("country", "Country", false),
+    ("ssn", "Social security number", true),
+    ("passportNumber", "Passport number", true),
+    ("licenseNumber", "Licence number", true),
+];
+
+/// What an entry is, from what a file or an app calls it; anything unknown is a login.
+fn kind_of(text: &str) -> &'static str {
+    match text.trim().to_lowercase().as_str() {
+        "card" => CARD,
+        "identity" => IDENTITY,
+        "note" | "securenote" => NOTE,
+        _ => LOGIN,
+    }
+}
+
+fn lines_of(kind: &str) -> &'static [(&'static str, &'static str, bool)] {
+    match kind_of(kind) {
+        CARD => CARD_LINES,
+        IDENTITY => IDENTITY_LINES,
+        _ => &[],
+    }
+}
+
+/// One line of a card or an identity.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Detail {
+    /// Which line it is: `number`, `firstName`.
+    pub key: String,
+    /// What to call it.
+    pub label: String,
+    pub value: String,
+    /// Hidden until asked for, and never searched.
+    pub secret: bool,
+}
+
+/// The lines an entry of this kind has, all empty: what a form for a new one asks.
+/// A login and a note have none.
+pub fn details_of(kind: &str) -> Vec<Detail> {
+    lines_of(kind)
+        .iter()
+        .map(|(key, label, secret)| Detail {
+            key: (*key).into(),
+            label: (*label).into(),
+            value: String::new(),
+            secret: *secret,
+        })
+        .collect()
+}
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Login {
     pub id: String,
+    /// What it is: `login`, `card`, `identity` or `note`.
+    pub kind: String,
     /// What the user called it; may be empty.
     pub name: String,
     /// What to show as its name.
     pub title: String,
+    /// What to show under its name in a list: whose login it is, which card.
+    pub subtitle: String,
+    /// The lines of a card or an identity, the empty ones too; none for a login or a note.
+    pub details: Vec<Detail>,
     pub username: String,
     pub password: String,
     /// The address as typed.
@@ -77,14 +172,42 @@ impl Login {
         let url = string("url");
         let username = string("username");
         let host = host_of(&url);
-        let title = [name.trim(), host.as_str(), username.as_str()]
-            .into_iter()
-            .find(|text| !text.is_empty())
-            .unwrap_or("Untitled")
-            .to_string();
+        let kind = kind_of(&string(TYPE));
+        let mut details = details_of(kind);
+        for detail in &mut details {
+            detail.value = string(&detail.key);
+        }
+        let detail = |key: &str| details.iter().find(|d| d.key == key).map_or("", |d| d.value.as_str());
+        let joined = |parts: &[&str], with: &str| {
+            parts.iter().filter(|part| !part.is_empty()).copied().collect::<Vec<_>>().join(with)
+        };
+        let full_name = joined(&[detail("firstName"), detail("middleName"), detail("lastName")], " ");
+        // Enough of a card's number to tell it from another, and no more.
+        let digits: Vec<char> = detail("number").chars().filter(char::is_ascii_digit).collect();
+        let ending = if digits.len() > 4 {
+            format!("•••• {}", digits[digits.len() - 4..].iter().collect::<String>())
+        } else {
+            String::new()
+        };
+        let (named, subtitle) = match kind {
+            CARD => ([detail("brand"), detail("cardholder")], joined(&[detail("brand"), &ending], " ")),
+            IDENTITY => (
+                [full_name.as_str(), detail("email")],
+                if full_name.is_empty() { detail("email").into() } else { full_name.clone() },
+            ),
+            NOTE => (["", ""], String::new()),
+            _ => {
+                ([host.as_str(), username.as_str()], if username.is_empty() { host.clone() } else { username.clone() })
+            }
+        };
+        let title =
+            std::iter::once(name.trim()).chain(named).find(|text| !text.is_empty()).unwrap_or("Untitled").to_string();
         Login {
             id: id.into(),
+            kind: kind.into(),
             title,
+            subtitle,
+            details,
             link: link_of(&url),
             host,
             name,
@@ -107,22 +230,34 @@ impl Login {
 
     fn is_blank(&self) -> bool {
         [&self.name, &self.username, &self.password, &self.url, &self.totp, &self.notes]
-            .iter()
+            .into_iter()
+            .chain(self.details.iter().map(|detail| &detail.value))
             .all(|text| text.trim().is_empty())
     }
 
     /// Whether every word of a search is somewhere in the login. The password
     /// is not searched: typing part of one must not show which login has it.
     fn has(&self, words: &[String]) -> bool {
-        let all = format!("{}\n{}\n{}\n{}", self.name, self.username, self.url, self.notes).to_lowercase();
+        let mut all = format!("{}\n{}\n{}\n{}", self.name, self.username, self.url, self.notes);
+        // Nor is what a card or an identity hides.
+        for detail in self.details.iter().filter(|detail| !detail.secret) {
+            all.push('\n');
+            all.push_str(&detail.value);
+        }
+        let all = all.to_lowercase();
         words.iter().all(|word| all.contains(word))
     }
 }
 
-/// What a person fills in for a login.
+/// What a person fills in for a login, or for a card, an identity or a note.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
 #[serde(default)]
 pub struct Typed {
+    /// What it is: `login`, `card`, `identity` or `note`. Left empty, a new
+    /// entry is a login and one that is changed stays what it was.
+    pub kind: String,
+    /// The lines of a card or an identity; one that is left out stays as it was.
+    pub details: Vec<Detail>,
     pub name: String,
     pub username: String,
     pub password: String,
@@ -132,30 +267,48 @@ pub struct Typed {
 }
 
 impl Typed {
-    /// Tidied, as it is stored. The password stays exactly as typed.
-    fn fields(&self) -> Result<[(&'static str, String); 6]> {
+    /// Tidied, as an entry of `kind` is stored. The password stays exactly as typed.
+    fn fields(&self, kind: &str) -> Result<Vec<(&'static str, String)>> {
+        let mut fields = vec![("name", self.name.trim().into()), ("notes", self.notes.trim_end().into())];
+        if kind != LOGIN {
+            // What makes a login is not asked of a card: it stays as it is.
+            for (key, ..) in lines_of(kind) {
+                if let Some(detail) = self.details.iter().find(|detail| detail.key == *key) {
+                    fields.push((key, detail.value.trim().into()));
+                }
+            }
+            return Ok(fields);
+        }
         let totp = self.totp.trim();
         if !totp.is_empty() && Totp::parse(totp).is_none() {
             return Err(Error::Refused(
                 "the key for one-time codes cannot be read: it is letters and the digits 2 to 7, or an address that starts with otpauth://".into(),
             ));
         }
-        Ok([
-            ("name", self.name.trim().into()),
+        fields.extend([
             ("username", self.username.trim().into()),
             ("password", self.password.clone()),
             ("url", self.url.trim().into()),
             ("totp", totp.into()),
-            ("notes", self.notes.trim_end().into()),
-        ])
+        ]);
+        Ok(fields)
     }
 
-    /// What tells one login from another when a file is imported twice.
+    fn detail(&self, key: &str) -> &str {
+        self.details.iter().find(|detail| detail.key == key).map_or("", |detail| detail.value.trim())
+    }
+
+    /// What tells one entry from another when a file is imported twice.
     fn same_as(&self, login: &Login) -> bool {
-        self.name.trim() == login.name
+        kind_of(&self.kind) == login.kind
+            && self.name.trim() == login.name
             && self.username.trim() == login.username
             && self.password == login.password
             && self.url.trim() == login.url
+            // A card, an identity or a note is what is written in it.
+            && (login.kind == LOGIN
+                || (self.notes.trim_end() == login.notes
+                    && login.details.iter().all(|detail| self.detail(&detail.key) == detail.value)))
     }
 }
 
@@ -200,7 +353,18 @@ impl Replica {
             }
             None => Fields::new(),
         };
-        for (name, value) in typed.fields()? {
+        let kind = if typed.kind.trim().is_empty() {
+            kind_of(fields.get(TYPE).and_then(Value::as_str).unwrap_or_default())
+        } else {
+            kind_of(&typed.kind)
+        };
+        // A login is one that does not say what it is, as every login was before there were cards.
+        if kind == LOGIN {
+            fields.remove(TYPE);
+        } else {
+            fields.insert(TYPE.into(), kind.into());
+        }
+        for (name, value) in typed.fields(kind)? {
             fields.insert(name.into(), value.into());
         }
         match id {
@@ -273,15 +437,37 @@ impl Replica {
 
     /// What importing the file would do, in words.
     pub fn login_import_summary(&self, file: &LoginFile) -> Summary {
-        let fresh = self.fresh(file).len();
-        let logins = |n| count(n, "login", "logins");
+        let fresh = self.fresh(file);
+        let only_logins = |entries: &[&Typed]| entries.iter().all(|entry| kind_of(&entry.kind) == LOGIN);
+        let action = if fresh.is_empty() {
+            "Nothing new to import".into()
+        } else if only_logins(&fresh) {
+            format!("Import {}", count(fresh.len(), "login", "logins"))
+        } else {
+            format!("Import {}", count(fresh.len(), "item", "items"))
+        };
+        let fresh = fresh.len();
+        let of = |kind: &str| file.logins.iter().filter(|entry| kind_of(&entry.kind) == kind).count();
+        let mut kinds: Vec<String> = [
+            (of(LOGIN), "login", "logins"),
+            (of(CARD), "card", "cards"),
+            (of(IDENTITY), "identity", "identities"),
+            (of(NOTE), "note", "notes"),
+        ]
+        .into_iter()
+        .filter(|(n, ..)| *n > 0)
+        .map(|(n, one, many)| count(n, one, many))
+        .collect();
+        if kinds.is_empty() {
+            kinds.push(count(0, "login", "logins"));
+        }
         let known = file.logins.len() - fresh;
         let facts = [
             (known, format!("{} already here and will be left alone.", count(known, "is", "are"))),
             (
                 file.skipped,
                 format!(
-                    "{} not a login (a card, an identity, a note) and will be skipped.",
+                    "{} of a kind the vault does not keep (such as an SSH key) and will be skipped.",
                     count(file.skipped, "entry is", "entries are")
                 ),
             ),
@@ -294,10 +480,10 @@ impl Replica {
             ),
         ];
         Summary {
-            headline: format!("{} in this file.", logins(file.logins.len())),
+            headline: format!("{} in this file.", kinds.join(", ")),
             facts: facts.into_iter().filter(|(n, _)| *n > 0).map(|(_, fact)| fact).collect(),
             fresh,
-            action: if fresh > 0 { format!("Import {}", logins(fresh)) } else { "Nothing new to import".into() },
+            action,
         }
     }
 
@@ -314,17 +500,24 @@ impl Replica {
 
     /// Every login that is not in the bin as a CSV file, in the columns
     /// Bitwarden uses, which most password managers read. Nothing in it is encrypted.
+    /// Such a file has logins and notes only, so a card or an identity is
+    /// written as a note with its lines on top.
     pub fn export_logins_csv(&self) -> String {
         let mut file = String::from(
             "folder,favorite,type,name,notes,fields,reprompt,login_uri,login_username,login_password,login_totp\n",
         );
         for login in self.logins() {
+            let mut notes = String::new();
+            for detail in login.details.iter().filter(|detail| !detail.value.is_empty()) {
+                notes.push_str(&format!("{}: {}\n", detail.label, detail.value));
+            }
+            notes.push_str(&login.notes);
             let row = [
                 "",
                 "",
-                "login",
+                if login.kind == LOGIN { "login" } else { "note" },
                 &login.name,
-                &login.notes,
+                notes.trim_end(),
                 "",
                 "",
                 &login.url,
@@ -368,11 +561,21 @@ pub fn what_changed(deleted: bool, login: Option<&Login>, older: Option<Option<&
         ("password", &login.password, &older.password),
         ("website", &login.url, &older.url),
         ("one-time code key", &login.totp, &older.totp),
-        ("notes", &login.notes, &older.notes),
     ];
-    let mut parts: Vec<&str> = pairs.iter().filter(|(_, new, old)| new != old).map(|(name, ..)| *name).collect();
+    let mut parts: Vec<String> =
+        pairs.iter().filter(|(_, new, old)| new != old).map(|(name, ..)| (*name).to_string()).collect();
+    // The lines of a card or an identity, by what they are called; never what is in them.
+    for detail in &login.details {
+        let before = older.details.iter().find(|old| old.key == detail.key).map_or("", |old| old.value.as_str());
+        if detail.value != before {
+            parts.push(detail.label.to_lowercase());
+        }
+    }
+    if login.notes != older.notes {
+        parts.push("notes".into());
+    }
     if login.trashed_at.is_some() != older.trashed_at.is_some() {
-        parts.push(if login.trashed_at.is_some() { "put in the bin" } else { "taken out of the bin" });
+        parts.push(if login.trashed_at.is_some() { "put in the bin" } else { "taken out of the bin" }.into());
     }
     if parts.is_empty() {
         "No visible change".into()
@@ -575,11 +778,11 @@ pub fn totp_code(key: &str, now: i64) -> Option<Code> {
 
 // ---- Reading another password manager's file ----
 
-/// The logins of a file, read but not yet imported.
+/// The logins of a file, and its cards, identities and notes, read but not yet imported.
 #[derive(Debug, Default)]
 pub struct LoginFile {
     logins: Vec<Typed>,
-    /// Entries that are not logins.
+    /// Entries of a kind the vault does not keep.
     skipped: usize,
     /// Logins whose key for one-time codes could not be read.
     bad_keys: usize,
@@ -592,7 +795,8 @@ fn not_logins() -> Error {
 }
 
 /// Reads the file the user chose: Bitwarden's JSON, or a CSV with a line of
-/// column names as Bitwarden, 1Password and the browsers write it.
+/// column names as Bitwarden, 1Password and the browsers write it. Bitwarden's
+/// JSON has cards, identities and notes beside the logins; its CSV has notes.
 pub fn read_logins(file: &[u8]) -> Result<LoginFile> {
     let text = std::str::from_utf8(file).map_err(|_| not_logins())?;
     let text = text.trim_start_matches('\u{feff}');
@@ -620,30 +824,47 @@ fn read_bitwarden(text: &str) -> Result<LoginFile> {
     let mut file = LoginFile::default();
     for item in items {
         let string = |value: Option<&Value>| value.and_then(Value::as_str).unwrap_or_default().to_string();
-        let Some(login) = item.get("login").filter(|login| login.is_object()) else {
+        let part = |name: &str| item.get(name).filter(|part| part.is_object());
+        let mut notes = string(item.get("notes"));
+        let mut entry = Typed { name: string(item.get("name")), ..Typed::default() };
+        if let Some(login) = part("login") {
+            let mut addresses =
+                login.get("uris").and_then(Value::as_array).into_iter().flatten().map(|uri| string(uri.get("uri")));
+            entry.url = addresses.next().unwrap_or_default();
+            // A login has one address here; the others are kept in its notes.
+            for other in addresses.filter(|other| !other.is_empty()) {
+                notes = format!("{notes}\n{other}");
+            }
+            entry.username = string(login.get("username"));
+            entry.password = string(login.get("password"));
+            entry.totp = string(login.get("totp"));
+        } else if let Some((kind, part)) =
+            part("card").map(|card| (CARD, card)).or_else(|| part("identity").map(|identity| (IDENTITY, identity)))
+        {
+            entry.kind = kind.into();
+            entry.details = details_of(kind);
+            for detail in &mut entry.details {
+                // Bitwarden's names, where they are not the ones used here.
+                let theirs = match detail.key.as_str() {
+                    "cardholder" => "cardholderName",
+                    "identityUsername" => "username",
+                    key => key,
+                };
+                detail.value = string(part.get(theirs)).trim().into();
+            }
+        } else if item.get("type").and_then(Value::as_i64) == Some(2) || part("secureNote").is_some() {
+            entry.kind = NOTE.into();
+        } else {
+            // An SSH key, or whatever Bitwarden keeps next.
             file.skipped += 1;
             continue;
-        };
-        let mut addresses =
-            login.get("uris").and_then(Value::as_array).into_iter().flatten().map(|uri| string(uri.get("uri")));
-        let mut notes = string(item.get("notes"));
-        let url = addresses.next().unwrap_or_default();
-        // A login has one address here; the others are kept in its notes.
-        for other in addresses.filter(|other| !other.is_empty()) {
-            notes = format!("{notes}\n{other}");
         }
-        // So are the fields a person added by hand.
+        // The fields a person added by hand are kept in the notes too.
         for field in item.get("fields").and_then(Value::as_array).into_iter().flatten() {
             notes = format!("{notes}\n{}: {}", string(field.get("name")), string(field.get("value")));
         }
-        file.logins.push(Typed {
-            name: string(item.get("name")),
-            username: string(login.get("username")),
-            password: string(login.get("password")),
-            url,
-            totp: string(login.get("totp")),
-            notes: notes.trim().into(),
-        });
+        entry.notes = notes.trim().into();
+        file.logins.push(entry);
     }
     Ok(file)
 }
@@ -696,11 +917,23 @@ fn read_csv(text: &str) -> Result<LoginFile> {
     for row in rows {
         let cell = |at: Option<usize>| at.and_then(|at| row.get(at)).cloned().unwrap_or_default();
         // Bitwarden's file also lists secure notes; other files have no such column.
-        if kind.is_some() && !matches!(cell(kind).trim().to_lowercase().as_str(), "login" | "") {
+        let kind = cell(kind).trim().to_lowercase();
+        if matches!(kind.as_str(), "note" | "securenote") {
+            file.logins.push(Typed {
+                kind: NOTE.into(),
+                name: cell(name),
+                notes: cell(notes).trim().into(),
+                ..Typed::default()
+            });
+            continue;
+        }
+        if !matches!(kind.as_str(), "login" | "") {
             file.skipped += 1;
             continue;
         }
         file.logins.push(Typed {
+            kind: String::new(),
+            details: Vec::new(),
             name: cell(name),
             username: cell(username),
             password: cell(Some(password)),
@@ -863,7 +1096,7 @@ mod tests {
         let file = json!({ "encrypted": false, "items": [
             { "type": 1, "name": "Bank", "notes": "ask for Ann", "fields": [{ "name": "PIN", "value": "1234" }],
               "login": { "username": "ann", "password": "p,\"w", "totp": "GEZDGNBV", "uris": [{ "uri": "https://bank.example" }, { "uri": "https://old.bank.example" }] } },
-            { "type": 2, "name": "A secure note", "notes": "x" },
+            { "type": 5, "name": "An SSH key", "sshKey": { "privateKey": "x" } },
             { "type": 1, "name": "Odd key", "login": { "username": "u", "password": "p", "totp": "steam://x" } },
         ] });
         let file = read_logins(file.to_string().as_bytes()).unwrap();
@@ -908,6 +1141,108 @@ mod tests {
         };
         assert_eq!(plain(&other), plain(&replica));
         assert_eq!(replica.login_import_summary(&back).facts, ["2 are already here and will be left alone."]);
+    }
+
+    #[test]
+    fn bitwarden_cards_identities_and_notes_are_imported() {
+        let file = json!({ "encrypted": false, "items": [
+            { "type": 1, "name": "Bank", "login": { "username": "ann", "password": "pw", "uris": [] }, "card": null },
+            { "type": 2, "name": "Alarm", "notes": "The code is 4711", "secureNote": { "type": 0 },
+              "fields": [{ "name": "Panel", "value": "hall" }] },
+            { "type": 3, "name": "", "notes": "daily limit 500", "card": { "cardholderName": "Ann Lee", "brand": "Visa",
+              "number": "4111 1111 1111 1111", "expMonth": "4", "expYear": "2030", "code": "123" } },
+            { "type": 4, "name": "Me", "notes": null, "identity": { "title": "Dr", "firstName": "Ann", "middleName": null,
+              "lastName": "Lee", "address1": "1 Main St", "city": "Bern", "postalCode": "3000", "country": "CH",
+              "email": "ann@example.org", "phone": "+41 31 000", "ssn": "756.1234", "username": "annlee",
+              "passportNumber": "X123", "licenseNumber": null } },
+            { "type": 5, "name": "An SSH key", "sshKey": {} },
+        ] })
+        .to_string();
+        let file = read_logins(file.as_bytes()).unwrap();
+        let mut replica = replica();
+        let summary = replica.login_import_summary(&file);
+        assert_eq!(summary.headline, "1 login, 1 card, 1 identity, 1 note in this file.");
+        assert_eq!(
+            summary.facts,
+            ["1 entry is of a kind the vault does not keep (such as an SSH key) and will be skipped."]
+        );
+        assert_eq!(summary.action, "Import 4 items");
+        assert_eq!(replica.import_logins(&file, 1).unwrap(), 4);
+        // The same file again brings nothing.
+        assert_eq!(replica.login_import_summary(&file).action, "Nothing new to import");
+        assert_eq!(replica.import_logins(&file, 2).unwrap(), 0);
+
+        let all = replica.logins();
+        let said: Vec<_> = all.iter().map(|l| (l.kind.as_str(), l.title.as_str(), l.subtitle.as_str())).collect();
+        assert_eq!(
+            said,
+            [
+                ("note", "Alarm", ""),
+                ("login", "Bank", "ann"),
+                ("identity", "Me", "Ann Lee"),
+                ("card", "Visa", "Visa •••• 1111")
+            ]
+        );
+        let value = |login: &Login, key: &str| login.details.iter().find(|d| d.key == key).unwrap().value.clone();
+        let (note, identity, card) = (&all[0], &all[2], &all[3]);
+        assert_eq!(note.notes, "The code is 4711\nPanel: hall");
+        assert!(note.details.is_empty() && all[1].details.is_empty());
+        assert_eq!(
+            (value(card, "cardholder"), value(card, "number")),
+            ("Ann Lee".into(), "4111 1111 1111 1111".into())
+        );
+        assert_eq!(
+            (value(card, "expMonth"), value(card, "expYear"), value(card, "code")),
+            ("4".into(), "2030".into(), "123".into())
+        );
+        assert_eq!(card.notes, "daily limit 500");
+        assert_eq!((value(identity, "identityUsername"), value(identity, "ssn")), ("annlee".into(), "756.1234".into()));
+        assert_eq!((value(identity, "city"), value(identity, "middleName")), ("Bern".into(), String::new()));
+        assert!(card.details.iter().filter(|d| d.secret).map(|d| d.key.as_str()).eq(["number", "code"]));
+
+        // What is shown is searched; what is hidden is not.
+        assert_eq!(replica.find_logins("bern").len(), 1);
+        assert_eq!(replica.find_logins("visa ann").len(), 1);
+        assert_eq!(replica.find_logins("4111").len() + replica.find_logins("756").len(), 0);
+        // Only logins are looked through for the reports.
+        assert!(replica.login_reports()[0].groups.is_empty());
+
+        // A card is changed line by line: what is left out stays, and it stays a card.
+        let change = Typed {
+            name: "Everyday card".into(),
+            notes: card.notes.clone(),
+            details: vec![Detail { key: "code".into(), value: " 456 ".into(), ..Detail::default() }],
+            ..Typed::default()
+        };
+        replica.save_login(Some(&card.id), &change, 3).unwrap();
+        let changed = replica.login(&card.id).unwrap();
+        assert_eq!(
+            (changed.kind.as_str(), value(&changed, "code"), value(&changed, "brand")),
+            ("card", "456".into(), "Visa".into())
+        );
+        assert_eq!(what_changed(false, Some(&changed), Some(Some(card))), "Changed: name, security code");
+        // Going back to a version takes what the card was then, as the apps hand it over.
+        let version: Typed = serde_json::from_value(serde_json::to_value(card).unwrap()).unwrap();
+        replica.revert_login(&card.id, &version, 4).unwrap();
+        let back = replica.login(&card.id).unwrap();
+        assert_eq!((back.title.as_str(), value(&back, "code")), ("Visa", "123".into()));
+
+        // A CSV has logins and notes only: the rest goes out as notes that lose nothing.
+        let csv = replica.export_logins_csv();
+        assert!(csv.contains(",note,Me,\"Title: Dr\nFirst name: Ann\nLast name: Lee\n"));
+        assert!(csv.contains("Number: 4111 1111 1111 1111\n") && csv.contains("\ndaily limit 500\","));
+        let read = read_logins(csv.as_bytes()).unwrap();
+        assert_eq!(replica.login_import_summary(&read).headline, "1 login, 3 notes in this file.");
+        // The note that was a note is here already; a card as a note is not.
+        assert_eq!(replica.login_import_summary(&read).fresh, 2);
+
+        // An entry with nothing in it does not go to the bin.
+        let empty = replica.save_login(None, &Typed { kind: "identity".into(), ..Typed::default() }, 5).unwrap();
+        assert_eq!(replica.login(&empty).unwrap().title, "Untitled");
+        replica.trash_login(&empty, 6).unwrap();
+        assert!(replica.login(&empty).is_none());
+        replica.trash_login(&card.id, 6).unwrap();
+        assert_eq!(replica.login_bin().len(), 1);
     }
 
     #[test]

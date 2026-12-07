@@ -30,6 +30,7 @@ struct LoginView: View {
                         .listRowBackground(Color.orange.opacity(0.12))
                     }
                 }
+                if !login.username.isEmpty || !login.password.isEmpty || !login.totp.isEmpty {
                 Section {
                     if !login.username.isEmpty {
                         Field(label: "Username", value: login.username) { copied("Username", login.username) }
@@ -49,6 +50,16 @@ struct LoginView: View {
                         }
                     }
                     if !login.totp.isEmpty { OneTimeCodeRow(key: login.totp) { copied("Code", $0) } }
+                }
+                }
+                // The lines of a card or an identity that are filled in.
+                let details = login.details.filter { !$0.value.isEmpty }
+                if !details.isEmpty {
+                    Section {
+                        ForEach(details, id: \.key) { detail in
+                            DetailRow(detail: detail) { copied(detail.label, detail.value) }
+                        }
+                    }
                 }
                 if !login.url.isEmpty {
                     Section {
@@ -110,6 +121,28 @@ struct LoginView: View {
     private func copied(_ what: String, _ value: String) {
         copy(value)
         vault.say("\(what) copied. It leaves the clipboard in a minute.")
+    }
+}
+
+/// One line of a card or an identity; what is secret shows only when asked.
+private struct DetailRow: View {
+    let detail: LoginDetail
+    let copy: () -> Void
+    @State private var showing = false
+
+    var body: some View {
+        if detail.secret {
+            Field(label: detail.label, value: showing ? detail.value : String(repeating: "•", count: 10), monospaced: true) {
+                copy()
+            } extra: {
+                Button { showing.toggle() } label: {
+                    Image(systemName: showing ? "eye.slash" : "eye")
+                }
+                .accessibilityLabel("\(showing ? "Hide" : "Show") \(detail.label.lowercased())")
+            }
+        } else {
+            Field(label: detail.label, value: detail.value) { copy() }
+        }
     }
 }
 
@@ -261,6 +294,19 @@ private struct VersionView: View {
                 }
                 if !login.url.isEmpty { LabeledContent("Website", value: login.url) }
                 if !login.totp.isEmpty { LabeledContent("One-time codes", value: "Set up") }
+                ForEach(login.details.filter { !$0.value.isEmpty }, id: \.key) { detail in
+                    if detail.secret {
+                        LabeledContent(detail.label) {
+                            Text(showingPassword ? detail.value : String(repeating: "•", count: 10)).font(.body.monospaced())
+                            Button { showingPassword.toggle() } label: {
+                                Image(systemName: showingPassword ? "eye.slash" : "eye")
+                            }
+                            .buttonStyle(.borderless)
+                        }
+                    } else {
+                        LabeledContent(detail.label, value: detail.value)
+                    }
+                }
                 if !login.notes.isEmpty { Text(login.notes) }
             } else {
                 Text(version.deleted ? "The login was deleted here." : "This version cannot be read.")
