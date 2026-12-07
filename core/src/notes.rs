@@ -113,18 +113,80 @@ pub enum Field {
     Title,
     Content,
     Tag,
+    /// How many tags the note carries.
+    TagCount,
+    /// How many characters the note's title has; none when it is untitled.
+    TitleLength,
+}
+
+impl Field {
+    /// Whether the condition compares a number rather than looking for text.
+    fn counts(self) -> bool {
+        matches!(self, Field::TagCount | Field::TitleLength)
+    }
+}
+
+/// How a number of the note compares with the one in the condition.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Cmp {
+    Eq,
+    Lt,
+    Gt,
+    Le,
+    Ge,
+}
+
+impl Cmp {
+    fn holds(self, have: usize, wanted: usize) -> bool {
+        match self {
+            Cmp::Eq => have == wanted,
+            Cmp::Lt => have < wanted,
+            Cmp::Gt => have > wanted,
+            Cmp::Le => have <= wanted,
+            Cmp::Ge => have >= wanted,
+        }
+    }
+
+    fn sign(self) -> &'static str {
+        match self {
+            Cmp::Eq => "=",
+            Cmp::Lt => "<",
+            Cmp::Gt => ">",
+            Cmp::Le => "≤",
+            Cmp::Ge => "≥",
+        }
+    }
 }
 
 /// A search: a tree of conditions on a note's title, text and tags.
 ///
 /// Title and content match when they contain the value, whatever the case; a
-/// tag matches when the note carries exactly that tag. A condition without a
-/// value, and a group without any, is left out rather than matching nothing.
+/// tag matches when the note carries exactly that tag. The number of tags and
+/// the length of the title are compared (`cmp`) with the whole number in the
+/// value. A condition without a value (or, where a number is due, without
+/// one), and a group without any, is left out rather than matching nothing.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(tag = "kind", rename_all = "lowercase")]
 pub enum Query {
-    Group { op: Op, not: bool, items: Vec<Query> },
-    Cond { field: Field, not: bool, value: String },
+    Group {
+        op: Op,
+        not: bool,
+        items: Vec<Query>,
+    },
+    Cond {
+        field: Field,
+        /// Set on the conditions that compare a number, and only on those.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        cmp: Option<Cmp>,
+        not: bool,
+        value: String,
+    },
+}
+
+/// The whole number a counting condition names, if it names one.
+fn number(value: &str) -> Option<usize> {
+    value.trim().parse().ok()
 }
 
 impl Query {
@@ -146,16 +208,24 @@ impl Query {
                 not,
                 items: node.get("items")?.as_array()?.iter().filter_map(|item| Query::tidy(item, depth + 1)).collect(),
             }),
-            "cond" => Some(Query::Cond {
-                field: match node.get("field").and_then(Value::as_str) {
+            "cond" => {
+                let field = match node.get("field").and_then(Value::as_str) {
                     Some("title") => Field::Title,
                     Some("content") => Field::Content,
                     Some("tag") => Field::Tag,
+                    Some("tagcount") => Field::TagCount,
+                    Some("titlelength") => Field::TitleLength,
                     _ => Field::Any,
-                },
-                not,
-                value: node.get("value")?.as_str()?.into(),
-            }),
+                };
+                let cmp = field.counts().then(|| match node.get("cmp").and_then(Value::as_str) {
+                    Some("lt") => Cmp::Lt,
+                    Some("gt") => Cmp::Gt,
+                    Some("le") => Cmp::Le,
+                    Some("ge") => Cmp::Ge,
+                    _ => Cmp::Eq,
+                });
+                Some(Query::Cond { field, cmp, not, value: node.get("value")?.as_str()?.into() })
+            }
             _ => None,
         }
     }
@@ -164,6 +234,7 @@ impl Query {
     pub fn is_blank(&self) -> bool {
         match self {
             Query::Group { items, .. } => items.iter().all(Query::is_blank),
+            Query::Cond { field, value, .. } if field.counts() => number(value).is_none(),
             Query::Cond { value, .. } => value.trim().is_empty(),
         }
     }
@@ -180,12 +251,22 @@ impl Query {
                 parts.peek()?;
                 (if *op == Op::Or { parts.any(|part| part) } else { parts.all(|part| part) }, not)
             }
-            Query::Cond { field, not, value } => {
+            Query::Cond { field, cmp, not, value } if field.counts() => {
+                let wanted = number(value)?;
+                let have = match field {
+                    Field::TagCount => note.tags.len(),
+                    _ if note.untitled => 0,
+                    _ => note.title.chars().count(),
+                };
+                (cmp.unwrap_or(Cmp::Eq).holds(have, wanted), not)
+            }
+            Query::Cond { field, not, value, .. } => {
                 let value = value.trim().to_lowercase();
                 if value.is_empty() {
                     return None;
                 }
                 let found = match field {
+                    Field::TagCount | Field::TitleLength => return None,
                     Field::Tag => note.tags.contains(&clean_tag(&value)),
                     Field::Title => note.own_title.to_lowercase().contains(&value),
                     Field::Content => note.text.to_lowercase().contains(&value),
@@ -215,9 +296,12 @@ impl Query {
                 let text = parts.join(if *op == Op::Or { " OR " } else { " AND " });
                 (if parts.len() > 1 && (*not || !top) { format!("({text})") } else { text }, not)
             }
-            Query::Cond { field, not, value } => {
+            Query::Cond { field, cmp, not, value } => {
                 let value = value.trim();
+                let sign = cmp.unwrap_or(Cmp::Eq).sign();
                 let text = match field {
+                    Field::TagCount => format!("tags {sign} {value}"),
+                    Field::TitleLength => format!("title length {sign} {value}"),
                     Field::Any => format!("“{value}”"),
                     Field::Title => format!("title: “{value}”"),
                     Field::Content => format!("content: “{value}”"),
@@ -689,6 +773,45 @@ mod tests {
         assert!(blank.is_blank());
         assert_eq!(replica.matching(&blank).len(), 3);
         assert_eq!(blank.describe(), "");
+    }
+
+    #[test]
+    fn searches_count_tags_and_title_characters() {
+        let mut replica = replica();
+        let bare = add(&mut replica, "note", json!({ "title": " ", "text": "x" }), 1);
+        let short = add(&mut replica, "note", json!({ "title": " Più ", "text": "x", "tags": ["a"] }), 2);
+        let long = add(&mut replica, "note", json!({ "title": "Shopping list", "text": "x", "tags": ["a", "b"] }), 3);
+        let one = |field: &str, cmp: &str, value: &str| {
+            query(json!({ "kind": "group", "items": [{ "kind": "cond", "field": field, "cmp": cmp, "value": value }] }))
+        };
+
+        assert_eq!(replica.matching(&one("tagcount", "eq", "0")), std::slice::from_ref(&bare));
+        assert_eq!(replica.matching(&one("tagcount", "ge", " 1 ")), [long.clone(), short.clone()]);
+        assert_eq!(replica.matching(&one("tagcount", "gt", "1")), std::slice::from_ref(&long));
+        assert_eq!(replica.matching(&one("tagcount", "lt", "2")), [short.clone(), bare.clone()]);
+        // Characters, not bytes, and without the spaces around; an untitled note has none.
+        assert_eq!(replica.matching(&one("titlelength", "eq", "3")), std::slice::from_ref(&short));
+        assert_eq!(replica.matching(&one("titlelength", "le", "3")), [short.clone(), bare.clone()]);
+        assert_eq!(replica.matching(&one("titlelength", "nonsense", "0")), std::slice::from_ref(&bare));
+
+        let both = query(json!({ "kind": "group", "op": "and", "items": [
+            { "kind": "cond", "field": "tagcount", "cmp": "ge", "value": "1" },
+            { "kind": "cond", "field": "titlelength", "cmp": "gt", "not": true, "value": "10" },
+        ] }));
+        assert_eq!(replica.matching(&both), std::slice::from_ref(&short));
+        assert_eq!(both.describe(), "tags ≥ 1 AND NOT title length > 10");
+        assert_eq!(
+            serde_json::to_value(&both).unwrap()["items"][0],
+            json!({ "kind": "cond", "field": "tagcount", "cmp": "ge", "not": false, "value": "1" })
+        );
+
+        // Without a whole number the condition says nothing.
+        for value in ["", "many", "-1", "1.5"] {
+            let blank = one("tagcount", "gt", value);
+            assert!(blank.is_blank(), "{value}");
+            assert_eq!(replica.matching(&blank).len(), 3);
+            assert_eq!(blank.describe(), "");
+        }
     }
 
     #[test]

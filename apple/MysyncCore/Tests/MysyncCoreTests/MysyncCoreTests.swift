@@ -89,6 +89,10 @@ final class MysyncCoreTests: XCTestCase {
         XCTAssertEqual(views[0].count, 1)
         XCTAssertEqual(views[0].description, "tag: home")
         XCTAssertEqual(try restarted.matching(queryJson: views[0].queryJson ?? ""), [id])
+        // A search can count a note's tags and the characters of its title.
+        let counting = #"{"kind":"group","op":"and","items":[{"kind":"cond","field":"tagcount","cmp":"ge","value":"1"},{"kind":"cond","field":"titlelength","cmp":"lt","value":"1000"}]}"#
+        XCTAssertEqual(try restarted.matching(queryJson: counting), [id])
+        XCTAssertEqual(try describeQuery(queryJson: counting).description, "tags ≥ 1 AND title length < 1000")
 
         // The server kept both versions of the edited note.
         let session = Session(info: phone)
