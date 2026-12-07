@@ -75,24 +75,28 @@ struct SlashCommand {
     var after = ""
     var noteLink = false
     var table = false
+    /// The key that does the same from a hardware keyboard, with Command.
+    var key: String?
+    /// What is held with it besides Command.
+    var with: UIKeyModifierFlags = []
 
     static let all: [SlashCommand] = [
-        .init(label: "Heading 1", prefix: "# "),
-        .init(label: "Heading 2", prefix: "## "),
-        .init(label: "Heading 3", prefix: "### "),
-        .init(label: "Bold", before: "**", after: "**"),
-        .init(label: "Italic", before: "*", after: "*"),
-        .init(label: "Strikethrough", before: "~~", after: "~~"),
-        .init(label: "Bullet list", prefix: "- "),
-        .init(label: "Numbered list", prefix: "1. "),
-        .init(label: "Checklist", prefix: "- [ ] "),
-        .init(label: "Quote", prefix: "> "),
-        .init(label: "Link to a note", noteLink: true),
-        .init(label: "Web link", before: "[", sample: "text", after: "](https://)"),
-        .init(label: "Code", before: "`", after: "`"),
-        .init(label: "Code block", before: "```\n", after: "\n```"),
+        .init(label: "Heading 1", prefix: "# ", key: "1", with: .alternate),
+        .init(label: "Heading 2", prefix: "## ", key: "2", with: .alternate),
+        .init(label: "Heading 3", prefix: "### ", key: "3", with: .alternate),
+        .init(label: "Bold", before: "**", after: "**", key: "b"),
+        .init(label: "Italic", before: "*", after: "*", key: "i"),
+        .init(label: "Strikethrough", before: "~~", after: "~~", key: "x", with: .shift),
+        .init(label: "Bullet list", prefix: "- ", key: "u", with: .shift),
+        .init(label: "Numbered list", prefix: "1. ", key: "o", with: .shift),
+        .init(label: "Checklist", prefix: "- [ ] ", key: "l", with: .shift),
+        .init(label: "Quote", prefix: "> ", key: "b", with: .shift),
+        .init(label: "Link to a note", noteLink: true, key: "k", with: .shift),
+        .init(label: "Web link", before: "[", sample: "text", after: "](https://)", key: "k"),
+        .init(label: "Code", before: "`", after: "`", key: "c", with: .shift),
+        .init(label: "Code block", before: "```\n", after: "\n```", key: "c", with: .alternate),
         .init(label: "Divider", before: "---\n"),
-        .init(label: "Table", table: true),
+        .init(label: "Table", table: true, key: "t", with: .alternate),
     ]
 
     /// The heading, list or quote mark a line already starts with.
