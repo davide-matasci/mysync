@@ -14,7 +14,7 @@ shapes everything else: **an edit is never silently lost.**
 | `server/` | Rust. Accounts and an append-only store of encrypted items (SQLite), in one binary. Runs on your own machine. |
 | `app-web/` | The browser apps: thin JavaScript interfaces over `core`. Each app has its own folder: the notes, with a Markdown editor (CodeMirror), in `app-web/src/notes`, the password vault in `app-web/src/vault`, the tasks in `app-web/src/tasks`, the contacts in `app-web/src/contacts` and the account page in `app-web/src/account`; what they share (sign-in, storage, sync, the shell, the base styles) is directly in `app-web/src`. Static files, hosted anywhere (GitHub Pages, for one). |
 | `native/` | Rust. The core's interface for Swift, from which `scripts/build-apple.sh` makes the Swift package. |
-| `apple/` | The Swift package and the three iOS apps, notes, password vault and tasks; see `apple/README.md`. |
+| `apple/` | The Swift package and the four iOS apps, notes, password vault, tasks and contacts; see `apple/README.md`. |
 
 ## How it works
 
@@ -126,9 +126,10 @@ birthday, with or without its year, and notes. Numbers and addresses merge
 entry by entry: one added on each of two devices at once leaves both. It
 reads vCard files (`.vcf`, versions 2.1 to 4.0, as iPhone, Mac and Google
 export them) and writes vCard 3.0; importing the same file twice adds
-nothing. Photos are left out, as there are no attachments yet. There is no
-iOS app yet; the plan is one that also hands the contacts to the iPhone's
-own Contacts app, read-only, through a Contact Provider extension (iOS 18).
+nothing. Photos are left out, as there are no attachments yet. The iOS app
+**Mycontacts** is the same on a phone; the plan is for it to also hand the
+contacts to the iPhone's own Contacts app, read-only, through a Contact
+Provider extension (iOS 18).
 
 **Account page.** `account/` is the place to create an account, change its
 password, turn two-step sign-in on or off, sign out, and sign out every
@@ -173,4 +174,4 @@ still there and that all devices agree.
   others too.
 - Attachments, sharing between accounts.
 - A calendar.
-- Contacts on iOS, and photos of contacts.
+- Contacts in the iPhone's own Contacts app, and photos of contacts.
