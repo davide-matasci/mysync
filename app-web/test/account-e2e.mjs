@@ -245,6 +245,10 @@ try {
   const key = (await account.locator('.secret').innerText()).replace(/\s/g, '')
   const bits = [...key].map((c) => 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567'.indexOf(c).toString(2).padStart(5, '0')).join('')
   const secret = Buffer.from(bits.match(/.{8}/g).map((byte) => parseInt(byte, 2)))
+  // The three codes below are for the step before, this step and the next, which the server
+  // only takes while the clock is still in this 30 second step: start with most of one left.
+  const left = 30000 - (Date.now() % 30000)
+  if (left < 20000) await new Promise((done) => setTimeout(done, left + 500))
   const step = Math.floor(Date.now() / 30000)
   await picture(account, 'two-step')
   await account.getByLabel('Then enter the code the app shows').fill('000000')
