@@ -42,7 +42,7 @@ the contacts. All are SwiftUI,
 iOS 16 or later. The project file is written by hand (no generator): it names
 its folders, so a new Swift file needs no change to it.
 
-- `Sources/` is the notes app, `Vault/` the vault, `Tasks/` the tasks,
+- `Notes/` is the notes app, `Vault/` the vault, `Tasks/` the tasks,
   `Contacts/` the contacts.
 - `Shared/` is in all four: the replica on this device and its sync
   (`SyncedModel`, under each app's own model), the sign-in screen, the account screen (password,
@@ -77,6 +77,16 @@ All the apps open the same account screen from their settings: changing the
 password, two-step sign-in, signing out and signing the other devices out
 are there and nowhere else. Each
 app syncs once more when it leaves the screen.
+
+While an app is out of sight it syncs now and then by iOS's background
+refresh (`Shared/BackgroundSync.swift`): the system wakes it for a moment,
+at times of its own choosing, more often for an app that is opened often
+and less on a low battery. It does not while Background App Refresh is off
+in the iPhone's Settings, in Low Power Mode, after the app was swiped away
+in the app switcher, or after a restart before the iPhone is first unlocked.
+To try it from Xcode, pause the app and enter
+`e -l objc -- (void)[[BGTaskScheduler sharedScheduler] _simulateLaunchForTaskWithIdentifier:@"xyz.matasci.mysync.refresh"]`
+(the app's bundle identifier with `.refresh` after it).
 
 The vault has a lock of its own: it opens with Face ID, Touch ID or the
 device's passcode, and locks again when the app has been out of sight for a

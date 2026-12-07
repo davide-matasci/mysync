@@ -121,6 +121,8 @@ class SyncedModel: ObservableObject {
     /// once more first; it is on this device either way.
     func leave() {
         stop()
+        // And iOS is asked for a moment to sync in while the app is away.
+        BackgroundSync.schedule()
         guard unsent > 0 else { return }
         whileLeaving { [weak self] in await self?.sync() }
     }
@@ -135,7 +137,27 @@ class SyncedModel: ObservableObject {
         }
     }
 
-    private func sync() async {
+    /// iOS gave the app a moment while it is out of sight (BackgroundSync):
+    /// syncs until nothing more is to send or to fetch, the server cannot be
+    /// reached, or the moment is over. The time of it is written as after
+    /// any sync, and a layer hears of it in `refresh` and `synced`.
+    func syncInBackground() async {
+        // The ticker is for the front; opening the model started it.
+        stop()
+        repeat {
+            // One sync at a time: the ticker's last may still be on its way.
+            while syncing {
+                try? await Task.sleep(nanoseconds: 100_000_000)
+                if Task.isCancelled { return }
+            }
+            again = false
+            await sync(chained: false)
+        } while again && connection == .ok && !Task.isCancelled
+    }
+
+    /// `chained` syncs again by itself when there is more; without it the
+    /// caller does, on seeing `again`.
+    private func sync(chained: Bool = true) async {
         if syncing {
             again = true
             return
@@ -144,7 +166,7 @@ class SyncedModel: ObservableObject {
         let (replica, session, store) = (replica, session, store)
         do {
             // Sealing and opening records is work: not for the main thread.
-            let outcome = try await Task.detached {
+            let work = Task.detached {
                 let request = try session.syncRequest(replica: replica)
                 let answer = await send(request)
                 // After a failure nothing is lost: every change stays unsent.
@@ -152,7 +174,10 @@ class SyncedModel: ObservableObject {
                 let outcome = Result { try session.finishSync(replica: replica, response: answer) }
                 try store.save(replica)
                 return try outcome.get()
-            }.value
+            }
+            // Out of time in the background: the request is given up rather
+            // than waited for, which the core takes as the server not reached.
+            let outcome = try await withTaskCancellationHandler { try await work.value } onCancel: { work.cancel() }
             connection = .ok
             // More to send or to fetch, as after a large import or on a new device.
             if outcome.more { again = true } else { first = false }
@@ -176,7 +201,7 @@ class SyncedModel: ObservableObject {
             connection = .problem(error.localizedDescription)
         }
         syncing = false
-        if again {
+        if again, chained {
             again = false
             syncSoon(after: 0)
         }
@@ -191,6 +216,7 @@ class SyncedModel: ObservableObject {
         Task.detached { _ = await send(request) }
         store.erase()
         SyncTimes.clear()
+        BackgroundSync.cancel()
     }
 
     /// What the account holds is still on its way to this device for the

@@ -3,7 +3,7 @@ import SwiftUI
 
 @main
 struct MytasksApp: App {
-    @StateObject private var app = TasksApp()
+    @StateObject private var app = TasksApp.shared
     @Environment(\.scenePhase) private var phase
 
     var body: some Scene {
@@ -36,6 +36,10 @@ struct MytasksApp: App {
                 app.tasks?.stop()
             }
         }
+        // And now and then while it is out of sight, when iOS gives it a moment.
+        .backgroundTask(.appRefresh(BackgroundSync.id)) {
+            await TasksApp.shared.refreshInBackground()
+        }
     }
 }
 
@@ -43,6 +47,10 @@ struct MytasksApp: App {
 /// one the notes app and the vault use, kept in the Keychain all three share.
 @MainActor
 final class TasksApp: ObservableObject {
+    /// The one of this run of the app: the screens' and, when iOS wakes the
+    /// app out of sight, the background refresh's.
+    static let shared = TasksApp()
+
     @Published private(set) var tasks: TasksModel?
     /// Why the tasks of the remembered session could not be opened.
     @Published private(set) var problem = ""
@@ -99,6 +107,11 @@ final class TasksApp: ObservableObject {
         guard let kept, !kept.token.isEmpty else { return }
         (server, username) = (kept.server, kept.username)
         if (try? open(kept)) != nil { problem = "" }
+    }
+
+    /// iOS woke the app while it is out of sight: one sync.
+    func refreshInBackground() async {
+        await BackgroundSync.run(tasks)
     }
 
     private func open(_ info: SessionInfo) throws {

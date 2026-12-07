@@ -3,7 +3,7 @@ import SwiftUI
 
 @main
 struct MysyncApp: App {
-    @StateObject private var app = AppModel()
+    @StateObject private var app = AppModel.shared
     @Environment(\.scenePhase) private var phase
 
     var body: some Scene {
@@ -34,12 +34,20 @@ struct MysyncApp: App {
                 app.notes?.stop()
             }
         }
+        // And now and then while it is out of sight, when iOS gives it a moment.
+        .backgroundTask(.appRefresh(BackgroundSync.id)) {
+            await AppModel.shared.refreshInBackground()
+        }
     }
 }
 
 /// Which account this device is signed in to, if any.
 @MainActor
 final class AppModel: ObservableObject {
+    /// The one of this run of the app: the screens' and, when iOS wakes the
+    /// app out of sight, the background refresh's.
+    static let shared = AppModel()
+
     @Published private(set) var notes: NotesModel?
     /// Why the notes of the remembered session could not be opened.
     @Published private(set) var problem = ""
@@ -96,6 +104,11 @@ final class AppModel: ObservableObject {
         guard let kept, !kept.token.isEmpty else { return }
         (server, username) = (kept.server, kept.username)
         if (try? open(kept)) != nil { problem = "" }
+    }
+
+    /// iOS woke the app while it is out of sight: one sync.
+    func refreshInBackground() async {
+        await BackgroundSync.run(notes)
     }
 
     private func open(_ info: SessionInfo) throws {

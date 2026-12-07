@@ -3,7 +3,7 @@ import SwiftUI
 
 @main
 struct MycontactsApp: App {
-    @StateObject private var app = ContactsApp()
+    @StateObject private var app = ContactsApp.shared
     @Environment(\.scenePhase) private var phase
 
     var body: some Scene {
@@ -34,6 +34,10 @@ struct MycontactsApp: App {
                 app.contacts?.stop()
             }
         }
+        // And now and then while it is out of sight, when iOS gives it a moment.
+        .backgroundTask(.appRefresh(BackgroundSync.id)) {
+            await ContactsApp.shared.refreshInBackground()
+        }
     }
 }
 
@@ -41,6 +45,10 @@ struct MycontactsApp: App {
 /// one the other mysync apps use, kept in the Keychain they all share.
 @MainActor
 final class ContactsApp: ObservableObject {
+    /// The one of this run of the app: the screens' and, when iOS wakes the
+    /// app out of sight, the background refresh's.
+    static let shared = ContactsApp()
+
     @Published private(set) var contacts: ContactsModel?
     /// Why the contacts of the remembered session could not be opened.
     @Published private(set) var problem = ""
@@ -99,6 +107,14 @@ final class ContactsApp: ObservableObject {
         guard let kept, !kept.token.isEmpty else { return }
         (server, username) = (kept.server, kept.username)
         if (try? open(kept)) != nil { problem = "" }
+    }
+
+    /// iOS woke the app while it is out of sight: one sync. What it changed
+    /// the iPhone's own Contacts app is told before the moment is over.
+    func refreshInBackground() async {
+        let before = contacts?.contacts
+        await BackgroundSync.run(contacts)
+        if let now = contacts?.contacts, now != before { await SystemContacts.lookAgain() }
     }
 
     private func open(_ info: SessionInfo) throws {
