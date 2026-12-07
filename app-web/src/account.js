@@ -44,10 +44,13 @@ export async function changePassword(link, currentPassword, newPassword) {
   core(() => check(answer))
 }
 
-/** Whether two-step sign-in is on for the account. */
-export async function twoStepOn(link) {
+/**
+ * What the server says of the account: whether two-step sign-in is on, and
+ * how many items it holds (undefined from a server too old to say).
+ */
+export async function accountState(link) {
   const answer = await send(link.account_request())
-  return core(() => link.two_step_on(answer))
+  return core(() => ({ twoStep: link.two_step_on(answer), items: link.stored_items(answer) }))
 }
 
 /** Starts turning two-step sign-in on: `{ secret, uri }` for the authenticator app. */

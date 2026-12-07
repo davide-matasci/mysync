@@ -3,7 +3,7 @@
 // sign-in is the site's: signed in here is signed in to the apps.
 
 import init, { Session } from '../core/mysync_core.js'
-import { createAccount, maySignOut, signIn, signOut, signOutOthers, signedOutByServer, twoStepOn } from '../account.js'
+import { accountState, createAccount, maySignOut, signIn, signOut, signOutOthers, signedOutByServer } from '../account.js'
 import { passwordForm, signInForm, twoStepForm } from '../account-forms.js'
 import { h } from '../dom.js'
 import { appMenu } from '../menu.js'
@@ -67,7 +67,20 @@ async function showAccount(session, notice = '') {
     return h('span', {}, h('a', { href: `../${page}/` }, name), at ? `: synced ${syncedWhen(at)}` : ': not synced yet')
   }))
   showSynced()
-  watchSynced(showSynced)
+
+  // Everything the account keeps on the server, counted there: it cannot
+  // tell a note from a login, so one number for all the apps.
+  const stored = h('span.hint', {}, 'Checking…')
+  const setStored = (items) => {
+    stored.textContent = items === undefined ? 'This server does not say how many items it holds.'
+      : `${items.toLocaleString()} ${items === 1 ? 'item' : 'items'}: your notes, passwords, tasks and contacts together.`
+  }
+
+  // An app that has just synced may have added to the count.
+  watchSynced(() => {
+    showSynced()
+    accountState(link).then((state) => setStored(state.items), () => {})
+  })
 
   const othersButton = h('button', { type: 'button' }, 'Sign them out')
   othersButton.onclick = async () => {
@@ -95,6 +108,7 @@ async function showAccount(session, notice = '') {
     ),
     h('section', {}, h('span', {}, h('strong', {}, 'Two-step sign-in'), twoStepState), twoStepButton),
     h('section', {}, h('span', {}, h('strong', {}, 'This browser'), synced)),
+    h('section', {}, h('span', {}, h('strong', {}, 'On the server'), stored)),
     h('section', {},
       h('span', {}, h('strong', {}, 'Other devices'), h('span.hint', {}, 'For a phone that is lost or a browser left signed in: ends every sign-in but this one. If someone may know your password, change it instead.')),
       othersButton,
@@ -107,13 +121,16 @@ async function showAccount(session, notice = '') {
   )
   show(page)
   try {
-    setTwoStep(await twoStepOn(link))
+    const state = await accountState(link)
+    setTwoStep(state.twoStep)
+    setStored(state.items)
   } catch (error) {
     if (error?.status === 401) {
       signedOutByServer(session)
       return leave('You were signed out. Sign in again.')
     }
     twoStepState.textContent = error?.message || String(error)
+    stored.textContent = 'Cannot be checked right now.'
   }
 }
 

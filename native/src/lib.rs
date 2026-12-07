@@ -1455,6 +1455,12 @@ impl Session {
         Ok(self.0.two_step_on(&response.into())?)
     }
 
+    /// How many items the account holds on the server, from the answer to
+    /// [`Session::account_request`]. None from a server too old to say.
+    pub fn stored_items(&self, response: Response) -> Result<Option<u64>> {
+        Ok(self.0.stored_items(&response.into())?)
+    }
+
     pub fn two_step_setup_request(&self) -> Result<Request> {
         Ok(self.0.two_step_setup_request()?.into())
     }
