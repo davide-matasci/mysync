@@ -326,3 +326,38 @@ dialog.settings a { color: var(--accent); }
 .editor .cm-line.cm-table-rule { color: var(--muted); }
 .editor .cm-table-pad { display: inline-block; }
 .editor .cm-table-pipe { color: var(--line); font-weight: 400; }
+
+/*
+ * The top edge of the app installed on the home screen of an iPhone or iPad.
+ * Since iOS 26 the system blurs what is under the status bar, unless it finds
+ * an opaque bar there: a fixed or sticky box, nearly as wide as the screen,
+ * under the middle of the top edge. Then it fills the status bar with that
+ * bar's colour instead. .edge is that bar: a thin band of the colour the page
+ * shows at the top, with the page starting below it.
+ */
+.edge { display: none; }
+@supports (-webkit-touch-callout: none) {
+  @media (display-mode: standalone) {
+    :root { --edge: 12px; }
+    body { padding-top: var(--edge); }
+    #app { height: calc(100dvh - var(--edge)); }
+    .edge {
+      display: grid;
+      position: fixed;
+      top: 0;
+      left: 0;
+      right: 0;
+      z-index: 20;
+      height: var(--edge);
+      background-color: var(--bg);
+      pointer-events: none;
+    }
+    /* Beside each other, the list and the open item: the band takes the colour of each. */
+    body:has(.shell) .edge { grid-template-columns: minmax(15rem, 20rem) minmax(0, 1fr); }
+    body:has(.shell) .edge::before { content: ''; background-color: var(--panel); border-right: 1px solid var(--line); }
+  }
+  @media (display-mode: standalone) and (max-width: 720px) {
+    body:has(.shell) .edge::before { content: none; }
+    body:has(.shell[data-open='list']) .edge { background-color: var(--panel); }
+  }
+}
