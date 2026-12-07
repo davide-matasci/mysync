@@ -522,7 +522,7 @@ impl Replica {
     }
 
     /// Writes a contact, a new one when `id` is empty; `typed_json` is
-    /// `{ given, family, nickname, company, job, phones, emails, websites,
+    /// `{ given, family, middle, nickname, company, job, phones, emails, websites,
     /// addresses, birthday, notes }`. Says which contact it is.
     pub fn save_contact(&mut self, id: &str, typed_json: &str, now: f64) -> JsResult<String> {
         let typed: contacts::Typed = serde_json::from_str(typed_json)?;

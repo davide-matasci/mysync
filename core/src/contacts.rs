@@ -69,6 +69,8 @@ pub struct Contact {
     pub id: String,
     pub given: String,
     pub family: String,
+    /// Other given names, written between the two.
+    pub middle: String,
     pub nickname: String,
     pub company: String,
     pub job: String,
@@ -153,6 +155,7 @@ impl Contact {
             id: id.into(),
             given: string("given"),
             family: string("family"),
+            middle: string("middle"),
             nickname: string("nickname"),
             company: string("company"),
             job: string("job"),
@@ -182,6 +185,7 @@ impl Contact {
         Typed {
             given: self.given.clone(),
             family: self.family.clone(),
+            middle: self.middle.clone(),
             nickname: self.nickname.clone(),
             company: self.company.clone(),
             job: self.job.clone(),
@@ -197,7 +201,8 @@ impl Contact {
     /// Whether every word of a search is somewhere in the contact. A number
     /// is found however it is spaced.
     fn has(&self, words: &[String]) -> bool {
-        let mut all = vec![&self.given, &self.family, &self.nickname, &self.company, &self.job, &self.notes];
+        let mut all =
+            vec![&self.given, &self.middle, &self.family, &self.nickname, &self.company, &self.job, &self.notes];
         for entry in self.phones.iter().chain(&self.emails).chain(&self.websites) {
             all.push(&entry.value);
         }
@@ -220,7 +225,7 @@ fn digits_of(text: &str) -> String {
 
 /// What a contact is called.
 fn title_of(typed: &Typed) -> String {
-    let name = one_line(&format!("{} {}", typed.given, typed.family));
+    let name = one_line(&format!("{} {} {}", typed.given, typed.middle, typed.family));
     let first = |entries: &[Labelled]| entries.first().map(|entry| entry.value.clone()).unwrap_or_default();
     [name, typed.company.clone(), typed.nickname.clone(), first(&typed.emails), first(&typed.phones)]
         .into_iter()
@@ -234,6 +239,8 @@ fn title_of(typed: &Typed) -> String {
 pub struct Typed {
     pub given: String,
     pub family: String,
+    /// Other given names, written between the two.
+    pub middle: String,
     pub nickname: String,
     pub company: String,
     pub job: String,
@@ -268,6 +275,7 @@ impl Typed {
         let tidy = Typed {
             given: one_line(&self.given),
             family: one_line(&self.family),
+            middle: one_line(&self.middle),
             nickname: one_line(&self.nickname),
             company: one_line(&self.company),
             job: one_line(&self.job),
@@ -294,6 +302,7 @@ impl Typed {
         let strings = [
             ("given", &self.given),
             ("family", &self.family),
+            ("middle", &self.middle),
             ("nickname", &self.nickname),
             ("company", &self.company),
             ("job", &self.job),
@@ -481,7 +490,7 @@ pub fn what_changed(deleted: bool, contact: Option<&Contact>, older: Option<Opti
     };
     let (new, old) = (contact.typed(), older.typed());
     let pairs = [
-        ("name", (&new.given, &new.family) != (&old.given, &old.family)),
+        ("name", (&new.given, &new.middle, &new.family) != (&old.given, &old.middle, &old.family)),
         ("nickname", new.nickname != old.nickname),
         ("company", new.company != old.company),
         ("job title", new.job != old.job),
@@ -697,7 +706,8 @@ fn contact_of(card: &[Property]) -> (Option<Typed>, bool) {
         match property.name.as_str() {
             "N" => {
                 // Family; given; other given names; what goes before; what comes after.
-                typed.given = one_line(&format!("{} {} {}", part(3), part(1), part(2)));
+                typed.given = one_line(&format!("{} {}", part(3), part(1)));
+                typed.middle = part(2);
                 typed.family = one_line(&format!("{} {}", part(0), part(4)));
             }
             "FN" => full_name = property.text(),
@@ -809,7 +819,7 @@ fn types_of(label: &str, phone: bool) -> Option<&'static str> {
 /// A contact as a card.
 fn vcard(contact: &Contact) -> String {
     let mut lines: Vec<String> = vec!["BEGIN:VCARD".into(), "VERSION:3.0".into()];
-    lines.push(format!("N:{};{};;;", escaped(&contact.family), escaped(&contact.given)));
+    lines.push(format!("N:{};{};{};;", escaped(&contact.family), escaped(&contact.given), escaped(&contact.middle)));
     lines.push(format!("FN:{}", escaped(&contact.title)));
     let singles = [("NICKNAME", &contact.nickname), ("ORG", &contact.company), ("TITLE", &contact.job)];
     for (name, value) in singles {
@@ -1077,7 +1087,10 @@ mod tests {
         let file = read_vcards(APPLE.as_bytes()).unwrap();
         assert_eq!((file.contacts.len(), file.empty, file.photos), (2, 1, 1));
         let ada = &file.contacts[0];
-        assert_eq!((ada.given.as_str(), ada.family.as_str()), ("Countess Ada King", "Lovelace"));
+        assert_eq!(
+            (ada.given.as_str(), ada.middle.as_str(), ada.family.as_str()),
+            ("Countess Ada", "King", "Lovelace")
+        );
         assert_eq!(
             (ada.nickname.as_str(), ada.company.as_str(), ada.job.as_str()),
             ("AAL", "Analytical Engines", "Mathematician")
@@ -1155,7 +1168,7 @@ mod tests {
         replica.trash_contact(&gone, 4).unwrap();
         let exported = replica.export_contacts_vcf();
         assert!(exported.starts_with(
-            "BEGIN:VCARD\r\nVERSION:3.0\r\nN:Lovelace;Countess Ada King;;;\r\nFN:Countess Ada King Lovelace\r\n"
+            "BEGIN:VCARD\r\nVERSION:3.0\r\nN:Lovelace;Countess Ada;King;;\r\nFN:Countess Ada King Lovelace\r\n"
         ));
         assert!(exported.contains("\r\nTEL;TYPE=CELL:+41 79 123 45 67\r\nTEL;TYPE=HOME,FAX:044 555\r\nitem1.TEL:044 777\r\nitem1.X-ABLabel:Boat\r\n"));
         assert!(exported.contains("\r\nADR;TYPE=HOME:;;1 Main St\\nFlat 2;London;;W1;United Kingdom\r\n"));

@@ -412,6 +412,7 @@ fn labelled(entries: Vec<ContactEntry>) -> Vec<contacts::Labelled> {
 pub struct TypedContact {
     pub given: String,
     pub family: String,
+    pub middle: String,
     pub nickname: String,
     pub company: String,
     pub job: String,
@@ -429,6 +430,7 @@ impl From<TypedContact> for contacts::Typed {
         contacts::Typed {
             given: typed.given,
             family: typed.family,
+            middle: typed.middle,
             nickname: typed.nickname,
             company: typed.company,
             job: typed.job,
@@ -458,6 +460,7 @@ impl From<contacts::Typed> for TypedContact {
         TypedContact {
             given: typed.given,
             family: typed.family,
+            middle: typed.middle,
             nickname: typed.nickname,
             company: typed.company,
             job: typed.job,

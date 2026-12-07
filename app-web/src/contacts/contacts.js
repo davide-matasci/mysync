@@ -25,7 +25,7 @@ export class Contacts extends Synced {
 
   /**
    * Writes a contact, a new one without `id`; `typed` is `{ given, family,
-   * nickname, company, job, phones, emails, websites, addresses, birthday,
+   * middle, nickname, company, job, phones, emails, websites, addresses, birthday,
    * notes }`. Says which contact it is.
    */
   saveContact(id, typed) {

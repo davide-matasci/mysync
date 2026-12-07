@@ -130,7 +130,13 @@ try {
   await field(a.page, 'given').fill('Ada')
   await field(a.page, 'family').fill('Lovelace')
   await field(a.page, 'company').fill('Analytical Engines')
+  await field(a.page, 'middle').fill('King')
+  // No number and no email address are asked for until one is added.
+  assert.equal(await a.page.locator('.many[data-name=phones] .entry, .many[data-name=emails] .entry').count(), 0)
+  await a.page.getByRole('button', { name: 'Add phone number' }).click()
+  await entry(a.page, 'phones').getByLabel('What this phone number is').fill('mobile')
   await entry(a.page, 'phones').getByLabel('Phone number', { exact: true }).fill('+41 79 123 45 67')
+  await a.page.getByRole('button', { name: 'Add email address' }).click()
   await entry(a.page, 'emails').getByLabel('What this email address is').fill('work')
   await entry(a.page, 'emails').getByLabel('Email address', { exact: true }).fill('ada@example.org')
   await a.page.getByRole('button', { name: 'Add address' }).click()
@@ -143,8 +149,8 @@ try {
   await shot(a.page, '2-edit')
   await field(a.page, 'birthday').fill('1815-12-10')
   await save(a.page)
-  await a.page.locator('.contact h2', { hasText: 'Ada Lovelace' }).waitFor()
-  assert.deepEqual(await titles(a.page), ['Ada Lovelace'])
+  await a.page.locator('.contact h2', { hasText: 'Ada King Lovelace' }).waitFor()
+  assert.deepEqual(await titles(a.page), ['Ada King Lovelace'])
   const shown = await a.page.locator('.contact .rows').innerText()
   for (const text of ['Analytical Engines', '+41 79 123 45 67', 'ada@example.org', '1 Main St\nFlat 2\nW1 London', '10 December 1815']) {
     assert.ok(shown.includes(text), `the contact shows ${text}`)
@@ -164,7 +170,7 @@ try {
   // A second device adds a number while the first adds another: both are kept.
   const b = await device('B', contactsOrigin)
   await signIn(b.page)
-  await b.page.locator('.notes .title', { hasText: 'Ada Lovelace' }).click()
+  await b.page.locator('.notes .title', { hasText: 'Ada King Lovelace' }).click()
   await b.page.getByRole('button', { name: 'Edit', exact: true }).click()
   await b.page.getByRole('button', { name: 'Add phone number' }).click()
   await entry(b.page, 'phones', 1).getByLabel('What this phone number is').fill('work')
@@ -181,7 +187,7 @@ try {
   for (const page of [a.page, b.page]) {
     await eventually(async () => assert.deepEqual((await all(page))[0].phones.map((phone) => phone.label).sort(), ['home', 'mobile', 'work']), 'both numbers are on both devices')
   }
-  assert.deepEqual(await titles(a.page), ['Ada Lovelace'])
+  assert.deepEqual(await titles(a.page), ['Ada King Lovelace'])
 
   // The history says what changed, and gives an earlier version back.
   await a.page.getByRole('button', { name: 'History' }).click()
@@ -195,9 +201,9 @@ try {
   await a.page.getByRole('button', { name: 'Delete', exact: true }).click()
   await a.page.getByText('No contacts yet.').waitFor()
   await a.page.getByRole('button', { name: 'Bin (1)' }).click()
-  await a.page.locator('.notes .title', { hasText: 'Ada Lovelace' }).click()
+  await a.page.locator('.notes .title', { hasText: 'Ada King Lovelace' }).click()
   await a.page.getByRole('button', { name: 'Restore', exact: true }).click()
-  assert.deepEqual(await titles(a.page), ['Ada Lovelace'])
+  assert.deepEqual(await titles(a.page), ['Ada King Lovelace'])
 
   // An address book's file comes in once, however often it is chosen.
   const vcf = 'BEGIN:VCARD\r\nVERSION:3.0\r\nN:Hopper;Grace;;;\r\nFN:Grace Hopper\r\nTEL;type=CELL:+1 555 0100\r\nitem1.EMAIL;type=INTERNET:grace@example.org\r\nitem1.X-ABLabel:Navy\r\nBDAY;X-APPLE-OMIT-YEAR=1604:1604-12-09\r\nPHOTO;ENCODING=b;TYPE=JPEG:/9j/4AAQ\r\nEND:VCARD\r\nBEGIN:VCARD\r\nVERSION:3.0\r\nN:;;;;\r\nORG:Zeta Ltd;\r\nTEL;type=MAIN:0800 1\r\nEND:VCARD\r\n'
@@ -211,7 +217,7 @@ try {
     if (await go.isEnabled()) await go.click()
     else await a.page.getByRole('button', { name: 'Close' }).click()
   }
-  assert.deepEqual(await titles(a.page), ['Ada Lovelace', 'Grace Hopper', 'Zeta Ltd'])
+  assert.deepEqual(await titles(a.page), ['Ada King Lovelace', 'Grace Hopper', 'Zeta Ltd'])
   await a.page.getByLabel('Search contacts').fill('5550100')
   assert.deepEqual(await titles(a.page), ['Grace Hopper'])
   await a.page.locator('.notes .title', { hasText: 'Grace Hopper' }).click()
@@ -228,7 +234,7 @@ try {
   assert.match(download.suggestedFilename(), /^mycontacts-\d{4}-\d\d-\d\d\.vcf$/)
   const exported = readFileSync(await download.path(), 'utf8')
   assert.equal(exported.match(/BEGIN:VCARD/g).length, 3)
-  assert.ok(exported.includes('N:Lovelace;Ada;;;\r\n') && exported.includes('TEL;TYPE=CELL:+1 555 0100\r\n') && exported.includes('item1.X-ABLabel:Navy\r\n'), 'the export has the contacts')
+  assert.ok(exported.includes('N:Lovelace;Ada;King;;\r\n') && exported.includes('TEL;TYPE=CELL:+1 555 0100\r\n') && exported.includes('item1.X-ABLabel:Navy\r\n'), 'the export has the contacts')
   await saved(a.page)
 
   // With no connection the contacts still open and take a new one.
@@ -237,7 +243,7 @@ try {
   webDown = true
   await a.context.setOffline(true)
   await a.page.reload()
-  await a.page.locator('.notes .title', { hasText: 'Ada Lovelace' }).waitFor()
+  await a.page.locator('.notes .title', { hasText: 'Ada King Lovelace' }).waitFor()
   await a.page.getByRole('button', { name: 'New contact' }).first().click()
   await field(a.page, 'given').fill('Made offline')
   await save(a.page)
@@ -253,7 +259,7 @@ try {
     await a.page.setViewportSize({ width: 390, height: 760 })
     await a.page.getByRole('button', { name: 'Back to the list' }).click()
     await shot(a.page, '6-phone-list')
-    await a.page.locator('.notes .title', { hasText: 'Ada Lovelace' }).click()
+    await a.page.locator('.notes .title', { hasText: 'Ada King Lovelace' }).click()
     await shot(a.page, '7-phone-contact')
     await a.page.getByRole('button', { name: 'Edit', exact: true }).click()
     await shot(a.page, '8-phone-edit')
