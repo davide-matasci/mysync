@@ -20,10 +20,16 @@ concurrency:
 jobs:
   swift:
     name: Swift
-    runs-on: macos-15
+    # The same image and Xcode as the TestFlight upload (testflight.yml), so
+    # that what passes here is what gets uploaded.
+    runs-on: xcode-27
     timeout-minutes: 40
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
     steps:
       - uses: actions/checkout@v7
+      - name: Xcode version
+        run: xcodebuild -version || { ls -d /Applications/Xcode*.app; exit 1; }
       - run: rustup toolchain install stable --profile minimal && rustup default stable
       - uses: Swatinem/rust-cache@v2
 
