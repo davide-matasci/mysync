@@ -40,14 +40,17 @@ MYSYNC_TEST_SERVER=http://127.0.0.1:3199 swift test
 **Myvault**, the password vault, **Mytasks**, the tasks, and **Mycontacts**,
 the contacts. All are SwiftUI,
 iOS 16 or later. The project file is written by hand (no generator): it names
-five folders, so a new Swift file needs no change to it.
+its folders, so a new Swift file needs no change to it.
 
 - `Sources/` is the notes app, `Vault/` the vault, `Tasks/` the tasks,
   `Contacts/` the contacts.
 - `Shared/` is in all four: the replica on this device and its sync
   (`SyncedModel`, under each app's own model), the sign-in screen, the account screen (password,
-  two-step sign-in, signing out), the Keychain, the record store and the
-  colours.
+  two-step sign-in, signing out) and the colours.
+- `Store/` is in all four and in the contacts' extension: the Keychain and
+  the record store.
+- `ContactsProvider/` is the extension that hands the contacts to the
+  iPhone's own Contacts app; see below.
 
 Build the package first, then open `Mysync/Mysync.xcodeproj`, choose the
 scheme (Mysync, Myvault, Mytasks or Mycontacts) and run it on a simulator, or:
@@ -86,6 +89,34 @@ The tasks app opens on what is due today. A tick can be taken back for a few
 seconds, also for a task that repeats. It does not alert: what is due shows
 when the app is opened.
 
+### The contacts in the iPhone's own Contacts app
+
+Mycontacts carries a Contact Provider extension (iOS 18 or later;
+`ContactsProvider/`). Turned on in the app's settings ("Show in the Contacts
+app"), it hands every contact to the system, so that the Contacts app, Phone,
+Messages and Mail show them. It can be turned off again there, or in the
+iPhone's Settings.
+
+- The contacts are decrypted on the phone: the extension reads the same
+  encrypted records as the app, from a folder the two share (the App Group
+  `group.xyz.matasci.mysync`), and the key from the shared Keychain group.
+- The system's copy is read-only: that is how Apple made contact providers.
+  A contact is changed in Mycontacts or on the web, and the system follows:
+  the app tells the extension after every change, and the system asks it
+  again by itself overnight.
+- They appear as a group of their own, apart from the contacts of iCloud.
+- A contact's notes and photo are not handed over: iOS keeps notes from
+  apps without Apple's permission, and mysync has no photos yet.
+- Signing out removes them from the Contacts app.
+
+The targets **Mycontacts** and **MycontactsProvider** are signed with
+`Mycontacts.entitlements`, which names the App Group. If you change the
+bundle identifiers to your own, keep the extension's the app's with
+`.provider` after it, and if Xcode cannot register the group, change it to
+one of your own in `Mycontacts.entitlements` and in `SharedFolder`
+(`Store/RecordStore.swift`). Without the group the app works as before and
+the switch is greyed out.
+
 ### On your own iPhone, with a free Apple account
 
 No paid developer account is needed. With a free one the app stops opening
@@ -99,8 +130,8 @@ after 7 days; running it again from Xcode renews it and keeps the notes.
    Leave "Automatically manage signing" ticked and choose your Personal Team.
    If Xcode says the bundle identifier is not available, change
    `xyz.matasci.mysync` to something of your own, such as
-   `xyz.matasci.mysync.dev`. Do the same for the targets **Myvault** and
-   **Mytasks**, with the same team: the apps share a sign-in only when one
+   `xyz.matasci.mysync.dev`. Do the same for the targets **Myvault**,
+   **Mytasks**, **Mycontacts** and **MycontactsProvider**, with the same team: the apps share a sign-in only when one
    team signs them all.
 4. Connect the iPhone by cable, unlock it and tap **Trust**.
 5. On the iPhone: Settings → Privacy & Security → **Developer Mode** → on. It

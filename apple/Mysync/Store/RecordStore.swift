@@ -13,12 +13,23 @@ final class RecordStore: @unchecked Sendable {
     /// that the next one tries them again.
     private var waiting: [StorageChange] = []
 
-    init(server: String, username: String) throws {
-        let folder = try FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask, appropriateFor: nil, create: true)
+    /// `folder` is where the file is kept when it is not this app's own
+    /// Application Support: the contacts are in a folder their Contact
+    /// Provider extension can read too (SharedFolder).
+    init(server: String, username: String, folder shared: URL? = nil) throws {
+        let own = try FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask, appropriateFor: nil, create: true)
+        let folder = shared ?? own
         let host = URL(string: server)?.host ?? server
         let port = URL(string: server)?.port.map { "_\($0)" } ?? ""
         let name = "\(username)@\(host)\(port)".replacingOccurrences(of: "/", with: "_").replacingOccurrences(of: ":", with: "_")
         file = folder.appendingPathComponent("\(name).sqlite")
+        // Records kept before the folder was shared are moved, not left behind.
+        let before = own.appendingPathComponent("\(name).sqlite")
+        if shared != nil, !FileManager.default.fileExists(atPath: file.path), FileManager.default.fileExists(atPath: before.path) {
+            for suffix in ["", "-wal", "-shm"] {
+                try? FileManager.default.moveItem(atPath: before.path + suffix, toPath: file.path + suffix)
+            }
+        }
         guard sqlite3_open_v2(file.path, &db, SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE | SQLITE_OPEN_FULLMUTEX, nil) == SQLITE_OK else {
             throw failure()
         }
@@ -102,5 +113,19 @@ final class RecordStore: @unchecked Sendable {
     private func failure() -> Error {
         let message = db.flatMap { sqlite3_errmsg($0) }.map { String(cString: $0) } ?? "no database"
         return NSError(domain: "RecordStore", code: Int(sqlite3_errcode(db)), userInfo: [NSLocalizedDescriptionKey: message])
+    }
+}
+
+/// The folder the contacts app and its Contact Provider extension both
+/// read: the contacts' records, still encrypted, are kept there so that the
+/// extension can hand the contacts to the iPhone's own Contacts app. It
+/// exists only when the app is signed with the App Group in
+/// Mycontacts.entitlements; without it the app keeps its records to itself
+/// and the Contacts app shows none of them.
+enum SharedFolder {
+    static let group = "group.xyz.matasci.mysync"
+
+    static var url: URL? {
+        FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: group)
     }
 }

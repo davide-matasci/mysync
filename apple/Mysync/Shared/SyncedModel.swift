@@ -40,9 +40,10 @@ class SyncedModel: ObservableObject {
     private var pending: Task<Void, Never>?
     private var ticker: Task<Void, Never>?
 
-    init(info: SessionInfo) throws {
+    /// `folder` is for an app whose records are read by an extension too; see RecordStore.
+    init(info: SessionInfo, folder: URL? = nil) throws {
         self.info = info
-        store = try RecordStore(server: info.server, username: info.username)
+        store = try RecordStore(server: info.server, username: info.username, folder: folder)
         let records = try store.all()
         replica = try Replica(masterKey: info.masterKey, records: records)
         session = Session(info: info)

@@ -76,6 +76,8 @@ final class ContactsApp: ObservableObject {
         (server, username) = (contacts.info.server, contacts.info.username)
         contacts.signOut()
         Keychain.clear()
+        // The iPhone's own Contacts app lets go of them too.
+        SystemContacts.changed()
         problem = ""
         self.contacts = nil
     }
@@ -100,7 +102,8 @@ final class ContactsApp: ObservableObject {
     }
 
     private func open(_ info: SessionInfo) throws {
-        let contacts = try ContactsModel(info: info)
+        // Where the Contact Provider extension can read them too.
+        let contacts = try ContactsModel(info: info, folder: SharedFolder.url)
         contacts.sessionEnded = { [weak self] in self?.sessionEnded(info) }
         contacts.start()
         self.contacts = contacts
