@@ -81,9 +81,25 @@ if [ "$UPLOAD" = no ]; then
   exit 0
 fi
 
+# The uploads run side by side: each one mostly waits for Apple, two or three
+# minutes an app. Each writes to a log of its own, shown when it has ended,
+# so that the lines of one do not land among another's.
 for app in "$@"; do
   # shellcheck disable=SC2086
   xcodebuild -exportArchive -archivePath "$OUT/$app.xcarchive" \
-    -exportOptionsPlist "$OUT/ExportOptions.plist" -exportPath "$OUT/$app" $SIGN
+    -exportOptionsPlist "$OUT/ExportOptions.plist" -exportPath "$OUT/$app" $SIGN \
+    > "$OUT/$app.upload.log" 2>&1 &
+  eval "pid_$app=$!"
 done
+failed=
+for app in "$@"; do
+  eval "pid=\$pid_$app"
+  if wait "$pid"; then result=uploaded; else result=FAILED; failed="$failed $app"; fi
+  echo "== $app: $result"
+  cat "$OUT/$app.upload.log"
+done
+if [ -n "$failed" ]; then
+  echo "Build $BUILD: the upload failed for$failed (the others went through)." >&2
+  exit 1
+fi
 echo "Uploaded build $BUILD: $*. It shows in TestFlight when Apple has processed it."
