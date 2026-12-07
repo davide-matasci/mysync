@@ -102,6 +102,7 @@ final class VaultApp: ObservableObject {
         (server, username) = (vault.info.server, vault.info.username)
         vault.signOut()
         Keychain.clear()
+        AutoFillSuggestions.clear()
         problem = ""
         self.vault = nil
     }
@@ -140,6 +141,8 @@ final class VaultApp: ObservableObject {
         let kept = Keychain.load()
         if let vault {
             if let kept, kept.token == vault.info.token, kept.username == vault.info.username, kept.server == vault.info.server {
+                // AutoFill may have been turned on in the iPhone's Settings meanwhile.
+                AutoFillSuggestions.offer(vault.logins, again: true)
                 vault.start()
                 return
             }
@@ -150,6 +153,7 @@ final class VaultApp: ObservableObject {
             (server, username) = (vault.info.server, vault.info.username)
             problem = "Please sign in again."
             self.vault = nil
+            AutoFillSuggestions.clear()
         }
         guard let kept, !kept.token.isEmpty else { return }
         (server, username) = (kept.server, kept.username)
@@ -165,7 +169,8 @@ final class VaultApp: ObservableObject {
     }
 
     private func open(_ info: SessionInfo) throws {
-        let vault = try VaultModel(info: info)
+        // Where the AutoFill extension can read them too, still encrypted.
+        let vault = try VaultModel(info: info, folder: SharedFolder.vault)
         vault.sessionEnded = { [weak self] in self?.sessionEnded(info) }
         vault.start()
         self.vault = vault
@@ -183,6 +188,7 @@ final class VaultApp: ObservableObject {
         (server, username) = (info.server, info.username)
         problem = "Please sign in again."
         vault = nil
+        AutoFillSuggestions.clear()
     }
 }
 

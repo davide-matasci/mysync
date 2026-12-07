@@ -19,9 +19,7 @@ final class RecordStore: @unchecked Sendable {
     init(server: String, username: String, folder shared: URL? = nil) throws {
         let own = try FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask, appropriateFor: nil, create: true)
         let folder = shared ?? own
-        let host = URL(string: server)?.host ?? server
-        let port = URL(string: server)?.port.map { "_\($0)" } ?? ""
-        let name = "\(username)@\(host)\(port)".replacingOccurrences(of: "/", with: "_").replacingOccurrences(of: ":", with: "_")
+        let name = Self.name(server: server, username: username)
         file = folder.appendingPathComponent("\(name).sqlite")
         // Records kept before the folder was shared are moved, not left behind.
         let before = own.appendingPathComponent("\(name).sqlite")
@@ -41,6 +39,20 @@ final class RecordStore: @unchecked Sendable {
 
     deinit {
         sqlite3_close_v2(db)
+    }
+
+    /// What an account's file is called, without the ".sqlite".
+    private static func name(server: String, username: String) -> String {
+        let host = URL(string: server)?.host ?? server
+        let port = URL(string: server)?.port.map { "_\($0)" } ?? ""
+        return "\(username)@\(host)\(port)".replacingOccurrences(of: "/", with: "_").replacingOccurrences(of: ":", with: "_")
+    }
+
+    /// Whether the account has records in `folder` yet. An extension asks
+    /// before it opens them: opening makes the file, and an empty file there
+    /// would keep the app from moving its own records in.
+    static func exists(server: String, username: String, folder: URL) -> Bool {
+        FileManager.default.fileExists(atPath: folder.appendingPathComponent("\(name(server: server, username: username)).sqlite").path)
     }
 
     /// Everything stored so far, for `Replica(masterKey:records:)`.
@@ -116,16 +128,31 @@ final class RecordStore: @unchecked Sendable {
     }
 }
 
-/// The folder the contacts app and its Contact Provider extension both
-/// read: the contacts' records, still encrypted, are kept there so that the
-/// extension can hand the contacts to the iPhone's own Contacts app. It
-/// exists only when the app is signed with the App Group in
-/// Mycontacts.entitlements; without it the app keeps its records to itself
-/// and the Contacts app shows none of them.
+/// The folder an app and its extension both read: the contacts' records,
+/// still encrypted, are kept there so that the Contact Provider extension
+/// can hand the contacts to the iPhone's own Contacts app, and the vault's
+/// so that its AutoFill extension can fill in passwords. It exists only
+/// when the app is signed with the App Group in Mycontacts.entitlements or
+/// Myvault.entitlements; without it the app keeps its records to itself,
+/// the Contacts app shows none of them and AutoFill has nothing to fill in.
 enum SharedFolder {
     static let group = "group.xyz.matasci.mysync"
 
     static var url: URL? {
         FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: group)
+    }
+
+    /// The vault's corner of it, for the logins' records, which the vault's
+    /// AutoFill extension reads. A folder of its own: the contacts app
+    /// keeps its file for the same account next door, and two apps must
+    /// never write one file.
+    static var vault: URL? {
+        guard let folder = url?.appendingPathComponent("vault", isDirectory: true) else { return nil }
+        do {
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        } catch {
+            return nil
+        }
+        return folder
     }
 }
