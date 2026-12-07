@@ -78,6 +78,16 @@ password, two-step sign-in, signing out and signing the other devices out
 are there and nowhere else. Each
 app syncs once more when it leaves the screen.
 
+While an app is out of sight it syncs now and then by iOS's background
+refresh (`Shared/BackgroundSync.swift`): the system wakes it for a moment,
+at times of its own choosing, more often for an app that is opened often
+and less on a low battery. It does not while Background App Refresh is off
+in the iPhone's Settings, in Low Power Mode, after the app was swiped away
+in the app switcher, or after a restart before the iPhone is first unlocked.
+To try it from Xcode, pause the app and enter
+`e -l objc -- (void)[[BGTaskScheduler sharedScheduler] _simulateLaunchForTaskWithIdentifier:@"xyz.matasci.mysync.refresh"]`
+(the app's bundle identifier with `.refresh` after it).
+
 The vault has a lock of its own: it opens with Face ID, Touch ID or the
 device's passcode, and locks again when the app has been out of sight for a
 minute. The lock is a door, not a second key: the key is in the Keychain

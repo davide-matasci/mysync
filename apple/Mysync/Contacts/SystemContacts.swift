@@ -40,10 +40,14 @@ enum SystemContacts {
     /// The contacts changed, or the account left: the extension is asked to
     /// look again. Nothing happens while it is turned off.
     static func changed() {
+        Task.detached { await lookAgain() }
+    }
+
+    /// The same, waited for: a sync out of sight has only a moment, and
+    /// what is still on its way when it ends may not arrive.
+    static func lookAgain() async {
         guard possible, #available(iOS 18.0, *) else { return }
-        Task.detached {
-            guard let manager = try? ContactProviderManager(), manager.isEnabled else { return }
-            try? await manager.signalEnumerator()
-        }
+        guard let manager = try? ContactProviderManager(), manager.isEnabled else { return }
+        try? await manager.signalEnumerator()
     }
 }

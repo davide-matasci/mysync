@@ -4,7 +4,7 @@ import SwiftUI
 
 @main
 struct MyvaultApp: App {
-    @StateObject private var app = VaultApp()
+    @StateObject private var app = VaultApp.shared
     @Environment(\.scenePhase) private var phase
     @State private var cover = PrivacyCover()
 
@@ -41,6 +41,10 @@ struct MyvaultApp: App {
             default: break
             }
         }
+        // And now and then while it is out of sight, when iOS gives it a moment.
+        .backgroundTask(.appRefresh(BackgroundSync.id)) {
+            await VaultApp.shared.refreshInBackground()
+        }
     }
 }
 
@@ -52,6 +56,10 @@ struct MyvaultApp: App {
 /// been out of sight for a minute.
 @MainActor
 final class VaultApp: ObservableObject {
+    /// The one of this run of the app: the screens' and, when iOS wakes the
+    /// app out of sight, the background refresh's.
+    static let shared = VaultApp()
+
     /// How long the app may be out of sight and still be open on return.
     private static let grace = 60.0
 
@@ -149,6 +157,11 @@ final class VaultApp: ObservableObject {
             problem = ""
             locked = true
         }
+    }
+
+    /// iOS woke the app while it is out of sight: one sync. The lock is not touched.
+    func refreshInBackground() async {
+        await BackgroundSync.run(vault)
     }
 
     private func open(_ info: SessionInfo) throws {
