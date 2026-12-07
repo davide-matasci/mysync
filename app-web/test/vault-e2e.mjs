@@ -246,6 +246,24 @@ try {
   await sync(b.page)
   await eventually(async () => assert.equal((await logins(b.page)).length, 4), 'everything reaches B')
 
+  // The reports: nothing to say at first, then a login saved twice whose
+  // password another login has too. The report leads to the login.
+  const duplicates = b.page.locator('.sidebar .reports button', { hasText: 'Duplicates' })
+  assert.equal(await duplicates.getAttribute('title'), 'No duplicates found.')
+  assert.equal(await duplicates.locator('.badge').count(), 0)
+  await b.page.evaluate(() => window.myvault.vault.saveLogin(null, { name: 'Shop again', username: 'Ann', password: 'x', url: 'https://www.shop.example/account', totp: '', notes: '' }))
+  await duplicates.locator('.badge', { hasText: '2' }).waitFor()
+  await duplicates.click()
+  await b.page.locator('.report', { hasText: '1 login saved more than once, 1 password used by more than one login.' }).waitFor()
+  assert.deepEqual(await b.page.locator('.report .found > strong').allInnerTexts(), ['shop.example · ann', 'One password, 2 logins'])
+  assert.ok(!(await b.page.locator('.pane').innerText()).includes('p,w'), 'a report shows no password')
+  assert.equal(await b.page.getByRole('button', { name: 'Edit', exact: true }).isVisible(), false)
+  await shot(b.page, '9-report')
+  await b.page.locator('.report .found .title', { hasText: 'Shop again' }).first().click()
+  await b.page.locator('.login h2', { hasText: 'Shop again' }).waitFor()
+  assert.equal(await b.page.locator('.report').count(), 0)
+  await saved(b.page)
+
   if (shots) {
     // On a phone: the list, then the login alone.
     await a.page.setViewportSize({ width: 390, height: 760 })

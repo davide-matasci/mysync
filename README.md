@@ -94,7 +94,12 @@ starting up, status line and leaving (`shell.js`).
 **Password vault.** `vault/` is a second web app. It keeps logins (username,
 password, website, the key for one-time codes, notes) in the same account as
 the notes: same server, same password, same encryption. The notes apps do not
-show logins and the vault does not show notes.
+show logins and the vault does not show notes. **Reports** look through the
+logins on the device and say what they find; for now there is one,
+*Duplicates*: logins saved more than once (same site and username) and
+passwords that more than one login uses. Reports are worked out in the core
+(`core/src/reports.rs`), so the web and iOS vaults show the same ones, and
+nothing about them is sent to the server.
 
 **Tasks.** `tasks/` is a third web app, over what the core knows about
 tasks (`core/src/tasks.rs`); the iOS app **Mytasks** is the same on a phone. It shows what

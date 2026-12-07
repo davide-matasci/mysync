@@ -12,6 +12,7 @@ pub mod merge;
 pub mod notes;
 pub mod protocol;
 pub mod replica;
+pub mod reports;
 pub mod tables;
 pub mod tasks;
 pub mod vault;
