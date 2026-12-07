@@ -7,7 +7,7 @@ private struct Editing: Identifiable {
 }
 
 /// The tasks of one place: a line to add one, what is to do, and under a
-/// list what was done.
+/// list what shows from a later day and what was done.
 struct TaskListView: View {
     @ObservedObject var tasks: TasksModel
     let place: Place
@@ -17,6 +17,7 @@ struct TaskListView: View {
     @State private var adding = ""
     @State private var editing: Editing?
     @State private var showDone = false
+    @State private var showLater = false
     @State private var renaming = false
     @State private var name = ""
     @State private var confirmingDelete = false
@@ -48,13 +49,14 @@ struct TaskListView: View {
     private var nothing: String {
         switch place {
         case .today: return "Nothing is due today."
-        case .upcoming: return "Nothing is due after today."
+        case .upcoming: return "Nothing is coming up."
         case .list: return "Nothing to do here."
         }
     }
 
     var body: some View {
         let todo = todo
+        let later = list.map { tasks.later(in: $0) } ?? []
         let done = list.map { tasks.done(in: $0) } ?? []
         List {
             if place != .upcoming {
@@ -78,6 +80,13 @@ struct TaskListView: View {
                     }
                 } else if todo.isEmpty {
                     Text(nothing).foregroundStyle(.secondary)
+                }
+            }
+            if !later.isEmpty {
+                Section {
+                    DisclosureGroup("Later (\(later.count))", isExpanded: $showLater) {
+                        ForEach(later, id: \.id) { task in row(task) }
+                    }
                 }
             }
             if !done.isEmpty {
@@ -155,7 +164,7 @@ struct TaskListView: View {
 
     private func add() {
         guard !adding.trimmingCharacters(in: .whitespaces).isEmpty else { return }
-        let typed = TypedTask(title: adding, notes: "", list: list ?? "", due: place == .today ? Day.today : "", repeats: nil, after: [])
+        let typed = TypedTask(title: adding, notes: "", list: list ?? "", due: place == .today ? Day.today : "", showsFrom: "", repeats: nil, after: [])
         do {
             try tasks.save(nil, typed)
             adding = ""
@@ -188,6 +197,11 @@ struct TaskRow: View {
     private var done: Bool { task.doneAt != nil }
     /// Still to do, and held by another task that is.
     private var waiting: Bool { !done && !task.waitingFor.isEmpty }
+    /// Still to do, but not yet: it shows from a day that is still to come.
+    private var later: Bool {
+        guard !done, let from = task.showsFrom else { return false }
+        return from > today
+    }
 
     var body: some View {
         HStack(alignment: .top, spacing: 12) {
@@ -202,7 +216,7 @@ struct TaskRow: View {
                 VStack(alignment: .leading, spacing: 3) {
                     Text(task.title)
                         .strikethrough(done)
-                        .foregroundStyle(done || waiting ? Color.secondary : Color.primary)
+                        .foregroundStyle(done || waiting || later ? Color.secondary : Color.primary)
                     if task.conflictOf != nil {
                         Label("Conflict copy", systemImage: "arrow.triangle.branch")
                             .font(.caption.weight(.semibold))
@@ -220,9 +234,12 @@ struct TaskRow: View {
         .padding(.vertical, 2)
     }
 
-    /// When it is due, how it repeats, where it is and what it waits for, in one line.
+    /// When it shows and is due, how it repeats, where it is and what it waits for, in one line.
     private var details: Text? {
         var parts: [Text] = []
+        if later, let from = task.showsFrom {
+            parts.append(Text("From \(Day.words(from))").foregroundColor(.secondary))
+        }
         if let due = task.due, !done {
             parts.append(Text(Day.words(due)).foregroundColor(due < today ? .red : .secondary))
         }

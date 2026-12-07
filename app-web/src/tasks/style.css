@@ -32,7 +32,7 @@ form.add input { flex: 1; }
 .tasks .meta { font-size: 0.8rem; color: var(--muted); }
 .tasks .meta:empty { display: none; }
 .tasks .due.late { color: var(--danger); font-weight: 600; }
-.tasks li.waiting .title { color: var(--muted); }
+.tasks li.waiting .title, .tasks li.later .title { color: var(--muted); }
 .tasks li.waiting .tick { border-style: dashed; }
 .tasks li.done .title { color: var(--muted); text-decoration: line-through; }
 .tasks li.binned { align-items: center; }

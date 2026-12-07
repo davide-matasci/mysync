@@ -31,6 +31,8 @@ async function openTasks(session) {
   /** What the pane shows: 'today', 'upcoming', 'bin', or a list (`{ list }`, the inbox being ''). */
   let view = 'today'
   let showDone = false
+  /** Whether a list shows the tasks that show from a later day too. */
+  let showLater = false
   /** While a task is being written: `{ changed, save, close }`. */
   let editing = null
   /** The day the screen was last drawn for; it is drawn again when the day turns. */
@@ -95,7 +97,10 @@ async function openTasks(session) {
   /** One task in the pane. `where` says whether to name its list. */
   function row(task, { where = false } = {}) {
     const done = !!task.doneAt
+    // Not to do yet: it shows from a day that is still to come.
+    const later = !done && !!task.from && task.from > drawnOn
     const meta = []
+    if (later) meta.push(h('span.from', {}, `From ${dayText(task.from, drawnOn)}`))
     if (task.due && !done) meta.push(h('span', { class: task.due < drawnOn ? 'due late' : 'due' }, dayText(task.due, drawnOn)))
     if (done) meta.push(h('span', {}, `Done ${new Date(task.doneAt).toLocaleDateString()}`))
     if (task.repeatText) meta.push(h('span', {}, task.repeatText))
@@ -103,7 +108,7 @@ async function openTasks(session) {
     const waiting = !done && task.waitingFor.length > 0
     if (waiting) meta.push(h('span.after', {}, `After: ${task.waitingFor.join(', ')}`))
     const tick = h('button.tick', { type: 'button', role: 'checkbox', 'aria-checked': String(done), 'aria-label': `${done ? 'Not done' : 'Done'}: ${task.title}`, onclick: () => (done ? reopen(task) : complete(task)) })
-    return h('li', { class: done ? 'done' : waiting ? 'waiting' : '' },
+    return h('li', { class: done ? 'done' : [later && 'later', waiting && 'waiting'].filter(Boolean).join(' ') },
       tick,
       h('button.what', { type: 'button', onclick: () => edit(task.id) },
         h('span.title', {}, task.conflictOf && h('span.badge', {}, 'Conflict copy'), task.title),
@@ -135,10 +140,15 @@ async function openTasks(session) {
     } else if (list === null) {
       const found = view === 'today' ? tasks.due() : tasks.upcoming()
       rows = found.map((task) => row(task, { where: true }))
-      if (!rows.length) rows.push(h('li.none', {}, tasks.fetching ? fetchingText : view === 'today' ? 'Nothing is due today.' : 'Nothing is due after today.'))
+      if (!rows.length) rows.push(h('li.none', {}, tasks.fetching ? fetchingText : view === 'today' ? 'Nothing is due today.' : 'Nothing is coming up.'))
     } else {
       rows = tasks.tasksIn(list).map((task) => row(task))
       if (!rows.length) rows.push(h('li.none', {}, tasks.fetching ? fetchingText : 'Nothing to do here.'))
+      const later = tasks.laterIn(list)
+      if (later.length) {
+        rows.push(h('li.more', {}, h('button', { type: 'button', 'aria-expanded': String(showLater), onclick: () => { showLater = !showLater; renderPane() } }, `${showLater ? 'Hide' : 'Show'} later (${later.length})`)))
+        if (showLater) rows.push(...later.map((task) => row(task)))
+      }
       const done = tasks.doneIn(list)
       if (done.length) {
         rows.push(h('li.more', {}, h('button', { type: 'button', 'aria-expanded': String(showDone), onclick: () => { showDone = !showDone; renderPane() } }, `${showDone ? 'Hide' : 'Show'} done (${done.length})`)))
@@ -159,6 +169,7 @@ async function openTasks(session) {
   function open(target) {
     view = target
     showDone = false
+    showLater = false
     addMessage.textContent = ''
     shell.dataset.open = 'note'
     render()
@@ -234,7 +245,7 @@ async function openTasks(session) {
   function deleteList() {
     const list = listOf(view.list)
     if (!list) return
-    const inside = list.open + tasks.doneIn(list.id).length
+    const inside = list.open + tasks.laterIn(list.id).length + tasks.doneIn(list.id).length
     if (inside && !confirm(`Delete the list “${list.name}”?\n\nIts ${howMany(inside)} go to the bin.`)) return
     if (attempt(() => tasks.deleteList(list.id))) say(inside ? `“${list.name}” is deleted; ${howMany(inside)} went to the bin.` : `“${list.name}” is deleted.`)
   }
@@ -249,6 +260,7 @@ async function openTasks(session) {
     const notes = h('textarea', { name: 'notes', rows: '4' }, task.notes)
     const list = h('select', { name: 'list' }, [{ id: '', name: 'Inbox' }, ...tasks.lists()].map((each) => h('option', { value: each.id, selected: each.id === task.list }, each.name)))
     const due = h('input', { type: 'date', name: 'due', value: task.due || '' })
+    const showFrom = h('input', { type: 'date', name: 'showFrom', value: task.from || '' })
     const unit = h('select', { name: 'unit', 'aria-label': 'Repeats' },
       h('option', { value: '' }, 'Does not repeat'),
       UNITS.map(([value, name]) => h('option', { value, selected: task.repeat?.unit === value }, `Every … ${name}`)))
@@ -305,6 +317,7 @@ async function openTasks(session) {
       notes: notes.value,
       list: list.value,
       due: due.value,
+      from: showFrom.value,
       repeat: unit.value ? { every: Number(every.value) || 0, unit: unit.value, afterDone: from.value === 'done' } : null,
     })
     const before = JSON.stringify(typed())
@@ -343,6 +356,7 @@ async function openTasks(session) {
         h('label', {}, 'Notes', notes),
         h('label', {}, 'List', list),
         h('label', {}, 'Due', due),
+        h('label', {}, 'Show from', showFrom, h('span.hint', {}, 'Until that day it is kept out of Today and its list, and waits under Upcoming.')),
         h('label', {}, 'Repeats', h('span.repeat', {}, unit, rhythm)),
         h('div.after', { role: 'group', 'aria-label': 'Waiting for' }, h('span', {}, 'Waiting for'), chosen, find, found),
         task.inLoop && h('p.hint', {}, 'This task waits for one that waits for it, so neither holds the other. Remove one of the two to set that right.'),

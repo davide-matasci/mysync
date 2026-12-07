@@ -11,6 +11,9 @@ struct TaskEditView: View {
     @State private var list = ""
     @State private var hasDue = false
     @State private var due = Date()
+    /// Whether it shows from a day only, and that day.
+    @State private var hasFrom = false
+    @State private var showsFrom = Date()
     /// What its rhythm is counted in; nil when it does not repeat.
     @State private var unit: RepeatUnit?
     @State private var every = 1
@@ -35,6 +38,7 @@ struct TaskEditView: View {
             notes: notes,
             list: list,
             due: hasDue ? Day.text(due) : "",
+            showsFrom: hasFrom ? Day.text(showsFrom) : "",
             repeats: unit.map { TaskRepeat(every: UInt32(every), unit: $0, afterDone: afterDone) },
             after: after
         )
@@ -62,6 +66,16 @@ struct TaskEditView: View {
                     Toggle("Due", isOn: $hasDue)
                     if hasDue {
                         DatePicker("Day", selection: $due, displayedComponents: .date)
+                    }
+                }
+                Section {
+                    Toggle("Show from", isOn: $hasFrom)
+                    if hasFrom {
+                        DatePicker("Day", selection: $showsFrom, displayedComponents: .date)
+                    }
+                } footer: {
+                    if hasFrom {
+                        Text("Until that day it is kept out of Today and its list, and waits under Upcoming.")
                     }
                 }
                 Section {
@@ -178,6 +192,8 @@ struct TaskEditView: View {
         list = task.list
         hasDue = task.due != nil
         due = task.due.flatMap(Day.date) ?? Date()
+        hasFrom = task.showsFrom != nil
+        showsFrom = task.showsFrom.flatMap(Day.date) ?? Date()
         unit = task.repeats?.unit
         every = Int(task.repeats?.every ?? 1)
         afterDone = task.repeats?.afterDone ?? false

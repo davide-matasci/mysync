@@ -39,25 +39,31 @@ export class Tasks extends Synced {
     return task ? JSON.parse(task) : null
   }
 
-  /** The lists, by name: `[{ id, name, open }]`. The inbox is not one of them. */
+  /** The lists, by name: `[{ id, name, open }]`, `open` being how many are to do today. The inbox is not one of them. */
   lists() {
-    return JSON.parse(this.replica.task_lists())
+    return JSON.parse(this.replica.task_lists(today()))
   }
 
-  /** What is still to do in a list, the soonest first; the inbox is `''`. */
+  /** What is to do in a list today, the soonest first; the inbox is `''`. A task that shows from a later day is not among it. */
   tasksIn(list) {
-    return JSON.parse(this.replica.tasks_in(list))
+    return JSON.parse(this.replica.tasks_in(list, today()))
+  }
+
+  /** The tasks of a list that show from a later day, the first to show first. */
+  laterIn(list) {
+    return JSON.parse(this.replica.tasks_later_in(list, today()))
   }
 
   doneIn(list) {
     return JSON.parse(this.replica.tasks_done_in(list))
   }
 
-  /** Everything due today or overdue. */
+  /** Everything for today: due today or overdue, or showing from today or a day before. */
   due() {
     return JSON.parse(this.replica.tasks_due(today()))
   }
 
+  /** Everything that comes after today: what shows from a later day, and what is due on one. */
   upcoming() {
     return JSON.parse(this.replica.tasks_upcoming(today()))
   }
@@ -66,14 +72,14 @@ export class Tasks extends Synced {
     return JSON.parse(this.replica.task_bin())
   }
 
-  /** Everything still to do, whichever list it is in, by title. */
+  /** Everything still to do, whichever list it is in and whether it shows yet or not, by title. */
   open() {
-    const all = ['', ...this.lists().map((list) => list.id)].flatMap((list) => this.tasksIn(list))
-    return all.sort((a, b) => a.title.localeCompare(b.title))
+    return JSON.parse(this.replica.tasks_open()).sort((a, b) => a.title.localeCompare(b.title))
   }
 
   /**
-   * Writes a task, a new one without `id`; `typed` is `{ title, notes, list, due, repeat, after }`.
+   * Writes a task, a new one without `id`; `typed` is `{ title, notes, list, due, from, repeat, after }`.
+   * `from` is the day it shows from, `''` for none; without it the day stays as it is.
    * `after` is the ids of the tasks it waits for; without it they stay as they are.
    */
   saveTask(id, typed) {
@@ -90,7 +96,7 @@ export class Tasks extends Synced {
 
   /** Takes a tick back; `before` is the task as it was. */
   untick(before) {
-    this.replica.untick_task(before.id, before.due || '', before.lastDone || '', Date.now())
+    this.replica.untick_task(before.id, before.due || '', before.lastDone || '', before.from || '', Date.now())
     this.changed()
   }
 

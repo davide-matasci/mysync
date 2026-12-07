@@ -10,6 +10,10 @@
 //! task ticked off, binned or deleted on another device frees the ones that
 //! waited for it, and one reopened or restored holds them again.
 //!
+//! A task can have a day it shows from: until then it is kept out of what
+//! is to do, and listed with what is coming. From that day on it is among
+//! today's tasks, due or not, until it is ticked off.
+//!
 //! A day is written `2026-03-31`. The core has no clock and no time zone:
 //! the app says what today is where the user is.
 
@@ -29,6 +33,8 @@ const LAST_DONE: &str = "last_done";
 const REPEAT: &str = "repeat";
 /// The ids of the tasks a task waits for.
 const AFTER: &str = "after";
+/// The day a task shows from.
+const FROM: &str = "from";
 
 /// Whether an item of this kind is the tasks app's.
 pub(crate) fn is_theirs(kind: &str) -> bool {
@@ -37,10 +43,11 @@ pub(crate) fn is_theirs(kind: &str) -> bool {
 
 /// The fields of which the later value is the right one when two devices
 /// changed them at once. Ticking a task off on both must not leave two of
-/// it: it is done as of the later moment, and due on the later day.
+/// it: it is done as of the later moment, and due on the later day, which
+/// it shows from the later day for.
 pub(crate) fn later(kind: &str) -> &'static [&'static str] {
     if kind == TASK {
-        &[DUE, DONE, LAST_DONE]
+        &[DUE, DONE, LAST_DONE, FROM]
     } else {
         &[]
     }
@@ -208,6 +215,10 @@ pub struct Task {
     pub list: String,
     /// The day it is due, if it has one.
     pub due: Option<String>,
+    /// The day it shows from, if it has one: before it, the task is not yet
+    /// among what is to do. Ticking off a repeating task moves it on with
+    /// the day it is due, as long before it as it was.
+    pub from: Option<String>,
     pub repeat: Option<Repeat>,
     /// The same in words; empty when it does not repeat.
     pub repeat_text: String,
@@ -306,6 +317,7 @@ impl Task {
             notes: string("notes"),
             list: Some(string("list")).filter(|list| lists.contains(list)).unwrap_or_default(),
             due: a_day(DUE),
+            from: a_day(FROM),
             repeat_text: repeat.map(Repeat::text).unwrap_or_default(),
             repeat,
             done_at: content.fields.get(DONE).and_then(Value::as_i64),
@@ -324,6 +336,16 @@ impl Task {
 
     fn open(&self) -> bool {
         self.done_at.is_none() && self.trashed_at.is_none()
+    }
+
+    /// Whether it shows yet: it has no day to show from, or that day has come.
+    fn started(&self, today: &str) -> bool {
+        !self.from.as_deref().is_some_and(|from| from > today)
+    }
+
+    /// Whether it is for today: due by now, or showing from a day that has come.
+    fn for_today(&self, today: &str) -> bool {
+        self.started(today) && (self.from.is_some() || self.due.as_deref().is_some_and(|due| due <= today))
     }
 }
 
@@ -347,6 +369,9 @@ pub struct Typed {
     pub list: String,
     /// A day, or empty for none.
     pub due: String,
+    /// The day it shows from, or empty for none. Without it the day stays
+    /// as it is, so an app that does not know of it does not lose it.
+    pub from: Option<String>,
     pub repeat: Option<Repeat>,
     /// The ids of the tasks it waits for. Without it they stay as they
     /// are, so an app that does not know of them does not lose them.
@@ -362,6 +387,8 @@ struct ExportedTask {
     title: String,
     notes: String,
     due: Option<String>,
+    /// The day it shows from.
+    from: Option<String>,
     repeat: Option<ExportedRepeat>,
     /// When it was ticked off, like `2024-06-06T07:08:10.000Z`.
     done: Option<String>,
@@ -402,6 +429,14 @@ fn in_order(mut tasks: Vec<Task>) -> Vec<Task> {
     tasks.sort_by(|a, b| {
         (a.due.is_none(), &a.due, a.created_at, &a.id).cmp(&(b.due.is_none(), &b.due, b.created_at, &b.id))
     });
+    tasks
+}
+
+/// What is coming, by the day it comes: the day it shows from, for a task
+/// that does not show yet, else the day it is due.
+fn as_they_come(mut tasks: Vec<Task>, today: &str) -> Vec<Task> {
+    let comes = |task: &Task| if task.started(today) { task.due.clone() } else { task.from.clone() };
+    tasks.sort_by_cached_key(|task| (comes(task), task.created_at, task.id.clone()));
     tasks
 }
 
@@ -462,9 +497,9 @@ impl Replica {
         self.every_task().into_iter().find(|task| task.id == id)
     }
 
-    /// The lists, by name. The inbox is not one of them: it is always there.
-    pub fn task_lists(&self) -> Vec<TaskList> {
-        let open = self.open_tasks();
+    /// The lists, by name, each with how many of the tasks `counted` it holds.
+    fn lists_counting(&self, counted: impl Fn(&Task) -> bool) -> Vec<TaskList> {
+        let open: Vec<Task> = self.open_tasks().into_iter().filter(counted).collect();
         let mut lists: Vec<TaskList> = self
             .list_items()
             .iter()
@@ -478,9 +513,37 @@ impl Replica {
         lists
     }
 
-    /// What is still to do in a list, the soonest first; the inbox is `""`.
-    pub fn tasks_in(&self, list: &str) -> Vec<Task> {
+    /// The lists, by name, each with how many tasks are to do in it on
+    /// `today`. The inbox is not one of them: it is always there.
+    pub fn task_lists(&self, today: &str) -> Result<Vec<TaskList>> {
+        let today = day(today)?.text();
+        Ok(self.lists_counting(|task| task.started(&today)))
+    }
+
+    /// Everything still to do in a list, whether it shows yet or not.
+    fn open_in(&self, list: &str) -> Vec<Task> {
         in_order(self.open_tasks().into_iter().filter(|task| task.list == list).collect())
+    }
+
+    /// What is to do in a list on `today`, the soonest first; the inbox is
+    /// `""`. A task that shows from a later day is not among it.
+    pub fn tasks_in(&self, list: &str, today: &str) -> Result<Vec<Task>> {
+        let today = day(today)?.text();
+        Ok(self.open_in(list).into_iter().filter(|task| task.started(&today)).collect())
+    }
+
+    /// The tasks of a list that show from a day after `today`, the first to
+    /// show first.
+    pub fn tasks_later_in(&self, list: &str, today: &str) -> Result<Vec<Task>> {
+        let today = day(today)?.text();
+        let later = self.open_tasks().into_iter().filter(|task| task.list == list && !task.started(&today));
+        Ok(as_they_come(later.collect(), &today))
+    }
+
+    /// Everything still to do, whichever list it is in and whether it shows
+    /// yet or not: what another task can be told to wait for.
+    pub fn tasks_open(&self) -> Vec<Task> {
+        in_order(self.open_tasks())
     }
 
     /// What was ticked off in a list, the most recent first.
@@ -494,20 +557,19 @@ impl Replica {
         done
     }
 
-    /// Everything due today or overdue, whichever list it is in.
+    /// Everything for today, whichever list it is in: what is due today or
+    /// overdue, and what shows from today or a day before, due or not.
     pub fn tasks_due(&self, today: &str) -> Result<Vec<Task>> {
         let today = day(today)?.text();
-        Ok(in_order(
-            self.open_tasks().into_iter().filter(|task| task.due.as_ref().is_some_and(|due| *due <= today)).collect(),
-        ))
+        Ok(in_order(self.open_tasks().into_iter().filter(|task| task.for_today(&today)).collect()))
     }
 
-    /// Everything due after today, the soonest first.
+    /// Everything that comes after today, the soonest first: what shows
+    /// from a later day, and what is due on one and has no day to show from.
     pub fn tasks_upcoming(&self, today: &str) -> Result<Vec<Task>> {
         let today = day(today)?.text();
-        Ok(in_order(
-            self.open_tasks().into_iter().filter(|task| task.due.as_ref().is_some_and(|due| *due > today)).collect(),
-        ))
+        let comes = |task: &Task| !task.started(&today) || (task.due.is_some() && !task.for_today(&today));
+        Ok(as_they_come(self.open_tasks().into_iter().filter(comes).collect(), &today))
     }
 
     /// The tasks in the bin, the most recently binned first.
@@ -568,6 +630,17 @@ impl Replica {
             Some(due) => fields.insert(DUE.into(), due.text().into()),
             None => fields.remove(DUE),
         };
+        if let Some(from) = typed.from.as_deref().map(str::trim) {
+            if from.is_empty() {
+                fields.remove(FROM);
+            } else {
+                let from = day(from)?;
+                if due.is_some_and(|due| from > due) {
+                    return Err(Error::Refused("a task cannot show from a day after the day it is due".into()));
+                }
+                fields.insert(FROM.into(), from.text().into());
+            }
+        }
         if let Some(typed) = &typed.after {
             let after = self.after_checked(id, typed, &after_ids(&fields))?;
             // Once there, the field stays, empty or not: two devices
@@ -584,7 +657,8 @@ impl Replica {
 
     /// Ticks a task off. One that repeats is due again instead: at its next
     /// time after today, however many it missed, or so long after today when
-    /// it counts from the day it is done.
+    /// it counts from the day it is done. If it shows from a day, that moves
+    /// on too: as long before the next time as it was before this one.
     pub fn complete_task(&mut self, id: &str, now: i64, today: &str) -> Result<()> {
         let today = day(today)?;
         let mut fields = self.task_fields(id)?;
@@ -594,6 +668,10 @@ impl Replica {
                 let start = fields[REPEAT].get("start").and_then(Value::as_str).and_then(Day::parse).unwrap_or(due);
                 let next =
                     if repeat.after_done { repeat.next(today, today) } else { repeat.next(start, due.max(today)) };
+                if let Some(from) = fields.get(FROM).and_then(Value::as_str).and_then(Day::parse) {
+                    let before = (due.number() - from.number()).max(0);
+                    fields.insert(FROM.into(), Day::numbered(next.number() - before).text().into());
+                }
                 fields.insert(DUE.into(), next.text().into());
                 fields.insert(LAST_DONE.into(), today.text().into());
             }
@@ -606,12 +684,13 @@ impl Replica {
     }
 
     /// Takes a tick back: the task is to do again, due on the day it was due
-    /// before and last done when it was then (empty for never). The days a
-    /// repeating task's times are counted from stay as they are.
-    pub fn untick_task(&mut self, id: &str, due: &str, last_done: &str, now: i64) -> Result<()> {
+    /// before, last done when it was then and showing from the day it did
+    /// (each empty for none). The days a repeating task's times are counted
+    /// from stay as they are.
+    pub fn untick_task(&mut self, id: &str, due: &str, last_done: &str, from: &str, now: i64) -> Result<()> {
         let mut fields = self.task_fields(id)?;
         fields.remove(DONE);
-        for (name, text) in [(DUE, due), (LAST_DONE, last_done)] {
+        for (name, text) in [(DUE, due), (LAST_DONE, last_done), (FROM, from)] {
             if text.is_empty() {
                 fields.remove(name);
             } else {
@@ -660,7 +739,7 @@ impl Replica {
             return Err(Error::Refused("a list needs a name".into()));
         }
         let taken = |list: &TaskList| Some(list.id.as_str()) != id && list.name.to_lowercase() == name.to_lowercase();
-        if self.task_lists().iter().any(taken) {
+        if self.lists_counting(|_| true).iter().any(taken) {
             return Err(Error::Refused(format!("there is a list called “{name}” already")));
         }
         match id {
@@ -693,7 +772,7 @@ impl Replica {
     /// is encrypted.
     pub fn export_tasks_json(&self) -> String {
         let tasks_of = |list: &str| -> Vec<ExportedTask> {
-            let tasks = self.tasks_in(list).into_iter().chain(self.tasks_done_in(list));
+            let tasks = self.open_in(list).into_iter().chain(self.tasks_done_in(list));
             tasks
                 .map(|task| {
                     let stored = self.get(&task.id).and_then(|item| item.content.fields.get(REPEAT).cloned());
@@ -709,6 +788,7 @@ impl Replica {
                         title: task.title,
                         notes: task.notes,
                         due: task.due,
+                        from: task.from,
                         done: task.done_at.map(crate::export::iso),
                         last_done: task.last_done,
                         after: task.after,
@@ -723,7 +803,7 @@ impl Replica {
             version: 1,
             inbox: tasks_of(""),
             lists: self
-                .task_lists()
+                .lists_counting(|_| true)
                 .into_iter()
                 .map(|list| ExportedList { tasks: tasks_of(&list.id), id: list.id, name: list.name })
                 .collect(),
@@ -753,6 +833,8 @@ mod tests {
     use crate::replica::testing::MemoryServer;
 
     const KEY: crypto::Key = [7; 32];
+    /// A day after every day the tasks of these tests show from.
+    const DAY: &str = "2026-03-10";
 
     fn replica() -> Replica {
         Replica::load(crypto::generate_key().unwrap(), std::iter::empty()).unwrap()
@@ -831,7 +913,7 @@ mod tests {
             (task.list.as_str(), task.due.as_deref(), task.repeat, task.done_at),
             (home.as_str(), Some("2026-03-02"), None, None)
         );
-        assert_eq!(replica.task_lists(), [TaskList { id: home.clone(), name: "Home".into(), open: 1 }]);
+        assert_eq!(replica.task_lists(DAY).unwrap(), [TaskList { id: home.clone(), name: "Home".into(), open: 1 }]);
 
         // What is refused, in words fit to show.
         let refused = |replica: &mut Replica, typed: Typed| match replica.save_task(None, &typed, 3) {
@@ -874,8 +956,8 @@ mod tests {
 
         assert_eq!(titles(&replica.tasks_due("2026-03-10").unwrap()), ["late", "today", "today too"]);
         assert_eq!(titles(&replica.tasks_upcoming("2026-03-10").unwrap()), ["soon", "later"]);
-        assert_eq!(titles(&replica.tasks_in("")), ["today", "soon", "someday"]);
-        assert_eq!(titles(&replica.tasks_in(&home)), ["late", "today too", "later"]);
+        assert_eq!(titles(&replica.tasks_in("", DAY).unwrap()), ["today", "soon", "someday"]);
+        assert_eq!(titles(&replica.tasks_in(&home, DAY).unwrap()), ["late", "today too", "later"]);
         assert!(replica.tasks_due("10 March").is_err());
 
         // Done: out of what is to do, and back.
@@ -884,10 +966,10 @@ mod tests {
         assert_eq!(replica.task(&today).unwrap().done_at, Some(20), "ticked off once");
         assert_eq!(titles(&replica.tasks_due("2026-03-10").unwrap()), ["late", "today too"]);
         assert_eq!(titles(&replica.tasks_done_in("")), ["today"]);
-        assert_eq!(replica.task_lists()[0].open, 3);
+        assert_eq!(replica.task_lists(DAY).unwrap()[0].open, 3);
         replica.reopen_task(&today, 30).unwrap();
         assert!(replica.tasks_done_in("").is_empty());
-        assert_eq!(titles(&replica.tasks_in("")), ["today", "soon", "someday"]);
+        assert_eq!(titles(&replica.tasks_in("", DAY).unwrap()), ["today", "soon", "someday"]);
     }
 
     #[test]
@@ -962,10 +1044,10 @@ mod tests {
         // A tick taken back: due when it was, and still counted from the 5th.
         replica.complete_task(&id, 8, "2026-05-20").unwrap();
         assert_eq!(due(&replica, &id), "2026-06-02");
-        replica.untick_task(&id, "2026-05-19", "2026-05-05", 8).unwrap();
+        replica.untick_task(&id, "2026-05-19", "2026-05-05", "", 8).unwrap();
         let task = replica.task(&id).unwrap();
         assert_eq!((task.due.as_deref(), task.last_done.as_deref()), (Some("2026-05-19"), Some("2026-05-05")));
-        assert!(replica.untick_task(&id, "soon", "", 8).is_err());
+        assert!(replica.untick_task(&id, "soon", "", "", 8).is_err());
 
         // No longer repeating: ticked off like any other. Repeating again: to do again.
         replica.save_task(Some(&id), &typed("the rent", "2026-05-19"), 9).unwrap();
@@ -1004,6 +1086,105 @@ mod tests {
             let task = replica.task(&counted).unwrap();
             assert_eq!((task.due.as_deref(), task.last_done.as_deref()), (Some("2026-03-16"), Some("2026-03-09")));
         }
+    }
+
+    fn from(title: &str, from: &str, due: &str) -> Typed {
+        Typed { from: Some(from.into()), ..typed(title, due) }
+    }
+
+    #[test]
+    fn a_task_shows_from_its_day_and_comes_before_it() {
+        let mut replica = replica();
+        let home = replica.save_task_list(None, "Home", 1).unwrap();
+        let fee =
+            replica.save_task(None, &Typed { list: home.clone(), ..from("pay the fee", "2026-12-01", "") }, 1).unwrap();
+        replica.save_task(None, &from("tax return", "2026-11-20", "2026-12-15"), 2).unwrap();
+        replica.save_task(None, &typed("dentist", "2026-11-25"), 3).unwrap();
+        replica.save_task(None, &typed("someday", ""), 4).unwrap();
+        assert_eq!(replica.task(&fee).unwrap().from.as_deref(), Some("2026-12-01"));
+
+        // Before its day a task is not among what is to do, nor counted.
+        let on = "2026-11-10";
+        assert!(replica.tasks_due(on).unwrap().is_empty());
+        assert_eq!(titles(&replica.tasks_in("", on).unwrap()), ["dentist", "someday"]);
+        assert!(replica.tasks_in(&home, on).unwrap().is_empty());
+        assert_eq!(replica.task_lists(on).unwrap()[0].open, 0);
+        // It is with what is coming, by the day it comes.
+        assert_eq!(titles(&replica.tasks_upcoming(on).unwrap()), ["tax return", "dentist", "pay the fee"]);
+        assert_eq!(titles(&replica.tasks_later_in("", on).unwrap()), ["tax return"]);
+        assert_eq!(titles(&replica.tasks_later_in(&home, on).unwrap()), ["pay the fee"]);
+        assert_eq!(replica.tasks_open().len(), 4, "and can be waited for all the same");
+
+        // From its day on it is for today, due or not, and in its list.
+        let on = "2026-11-20";
+        assert_eq!(titles(&replica.tasks_due(on).unwrap()), ["tax return"]);
+        assert_eq!(titles(&replica.tasks_upcoming(on).unwrap()), ["dentist", "pay the fee"]);
+        assert_eq!(titles(&replica.tasks_in("", on).unwrap()), ["dentist", "tax return", "someday"]);
+        let on = "2026-12-03";
+        assert_eq!(titles(&replica.tasks_due(on).unwrap()), ["dentist", "tax return", "pay the fee"]);
+        assert!(
+            replica.tasks_upcoming(on).unwrap().is_empty() && replica.tasks_later_in(&home, on).unwrap().is_empty()
+        );
+        assert_eq!(replica.task_lists(on).unwrap()[0].open, 1);
+        assert!(replica.tasks_in("", "soon").is_err() && replica.task_lists("soon").is_err());
+
+        // An app that does not know of the day leaves it; an empty one takes it away.
+        replica.save_task(Some(&fee), &typed("pay the fee", ""), 5).unwrap();
+        assert_eq!(replica.task(&fee).unwrap().from.as_deref(), Some("2026-12-01"));
+        let refused = |replica: &mut Replica, typed: Typed| match replica.save_task(Some(&fee), &typed, 6) {
+            Err(Error::Refused(why)) => why,
+            other => panic!("{other:?}"),
+        };
+        assert!(refused(&mut replica, from("pay the fee", "December", "")).contains("is not a day"));
+        assert_eq!(
+            refused(&mut replica, from("pay the fee", "2026-12-02", "2026-12-01")),
+            "a task cannot show from a day after the day it is due"
+        );
+        replica.save_task(Some(&fee), &from("pay the fee", "2026-12-01", "2026-12-01"), 7).unwrap();
+        replica.save_task(Some(&fee), &from("pay the fee", " ", ""), 8).unwrap();
+        assert_eq!(replica.task(&fee).unwrap().from, None);
+        assert!(!replica.get(&fee).unwrap().content.fields.contains_key(FROM));
+        let exported: Value = serde_json::from_str(&replica.export_tasks_json()).unwrap();
+        assert_eq!(exported["inbox"][1]["from"], "2026-11-20");
+    }
+
+    #[test]
+    fn a_repeating_task_shows_as_long_before_its_next_time() {
+        let (mut server, mut a, mut b) = (MemoryServer::default(), Replica::new(KEY), Replica::new(KEY));
+        let yearly = Typed { repeat: every(1, Unit::Year), ..from("subscription", "2026-12-01", "2026-12-15") };
+        let id = a.save_task(None, &yearly, 1).unwrap();
+        sync(&mut a, &mut server);
+        sync(&mut b, &mut server);
+        let days = |replica: &Replica| {
+            let task = replica.task(&id).unwrap();
+            (task.from.unwrap(), task.due.unwrap())
+        };
+
+        a.complete_task(&id, 2, "2026-12-03").unwrap();
+        assert_eq!(days(&a), ("2027-12-01".into(), "2027-12-15".into()));
+        assert!(a.tasks_due("2026-12-04").unwrap().is_empty());
+        assert_eq!(titles(&a.tasks_upcoming("2026-12-04").unwrap()), ["subscription"]);
+        assert_eq!(titles(&a.tasks_due("2027-12-01").unwrap()), ["subscription"]);
+        // A tick taken back: it shows from when it did.
+        a.untick_task(&id, "2026-12-15", "", "2026-12-01", 3).unwrap();
+        assert_eq!(days(&a), ("2026-12-01".into(), "2026-12-15".into()));
+        assert_eq!(a.task(&id).unwrap().last_done, None);
+
+        // Ticked off on two devices, one of them a year late: the later time.
+        a.complete_task(&id, 4, "2026-12-03").unwrap();
+        b.complete_task(&id, 5, "2027-12-20").unwrap();
+        sync(&mut a, &mut server);
+        assert!(sync(&mut b, &mut server).conflicts.is_empty());
+        sync(&mut a, &mut server);
+        for replica in [&a, &b] {
+            assert_eq!(days(replica), ("2028-12-01".into(), "2028-12-15".into()));
+        }
+        // Showing on the day it is due: the same day the next time.
+        let weekly = Typed { repeat: every(1, Unit::Week), ..from("bins", "2026-03-02", "2026-03-02") };
+        let bins = a.save_task(None, &weekly, 6).unwrap();
+        a.complete_task(&bins, 7, "2026-03-02").unwrap();
+        let task = a.task(&bins).unwrap();
+        assert_eq!((task.from.as_deref(), task.due.as_deref()), (Some("2026-03-09"), Some("2026-03-09")));
     }
 
     fn waits(replica: &mut Replica, id: &str, after: &[&String]) -> Result<String> {
@@ -1173,8 +1354,8 @@ mod tests {
         sync(&mut b, &mut server);
         sync(&mut a, &mut server);
         for replica in [&a, &b] {
-            assert!(replica.task_lists().is_empty());
-            assert_eq!(titles(&replica.tasks_in("")), ["elsewhere", "new there"]);
+            assert!(replica.task_lists(DAY).unwrap().is_empty());
+            assert_eq!(titles(&replica.tasks_in("", DAY).unwrap()), ["elsewhere", "new there"]);
             assert_eq!(replica.task_bin().len(), 2);
         }
         // Back out of the bin, it is in the inbox; the bin is emptied for good.
@@ -1213,7 +1394,7 @@ mod tests {
         );
         let plain = |id: &str, title: &str, done: Value, created: &str, updated: &str| {
             json!({
-                "id": id, "title": title, "notes": "", "due": null, "repeat": null, "done": done, "lastDone": null,
+                "id": id, "title": title, "notes": "", "due": null, "from": null, "repeat": null, "done": done, "lastDone": null,
                 "after": [], "created": created, "updated": updated,
             })
         };
@@ -1222,10 +1403,10 @@ mod tests {
             "version": 1,
             "inbox": [plain(&someday, "someday", Value::Null, "1970-01-01T00:00:00.003Z", "1970-01-01T00:00:00.003Z")],
             "lists": [
-                { "id": replica.task_lists()[0].id, "name": "Empty", "tasks": [] },
+                { "id": replica.task_lists(DAY).unwrap()[0].id, "name": "Empty", "tasks": [] },
                 { "id": home, "name": "Home", "tasks": [
                     {
-                        "id": rent, "title": "rent", "notes": "to the landlord", "due": "2026-02-28",
+                        "id": rent, "title": "rent", "notes": "to the landlord", "due": "2026-02-28", "from": null,
                         "repeat": { "every": 1, "unit": "month", "afterDone": false, "start": "2026-01-31" },
                         "done": null, "lastDone": "2026-01-31", "after": [],
                         "created": "2024-01-02T00:00:00.000Z", "updated": "2024-06-06T07:08:10.000Z",
