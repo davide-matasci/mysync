@@ -85,7 +85,7 @@ and less on a low battery. It does not while Background App Refresh is off
 in the iPhone's Settings, in Low Power Mode, after the app was swiped away
 in the app switcher, or after a restart before the iPhone is first unlocked.
 To try it from Xcode, pause the app and enter
-`e -l objc -- (void)[[BGTaskScheduler sharedScheduler] _simulateLaunchForTaskWithIdentifier:@"xyz.matasci.mysync.refresh"]`
+`e -l objc -- (void)[[BGTaskScheduler sharedScheduler] _simulateLaunchForTaskWithIdentifier:@"xyz.matasci.mynotes.refresh"]`
 (the app's bundle identifier with `.refresh` after it).
 
 The vault has a lock of its own: it opens with Face ID, Touch ID or the
@@ -139,8 +139,8 @@ after 7 days; running it again from Xcode renews it and keeps the notes.
    the top of the left column → target **Mysync** → **Signing & Capabilities**.
    Leave "Automatically manage signing" ticked and choose your Personal Team.
    If Xcode says the bundle identifier is not available, change
-   `xyz.matasci.mysync` to something of your own, such as
-   `xyz.matasci.mysync.dev`. Do the same for the targets **Myvault**,
+   `xyz.matasci.mynotes` to something of your own, such as
+   `xyz.matasci.mynotes.dev`. Do the same for the targets **Myvault**,
    **Mytasks**, **Mycontacts** and **MycontactsProvider**, with the same team: the apps share a sign-in only when one
    team signs them all.
 4. Connect the iPhone by cable, unlock it and tap **Trust**.
@@ -155,6 +155,28 @@ after 7 days; running it again from Xcode renews it and keeps the notes.
 
 Do not commit the team that step 3 writes into `project.pbxproj`
 (`DEVELOPMENT_TEAM`); it is yours alone.
+
+### To TestFlight
+
+This needs a paid Apple Developer account whose team owns the bundle
+identifiers (or your own identifiers, as above).
+
+1. Once, in [App Store Connect](https://appstoreconnect.apple.com) → Apps →
+   **+** → New App: one record for each of the four apps, platform iOS, with
+   the app's bundle identifier (`xyz.matasci.mynotes`, `.myvault`, `.mytasks`,
+   `.mycontacts`). The extension needs no record. A name must be free in the
+   whole App Store, so it may have to differ from the name under the icon.
+2. `sh scripts/build-apple.sh`
+3. `MYSYNC_TEAM=XXXXXXXXXX sh scripts/testflight.sh upload` archives the four
+   and uploads them; without `upload` it only archives, into
+   `target/testflight`, and nothing leaves the Mac. The top of the script
+   says how it signs in and how builds are numbered.
+4. Some minutes later the builds show under TestFlight in App Store Connect.
+   Add yourself to an internal testing group there and install them with the
+   TestFlight app.
+
+The team is given on the command line, so nothing of yours is written into
+the project.
 
 ## Using it in an app
 

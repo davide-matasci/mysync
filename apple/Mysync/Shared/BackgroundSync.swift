@@ -10,8 +10,8 @@ import UIKit
 /// the task (`.backgroundTask(.appRefresh(BackgroundSync.id))`), and
 /// Info.plist permits it.
 enum BackgroundSync {
-    /// The app's own: "xyz.matasci.mysync.refresh" for the notes.
-    static let id = (Bundle.main.bundleIdentifier ?? "xyz.matasci.mysync") + ".refresh"
+    /// The app's own: "xyz.matasci.mynotes.refresh" for the notes.
+    static let id = (Bundle.main.bundleIdentifier ?? "xyz.matasci.mynotes") + ".refresh"
 
     /// Not sooner than this after the app left the screen or last synced
     /// out of sight; the system usually waits longer.
