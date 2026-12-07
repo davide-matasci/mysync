@@ -12,7 +12,7 @@ shapes everything else: **an edit is never silently lost.**
 | --- | --- |
 | `core/` | Rust. The data model, the encryption and the sync rules. Used unchanged by the browser (as WebAssembly), by the iOS apps and by the server's tests. |
 | `server/` | Rust. Accounts and an append-only store of encrypted items (SQLite), in one binary. Runs on your own machine. |
-| `app-web/` | The browser apps: thin JavaScript interfaces over `core`. The notes app, with a Markdown editor (CodeMirror), the password vault (`app-web/src/vault`) and the tasks (`app-web/src/tasks`). Static files, hosted anywhere (GitHub Pages, for one). |
+| `app-web/` | The browser apps: thin JavaScript interfaces over `core`. Each app has its own folder: the notes, with a Markdown editor (CodeMirror), in `app-web/src/notes`, the password vault in `app-web/src/vault`, the tasks in `app-web/src/tasks` and the account page in `app-web/src/account`; what they share (sign-in, storage, sync, the shell, the base styles) is directly in `app-web/src`. Static files, hosted anywhere (GitHub Pages, for one). |
 | `native/` | Rust. The core's interface for Swift, from which `scripts/build-apple.sh` makes the Swift package. |
 | `apple/` | The Swift package and the three iOS apps, notes, password vault and tasks; see `apple/README.md`. |
 

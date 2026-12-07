@@ -2,7 +2,7 @@ import MysyncCore
 import SwiftUI
 
 /// One line or one group of a search. This is only the form, in the shape
-/// the core reads (see app-web/src/search.js); what it finds is the core's
+/// the core reads (see app-web/src/notes/search.js); what it finds is the core's
 /// to say.
 final class QueryNode: Identifiable {
     let isGroup: Bool

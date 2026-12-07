@@ -4,7 +4,7 @@ import MysyncCore
 
 /// The notes on this device: what the core knows about notes, on top of the
 /// replica and the sync both apps share (SyncedModel). The web app's
-/// counterpart is app-web/src/notes.js.
+/// counterpart is app-web/src/notes/notes.js.
 @MainActor
 final class NotesModel: SyncedModel {
     override var app: SyncedApp { .notes }
