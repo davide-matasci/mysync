@@ -255,7 +255,7 @@ try {
 
   // The notes app has the tasks in its replica and shows none of them.
   await notes.page.evaluate(() => window.mysync.notes.syncNow())
-  await eventually(async () => assert.equal(await notes.page.evaluate(() => JSON.parse(window.mysync.notes.replica.task_lists()).length), 1), 'the list reaches the notes app’s replica')
+  await eventually(async () => assert.equal(await notes.page.evaluate(() => JSON.parse(window.mysync.notes.replica.task_lists('2026-01-01')).length), 1), 'the list reaches the notes app’s replica')
   assert.equal(await notes.page.locator('.notes .title').count(), 1)
 
   // Deleting the list puts its tasks in the bin; one restored is in the inbox.
@@ -325,6 +325,45 @@ try {
   const manifest = await (await fetch(`${tasksOrigin}manifest.webmanifest`)).json()
   assert.equal(manifest.name, 'mytasks')
   assert.equal((await fetch(`${tasksOrigin}${manifest.icons[1].src}`)).status, 200)
+
+  // A task that shows from a later day is kept out of today and its list
+  // until then, and waits under Upcoming.
+  await a.page.setViewportSize({ width: 1100, height: 700 })
+  await view(a.page, 'Inbox')
+  const before = await counts(a.page)
+  await add(a.page, 'Pay the subscription')
+  await a.page.locator('.tasks .title', { hasText: 'Pay the subscription' }).click()
+  await field(a.page, 'due').fill(await day(a.page, 2))
+  await field(a.page, 'showFrom').fill(await day(a.page, 3))
+  await a.page.getByRole('button', { name: 'Save', exact: true }).click()
+  await a.page.locator('dialog.task .message', { hasText: 'A task cannot show from a day after the day it is due.' }).waitFor()
+  await field(a.page, 'due').fill('')
+  await shot(a.page, '9-show-from')
+  await a.page.getByRole('button', { name: 'Save', exact: true }).click()
+  await a.page.locator('dialog.task').waitFor({ state: 'detached' })
+  assert.ok(!(await titles(a.page)).includes('Pay the subscription'))
+  assert.deepEqual(await counts(a.page), { ...before, Upcoming: String(Number(before.Upcoming || 0) + 1) })
+  await a.page.getByRole('button', { name: 'Show later (1)' }).click()
+  await a.page.locator('.tasks li.later .meta', { hasText: /^From / }).waitFor()
+  await shot(a.page, '10-later-in-list')
+  await view(a.page, 'Upcoming')
+  await a.page.locator('.tasks li.later', { hasText: 'Pay the subscription' }).waitFor()
+  await shot(a.page, '11-upcoming')
+  // Its day come, it is for today, due or not; one that repeats moves on with its due day.
+  const fee = (await model(a.page, 'laterIn', ''))[0]
+  await model(a.page, 'saveTask', fee.id, { title: fee.title, from: await day(a.page, 0), due: await day(a.page, 1), repeat: { every: 1, unit: 'week', afterDone: false } })
+  await view(a.page, 'Today')
+  const row = a.page.locator('.tasks li', { hasText: 'Pay the subscription' })
+  await row.waitFor()
+  assert.equal(await row.evaluate((li) => li.className), '')
+  await a.page.getByRole('checkbox', { name: 'Done: Pay the subscription' }).click()
+  await row.waitFor({ state: 'detached' })
+  assert.deepEqual(await model(a.page, 'task', fee.id).then((task) => [task.from, task.due]), [await day(a.page, 7), await day(a.page, 8)])
+  await a.page.locator('.toast').getByRole('button', { name: 'Undo' }).click()
+  await row.waitFor()
+  assert.deepEqual(await model(a.page, 'task', fee.id).then((task) => [task.from, task.due]), [await day(a.page, 0), await day(a.page, 1)])
+  await model(a.page, 'trashTask', fee.id)
+  await model(a.page, 'emptyBin')
 
   // Signing out says first what the server has not got, and leaves nothing
   // of the account's data in the browser.

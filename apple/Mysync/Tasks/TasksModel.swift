@@ -66,9 +66,11 @@ final class TasksModel: SyncedModel {
 
     /// The lists, by name. The inbox is not one of them: it is always there.
     @Published private(set) var lists: [TaskList] = []
-    /// Everything due today or overdue, whichever list it is in.
+    /// Everything for today, whichever list it is in: due today or overdue,
+    /// or showing from today or a day before.
     @Published private(set) var due: [TaskItem] = []
-    /// Everything due after today, the soonest first.
+    /// Everything that comes after today, the soonest first: what shows
+    /// from a later day, and what is due on one.
     @Published private(set) var upcoming: [TaskItem] = []
     /// How many tasks without a list are still to do.
     @Published private(set) var inboxCount = 0
@@ -84,9 +86,15 @@ final class TasksModel: SyncedModel {
         replica.task(id: id)
     }
 
-    /// What is still to do in a list, the soonest first; the inbox is "".
+    /// What is to do in a list today, the soonest first; the inbox is "".
+    /// A task that shows from a later day is not among it.
     func open(in list: String) -> [TaskItem] {
-        replica.tasksIn(list: list)
+        (try? replica.tasksIn(list: list, today: today)) ?? []
+    }
+
+    /// The tasks of a list that show from a later day, the first to show first.
+    func later(in list: String) -> [TaskItem] {
+        (try? replica.tasksLaterIn(list: list, today: today)) ?? []
     }
 
     /// What was ticked off in a list, the most recent first.
@@ -94,10 +102,10 @@ final class TasksModel: SyncedModel {
         replica.tasksDoneIn(list: list)
     }
 
-    /// Everything still to do, whichever list it is in, by title.
+    /// Everything still to do, whichever list it is in and whether it shows
+    /// yet or not, by title.
     func everythingOpen() -> [TaskItem] {
-        ([""] + lists.map(\.id))
-            .flatMap { replica.tasksIn(list: $0) }
+        replica.tasksOpen()
             .sorted { $0.title.localizedCaseInsensitiveCompare($1.title) == .orderedAscending }
     }
 
@@ -192,16 +200,16 @@ final class TasksModel: SyncedModel {
 
     /// How many tasks that copy holds.
     var exportCount: Int {
-        ([""] + lists.map(\.id)).reduce(0) { $0 + replica.tasksIn(list: $1).count + replica.tasksDoneIn(list: $1).count }
+        ([""] + lists.map(\.id)).reduce(replica.tasksOpen().count) { $0 + replica.tasksDoneIn(list: $1).count }
     }
 
     override func refresh() {
         super.refresh()
         today = Day.today
-        lists = replica.taskLists()
+        lists = (try? replica.taskLists(today: today)) ?? []
         due = (try? replica.tasksDue(today: today)) ?? []
         upcoming = (try? replica.tasksUpcoming(today: today)) ?? []
-        inboxCount = replica.tasksIn(list: "").count
+        inboxCount = ((try? replica.tasksIn(list: "", today: today)) ?? []).count
         bin = replica.taskBin()
     }
 

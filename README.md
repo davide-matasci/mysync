@@ -110,7 +110,11 @@ days, weeks, months or years, on fixed days or counted from the day it was
 last done. Ticking a repeating task off moves it to its next time after
 today, however many it missed, so it is one task for ever, and ticking it
 off on two devices at once leaves one task, due at the later of the two
-days. Deleting a list puts its tasks in the bin. A task can wait for
+days. A task can have a day it shows from, for what cannot be done
+before: until then it is kept out of today and its list, and is listed,
+greyed, with what is coming and under "later" in its list; from that day on
+it is among today's tasks, due or not. Ticking off a repeating task moves
+that day on with the day it is due. Deleting a list puts its tasks in the bin. A task can wait for
 others, in any list: it holds their ids, and whether it is still waiting is
 worked out from what they are now, so one that is ticked off, binned or
 deleted frees it on every device. A waiting task is shown greyed with what

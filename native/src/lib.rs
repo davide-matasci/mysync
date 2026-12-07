@@ -623,6 +623,9 @@ pub struct TaskItem {
     pub list: String,
     /// The day it is due, if it has one.
     pub due: Option<String>,
+    /// The day it shows from, if it has one: before it, the task is not yet
+    /// among what is to do. (Not `from`, which Swift reads as a label.)
+    pub shows_from: Option<String>,
     /// How it comes round again, if it does. (Not `repeat`: that is Swift's own word too.)
     pub repeats: Option<TaskRepeat>,
     /// The same in words; empty when it does not repeat.
@@ -658,6 +661,7 @@ impl From<tasks::Task> for TaskItem {
             notes: task.notes,
             list: task.list,
             due: task.due,
+            shows_from: task.from,
             repeats: task.repeat.map(TaskRepeat::from),
             repeat_text: task.repeat_text,
             done_at: task.done_at,
@@ -697,6 +701,8 @@ pub struct TypedTask {
     pub list: String,
     /// A day, or empty for none.
     pub due: String,
+    /// The day it shows from, or empty for none.
+    pub shows_from: String,
     pub repeats: Option<TaskRepeat>,
     /// The ids of the tasks it waits for.
     pub after: Vec<String>,
@@ -709,6 +715,7 @@ impl From<TypedTask> for tasks::Typed {
             notes: typed.notes,
             list: typed.list,
             due: typed.due,
+            from: Some(typed.shows_from),
             repeat: typed.repeats.map(tasks::Repeat::from),
             after: Some(typed.after),
         }
@@ -1186,15 +1193,32 @@ impl Replica {
         lock(&self.0).task(&id).map(TaskItem::from)
     }
 
-    /// The lists, by name. The inbox is not one of them: it is always there.
-    pub fn task_lists(&self) -> Vec<TaskList> {
-        let lists = lock(&self.0).task_lists();
-        lists.into_iter().map(|list| TaskList { id: list.id, name: list.name, open_count: list.open as u32 }).collect()
+    /// The lists, by name, each with how many tasks are to do in it on
+    /// `today`. The inbox is not one of them: it is always there.
+    pub fn task_lists(&self, today: String) -> Result<Vec<TaskList>> {
+        let lists = lock(&self.0).task_lists(&today)?;
+        Ok(lists
+            .into_iter()
+            .map(|list| TaskList { id: list.id, name: list.name, open_count: list.open as u32 })
+            .collect())
     }
 
-    /// What is still to do in a list, the soonest first; the inbox is `""`.
-    pub fn tasks_in(&self, list: String) -> Vec<TaskItem> {
-        all_tasks(lock(&self.0).tasks_in(&list))
+    /// What is to do in a list on `today`, the soonest first; the inbox is
+    /// `""`. A task that shows from a later day is not among it.
+    pub fn tasks_in(&self, list: String, today: String) -> Result<Vec<TaskItem>> {
+        Ok(all_tasks(lock(&self.0).tasks_in(&list, &today)?))
+    }
+
+    /// The tasks of a list that show from a day after `today`, the first to
+    /// show first.
+    pub fn tasks_later_in(&self, list: String, today: String) -> Result<Vec<TaskItem>> {
+        Ok(all_tasks(lock(&self.0).tasks_later_in(&list, &today)?))
+    }
+
+    /// Everything still to do, whichever list it is in and whether it shows
+    /// yet or not.
+    pub fn tasks_open(&self) -> Vec<TaskItem> {
+        all_tasks(lock(&self.0).tasks_open())
     }
 
     /// What was ticked off in a list, the most recent first.
@@ -1202,12 +1226,14 @@ impl Replica {
         all_tasks(lock(&self.0).tasks_done_in(&list))
     }
 
-    /// Everything due on `today`, where the user is, or before.
+    /// Everything for `today`, where the user is: due then or before, or
+    /// showing from then or before.
     pub fn tasks_due(&self, today: String) -> Result<Vec<TaskItem>> {
         Ok(all_tasks(lock(&self.0).tasks_due(&today)?))
     }
 
-    /// Everything due after `today`, the soonest first.
+    /// Everything that comes after `today`, the soonest first: what shows
+    /// from a later day, and what is due on one.
     pub fn tasks_upcoming(&self, today: String) -> Result<Vec<TaskItem>> {
         Ok(all_tasks(lock(&self.0).tasks_upcoming(&today)?))
     }
@@ -1229,10 +1255,11 @@ impl Replica {
         Ok(lock(&self.0).complete_task(&id, now, &today)?)
     }
 
-    /// Takes a tick back: the task is to do again, due and last done as `before` was.
+    /// Takes a tick back: the task is to do again, due, last done and showing from as `before` was.
     pub fn untick_task(&self, before: TaskItem, now: i64) -> Result<()> {
         let (due, last_done) = (before.due.unwrap_or_default(), before.last_done.unwrap_or_default());
-        Ok(lock(&self.0).untick_task(&before.id, &due, &last_done, now)?)
+        let from = before.shows_from.unwrap_or_default();
+        Ok(lock(&self.0).untick_task(&before.id, &due, &last_done, &from, now)?)
     }
 
     /// Makes a task that was ticked off one to do again.

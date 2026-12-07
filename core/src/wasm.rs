@@ -414,21 +414,34 @@ impl Replica {
         self.0.task(id).map(|task| to_json(&task)).transpose()
     }
 
-    /// The lists of tasks, by name: `[{ id, name, open }]`. The inbox is not one of them.
-    pub fn task_lists(&self) -> JsResult<String> {
-        to_json(&self.0.task_lists())
+    /// The lists of tasks, by name: `[{ id, name, open }]`, `open` being how
+    /// many are to do on `today`. The inbox is not one of them.
+    pub fn task_lists(&self, today: &str) -> JsResult<String> {
+        to_json(&self.0.task_lists(today)?)
     }
 
-    /// What is still to do in a list; the inbox is the empty id.
-    pub fn tasks_in(&self, list: &str) -> JsResult<String> {
-        to_json(&self.0.tasks_in(list))
+    /// What is to do in a list on `today`; the inbox is `""`. A task that
+    /// shows from a later day is not among it.
+    pub fn tasks_in(&self, list: &str, today: &str) -> JsResult<String> {
+        to_json(&self.0.tasks_in(list, today)?)
+    }
+
+    /// The tasks of a list that show from a day after `today`.
+    pub fn tasks_later_in(&self, list: &str, today: &str) -> JsResult<String> {
+        to_json(&self.0.tasks_later_in(list, today)?)
+    }
+
+    /// Everything still to do, whether it shows yet or not.
+    pub fn tasks_open(&self) -> JsResult<String> {
+        to_json(&self.0.tasks_open())
     }
 
     pub fn tasks_done_in(&self, list: &str) -> JsResult<String> {
         to_json(&self.0.tasks_done_in(list))
     }
 
-    /// Everything due on `today` (`2026-03-31`, where the user is) or before.
+    /// Everything for `today` (`2026-03-31`, where the user is): due then or
+    /// before, or showing from then or before.
     pub fn tasks_due(&self, today: &str) -> JsResult<String> {
         to_json(&self.0.tasks_due(today)?)
     }
@@ -442,7 +455,7 @@ impl Replica {
     }
 
     /// Writes a task, a new one when `id` is empty; `typed_json` is
-    /// `{ title, notes, list, due, repeat: { every, unit, afterDone } | null }`.
+    /// `{ title, notes, list, due, from, repeat: { every, unit, afterDone } | null }`.
     /// Says which task it is.
     pub fn save_task(&mut self, id: &str, typed_json: &str, now: f64) -> JsResult<String> {
         let typed: tasks::Typed = serde_json::from_str(typed_json)?;
@@ -454,9 +467,9 @@ impl Replica {
         Ok(self.0.complete_task(id, now as i64, today)?)
     }
 
-    /// Takes a tick back: due and last done as they were before it.
-    pub fn untick_task(&mut self, id: &str, due: &str, last_done: &str, now: f64) -> JsResult<()> {
-        Ok(self.0.untick_task(id, due, last_done, now as i64)?)
+    /// Takes a tick back: due, last done and showing from as they were before it.
+    pub fn untick_task(&mut self, id: &str, due: &str, last_done: &str, from: &str, now: f64) -> JsResult<()> {
+        Ok(self.0.untick_task(id, due, last_done, from, now as i64)?)
     }
 
     pub fn reopen_task(&mut self, id: &str, now: f64) -> JsResult<()> {

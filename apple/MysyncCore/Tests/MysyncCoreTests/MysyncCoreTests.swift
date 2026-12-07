@@ -105,11 +105,11 @@ final class MysyncCoreTests: XCTestCase {
         let home = try restarted.saveTaskList(id: nil, name: "Home", now: now())
         let weekly = TaskRepeat(every: 1, unit: .week, afterDone: false)
         let bins = try restarted.saveTask(
-            id: nil, typed: TypedTask(title: "Bins", notes: "", list: home, due: "2026-03-02", repeats: weekly, after: []), now: now()
+            id: nil, typed: TypedTask(title: "Bins", notes: "", list: home, due: "2026-03-02", showsFrom: "", repeats: weekly, after: []), now: now()
         )
         try await sync(session, restarted)
         try await sync(Session(info: laptop), onLaptop)
-        XCTAssertEqual(onLaptop.taskLists(), [TaskList(id: home, name: "Home", openCount: 1)])
+        XCTAssertEqual(try onLaptop.taskLists(today: "2026-03-02"), [TaskList(id: home, name: "Home", openCount: 1)])
         try restarted.completeTask(id: bins, now: now(), today: "2026-03-02")
         try onLaptop.completeTask(id: bins, now: now(), today: "2026-03-10")
         try await sync(session, restarted)
@@ -124,7 +124,7 @@ final class MysyncCoreTests: XCTestCase {
 
         // A task waits for another until that one is ticked off.
         let plain = { (title: String, after: [String]) in
-            TypedTask(title: title, notes: "", list: "", due: "", repeats: nil, after: after)
+            TypedTask(title: title, notes: "", list: "", due: "", showsFrom: "", repeats: nil, after: after)
         }
         let paint = try restarted.saveTask(id: nil, typed: plain("Buy paint", []), now: now())
         let wall = try restarted.saveTask(id: nil, typed: plain("Paint the wall", [paint]), now: now())
@@ -133,6 +133,18 @@ final class MysyncCoreTests: XCTestCase {
         XCTAssertThrowsError(try restarted.saveTask(id: paint, typed: plain("Buy paint", [wall]), now: now()))
         try restarted.completeTask(id: paint, now: now(), today: "2026-03-10")
         XCTAssertEqual(restarted.task(id: wall)?.waitingFor, [])
+
+        // A task that shows from a later day is kept out of what is to do
+        // until then, and is with what is coming.
+        let fee = try restarted.saveTask(
+            id: nil, typed: TypedTask(title: "Pay the fee", notes: "", list: "", due: "", showsFrom: "2026-12-01", repeats: nil, after: []), now: now()
+        )
+        XCTAssertEqual(restarted.task(id: fee)?.showsFrom, "2026-12-01")
+        XCTAssertFalse(try restarted.tasksIn(list: "", today: "2026-11-30").map(\.id).contains(fee))
+        XCTAssertEqual(try restarted.tasksLaterIn(list: "", today: "2026-11-30").map(\.id), [fee])
+        XCTAssertTrue(try restarted.tasksUpcoming(today: "2026-11-30").map(\.id).contains(fee))
+        XCTAssertTrue(try restarted.tasksDue(today: "2026-12-01").map(\.id).contains(fee))
+        XCTAssertTrue(restarted.tasksOpen().map(\.id).contains(fee))
 
         // Signed out, the device is told so, and keeps its notes.
         try check(response: await send(session.logoutRequest()))

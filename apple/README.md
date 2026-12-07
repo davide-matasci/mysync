@@ -85,7 +85,7 @@ either way, because the notes app needs it without asking. A device with no
 passcode cannot lock the vault. A password or code copied from a login
 leaves the clipboard after a minute and is not handed to other devices.
 
-The tasks app opens on what is due today. A tick can be taken back for a few
+The tasks app opens on what is due today, and what shows from today or a day before. A tick can be taken back for a few
 seconds, also for a task that repeats. It does not alert: what is due shows
 when the app is opened.
 
