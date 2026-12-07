@@ -1,0 +1,60 @@
+# Archives the iOS apps and uploads them to TestFlight, with
+# scripts/testflight.sh. It runs only when started by hand: Actions →
+# TestFlight → Run workflow.
+#
+# It needs, in the repository's settings (Secrets and variables → Actions):
+#   variable MYSYNC_TEAM    the Apple Developer team that signs the apps
+#   secret ASC_KEY_P8       an App Store Connect API key: what the .p8 file holds
+#   secret ASC_KEY_ID       that key's ID
+#   secret ASC_ISSUER_ID    the issuer ID shown above the keys
+name: TestFlight
+
+on:
+  workflow_dispatch:
+    inputs:
+      app:
+        description: Which app
+        type: choice
+        default: all four
+        options: [all four, Mysync, Myvault, Mytasks, Mycontacts]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: testflight
+
+jobs:
+  upload:
+    name: Upload
+    # Apple takes only what Xcode 26 or later built.
+    runs-on: macos-26
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+      - run: rustup toolchain install stable --profile minimal && rustup default stable
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Build the Swift package
+        run: sh scripts/build-apple.sh
+
+      - name: Archive and upload
+        env:
+          MYSYNC_TEAM: ${{ vars.MYSYNC_TEAM }}
+          ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          APP: ${{ inputs.app }}
+        run: |
+          if [ -z "$ASC_KEY_P8" ] || [ -z "$ASC_KEY_ID" ] || [ -z "$ASC_ISSUER_ID" ]; then
+            echo "::error::Set the secrets ASC_KEY_P8, ASC_KEY_ID and ASC_ISSUER_ID first."
+            exit 1
+          fi
+          export ASC_KEY_PATH="$RUNNER_TEMP/asc.p8"
+          printf '%s\n' "$ASC_KEY_P8" > "$ASC_KEY_PATH"
+          trap 'rm -f "$ASC_KEY_PATH"' EXIT
+          if [ "$APP" = "all four" ]; then
+            sh scripts/testflight.sh upload
+          else
+            sh scripts/testflight.sh upload "$APP"
+          fi
