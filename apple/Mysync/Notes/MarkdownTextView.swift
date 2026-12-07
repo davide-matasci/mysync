@@ -13,6 +13,8 @@ struct MarkdownTextView: UIViewRepresentable {
     var links = NoteLinks()
     /// Whether the keyboard may check spelling, correct and capitalise.
     var assistance = true
+    /// Lets the screen around the editor open the search within the note.
+    var find: NoteFind?
     /// Called at once for every change the user makes.
     let changed: (String) -> Void
 
@@ -31,6 +33,10 @@ struct MarkdownTextView: UIViewRepresentable {
         view.keyboardDismissMode = .interactive
         view.textContainerInset = UIEdgeInsets(top: 12, left: 12, bottom: 12, right: 12)
         view.backgroundColor = .clear
+        // The system's own find and replace: its bar sits above the keyboard,
+        // and Cmd+F opens it from a hardware keyboard.
+        view.isFindInteractionEnabled = true
+        find?.view = view
         context.coordinator.attach(to: view)
         return view
     }
@@ -38,6 +44,7 @@ struct MarkdownTextView: UIViewRepresentable {
     func updateUIView(_ view: UITextView, context: Context) {
         context.coordinator.changed = changed
         context.coordinator.links = links
+        find?.view = view
         if (view.autocorrectionType != .no) != assistance {
             view.autocorrectionType = assistance ? .default : .no
             view.spellCheckingType = assistance ? .default : .no
@@ -50,7 +57,7 @@ struct MarkdownTextView: UIViewRepresentable {
         context.coordinator.drawLinks()
     }
 
-    final class Coordinator: NSObject, UITextViewDelegate, UIGestureRecognizerDelegate {
+    final class Coordinator: NSObject, UITextViewDelegate, UIGestureRecognizerDelegate, NSTextStorageDelegate {
         var changed: (String) -> Void
         var links: NoteLinks
         private weak var view: UITextView?
@@ -59,6 +66,8 @@ struct MarkdownTextView: UIViewRepresentable {
         /// The tables in the text, as the core laid them out at the last change.
         private var tables: [TextTable] = []
         private var sent: String?
+        /// Whether a look at what the find bar may have replaced is on its way.
+        private var checking = false
 
         init(links: NoteLinks, changed: @escaping (String) -> Void) {
             self.links = links
@@ -86,7 +95,22 @@ struct MarkdownTextView: UIViewRepresentable {
             let tap = UITapGestureRecognizer(target: self, action: #selector(tapped))
             tap.delegate = self
             view.addGestureRecognizer(tap)
+            view.textStorage.delegate = self
             restyle()
+        }
+
+        /// A replace from the find bar changes the text without the view
+        /// saying so the way it does for typing. Whatever changed the
+        /// characters, the note is saved if it now reads differently.
+        func textStorage(_ storage: NSTextStorage, didProcessEditing edited: NSTextStorage.EditActions, range: NSRange, changeInLength: Int) {
+            guard edited.contains(.editedCharacters), !checking else { return }
+            checking = true
+            DispatchQueue.main.async { [weak self] in
+                guard let self else { return }
+                self.checking = false
+                guard let view = self.view, view.markedTextRange == nil, self.plain() != self.sent else { return }
+                self.textViewDidChange(view)
+            }
         }
 
         /// Brings in a text from outside: the note being opened, or a sync.
@@ -412,6 +436,17 @@ struct MarkdownTextView: UIViewRepresentable {
                 bar.show(SlashCommand.all.map { command in .init(title: command.label) { [weak self] in self?.run(command) } })
             }
         }
+    }
+}
+
+/// Opens the search within a note from outside the editor.
+final class NoteFind {
+    weak var view: UITextView?
+
+    func show() {
+        guard let view else { return }
+        view.becomeFirstResponder()
+        view.findInteraction?.presentFindNavigator(showingReplace: false)
     }
 }
 
