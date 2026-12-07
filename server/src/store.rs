@@ -279,6 +279,17 @@ impl Store {
         )?)
     }
 
+    /// How many items the account holds on the server, those deleted left
+    /// out. What they are is not the server's to know: notes, logins, tasks
+    /// and contacts count alike.
+    pub fn item_count(&self, user_id: i64) -> Result<u64> {
+        Ok(self.conn().query_row(
+            "SELECT COUNT(*) FROM items WHERE user_id = ?1 AND deleted = 0",
+            params![user_id],
+            |r| r.get(0),
+        )?)
+    }
+
     /// Sets a new password. Every other session of the account ends; the one
     /// that asked, `token`, stays.
     pub fn change_password(&self, user_id: i64, token: &str, request: &PasswordRequest) -> Result<()> {

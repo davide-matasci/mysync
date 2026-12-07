@@ -259,7 +259,7 @@ async fn two_step_sign_in_asks_for_a_code_that_works_once() {
     let app = app(Registration::Open);
     let token = signed_in(&app, "ada", 1).await;
     let (_, account) = call(&app, "GET", "/v1/account", Some(&token), Value::Null).await;
-    assert_eq!(account, json!({ "username": "ada", "two_step": false }));
+    assert_eq!(account, json!({ "username": "ada", "two_step": false, "items": 0 }));
 
     let (status, setup) = call(&app, "POST", "/v1/totp/setup", Some(&token), json!({})).await;
     assert_eq!(status, StatusCode::OK);
@@ -347,10 +347,13 @@ async fn a_deletion_keeps_the_proof_that_a_device_made_it() {
     let (_, response) = call(&app, "POST", "/v1/sync", Some(&token), round(&mut there)).await;
     there.finish_sync(&serde_json::from_value(response).unwrap()).unwrap();
     assert!(there.get(&id).is_some());
+    // The account's count has it, until it is deleted.
+    assert_eq!(call(&app, "GET", "/v1/account", Some(&token), Value::Null).await.1["items"], 1);
 
     here.delete(&id, 2).unwrap();
     let (_, response) = call(&app, "POST", "/v1/sync", Some(&token), round(&mut here)).await;
     here.finish_sync(&serde_json::from_value(response).unwrap()).unwrap();
+    assert_eq!(call(&app, "GET", "/v1/account", Some(&token), Value::Null).await.1["items"], 0);
 
     // The other device is given the sealed deletion, and so believes it.
     let (_, response) = call(&app, "POST", "/v1/sync", Some(&token), round(&mut there)).await;

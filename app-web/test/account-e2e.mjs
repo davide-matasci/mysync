@@ -103,6 +103,8 @@ try {
   await account.getByRole('button', { name: 'Create account' }).click()
   await account.getByText('Signed in as davide').waitFor()
   await account.getByText('Off: signing in asks for your password only.').waitFor()
+  // Nothing is kept on the server yet, and the page says so.
+  await account.getByText('0 items: your notes, passwords, tasks and contacts together.').waitFor()
   await picture(account, 'signed-in')
   await account.reload()
   await account.getByText('Signed in as davide').waitFor()
@@ -180,6 +182,9 @@ try {
   assert.match(asked, /1 change to your logins/, 'the account page knows of the login being typed')
   await vault.getByRole('button', { name: 'Save', exact: true }).click()
   await vault.locator('.status', { hasText: 'All changes saved' }).waitFor()
+  // The note and the login are on the server now, and the count follows the apps' syncing.
+  await account.getByText(/^[1-9]\d* items?: your notes/).waitFor()
+  await picture(account, 'items')
   account.on('dialog', (dialog) => dialog.accept())
   await account.getByRole('button', { name: 'Sign out' }).click()
   await vault.getByRole('button', { name: 'Sign in' }).waitFor()

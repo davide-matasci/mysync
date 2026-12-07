@@ -504,6 +504,13 @@ impl Session {
         Ok(response.read::<Value>()?.get("two_step") == Some(&Value::Bool(true)))
     }
 
+    /// How many items the account holds on the server, from the answer to
+    /// [`Session::account_request`]: everything every app keeps there, less
+    /// what is deleted. None from a server too old to say.
+    pub fn stored_items(&self, response: &Response) -> Result<Option<u64>> {
+        Ok(response.read::<Value>()?.get("items").and_then(Value::as_u64))
+    }
+
     /// Starts turning two-step sign-in on.
     pub fn two_step_setup_request(&self) -> Result<Request> {
         self.post("/v1/totp/setup", &json!({}))

@@ -96,6 +96,8 @@ async fn an_account_from_creation_to_a_new_password() {
     // Two-step sign-in starts off, and its setup key passes the core's check.
     let answer = send(&app, laptop.account_request()).await;
     assert!(!laptop.two_step_on(&answer).unwrap());
+    // The account page's count comes with it; an older server leaves it out.
+    assert!(laptop.stored_items(&answer).unwrap().is_some());
     let answer = send(&app, laptop.two_step_setup_request().unwrap()).await;
     laptop.two_step_setup(&answer).unwrap();
 

@@ -23,9 +23,11 @@ struct Account {
         try check(response: await send(session.logoutOthersRequest()))
     }
 
-    /// Whether two-step sign-in is on for the account.
-    func twoStepOn() async throws -> Bool {
-        try session.twoStepOn(response: await send(session.accountRequest()))
+    /// What the server says of the account: whether two-step sign-in is on,
+    /// and how many items it holds (nil from a server too old to say).
+    func state() async throws -> (twoStep: Bool, items: UInt64?) {
+        let response = await send(session.accountRequest())
+        return (try session.twoStepOn(response: response), try session.storedItems(response: response))
     }
 
     /// Starts turning two-step sign-in on: the key for the authenticator app.
@@ -59,6 +61,9 @@ struct AccountView: View {
     /// Whether two-step sign-in is on; nil until the server has said.
     @State private var twoStep: Bool?
     @State private var twoStepProblem = ""
+    /// How many items the account holds on the server; nil until it has said,
+    /// and from a server too old to say.
+    @State private var items: UInt64?
     /// What was just done on one of the screens below.
     @State private var done = ""
     @State private var confirmingSignOut = false
@@ -113,6 +118,15 @@ struct AccountView: View {
                 Text("This device")
             } footer: {
                 Text("When each mysync app last synced with the server. Each syncs on its own while it is open.")
+            }
+            if let items {
+                Section {
+                    LabeledContent("Items", value: items.formatted())
+                } header: {
+                    Text("On the server")
+                } footer: {
+                    Text("Everything your account keeps on the server: your notes, logins, tasks and contacts together.")
+                }
             }
             Section {
                 Button {
@@ -176,7 +190,9 @@ struct AccountView: View {
 
     private func checkTwoStep() async {
         do {
-            twoStep = try await account.twoStepOn()
+            let state = try await account.state()
+            twoStep = state.twoStep
+            items = state.items
             twoStepProblem = ""
         } catch {
             twoStepProblem = "Two-step sign-in cannot be checked right now (\(words(error)))."

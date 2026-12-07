@@ -197,6 +197,11 @@ impl Session {
         self.0.two_step_on(&answer(response)?).map_err(fail)
     }
 
+    /// As a number a page can use as it is; no account holds enough to lose any of it.
+    pub fn stored_items(&self, response: &str) -> JsResult<Option<f64>> {
+        Ok(self.0.stored_items(&answer(response)?).map_err(fail)?.map(|items| items as f64))
+    }
+
     pub fn two_step_setup_request(&self) -> JsResult<String> {
         sent(self.0.two_step_setup_request())
     }

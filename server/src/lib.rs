@@ -212,7 +212,9 @@ async fn logout_others(State(app): State<App>, headers: HeaderMap) -> ApiResult 
 
 async fn account(State(app): State<App>, headers: HeaderMap) -> ApiResult {
     let (user, username) = app.session(&headers)?;
-    Ok(Json(json!({ "username": username, "two_step": app.store.account(user)?.1 })).into_response())
+    let two_step = app.store.account(user)?.1;
+    let items = app.store.item_count(user)?;
+    Ok(Json(json!({ "username": username, "two_step": two_step, "items": items })).into_response())
 }
 
 async fn password(
