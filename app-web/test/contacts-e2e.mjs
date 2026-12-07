@@ -226,7 +226,21 @@ try {
   await a.page.getByLabel('Search contacts').fill('nobody')
   await a.page.getByText('No contact matches.').waitFor()
   await a.page.getByLabel('Search contacts').fill('')
+
+  // One contact is the user's own: it leads the list, here and on the other device.
+  await a.page.locator('.notes .title', { hasText: 'Zeta Ltd' }).click()
+  await a.page.getByRole('button', { name: 'This is me', exact: true }).click()
+  await a.page.locator('.contact h2 .badge.me').waitFor()
+  assert.deepEqual(await titles(a.page), ['Zeta LtdMe', 'Ada King Lovelace', 'Grace Hopper'])
+  await saved(a.page)
+  await sync(b.page)
+  await eventually(async () => assert.equal((await titles(b.page))[0], 'Zeta LtdMe'), 'the other device has it on top too')
+  await a.page.locator('.notes .title', { hasText: 'Grace Hopper' }).click()
+  await a.page.getByRole('button', { name: 'This is me', exact: true }).click()
+  assert.deepEqual(await titles(a.page), ['Grace HopperMe', 'Ada King Lovelace', 'Zeta Ltd'])
   await shot(a.page, '5-list')
+  await a.page.getByRole('button', { name: 'This is not me', exact: true }).click()
+  assert.deepEqual(await titles(a.page), ['Ada King Lovelace', 'Grace Hopper', 'Zeta Ltd'])
 
   // The export is a file other address books read.
   await a.page.getByRole('button', { name: 'Settings' }).click()

@@ -542,6 +542,8 @@ pub struct Contact {
     pub unsent: bool,
     /// Set while the contact is in the bin: when it was put there.
     pub trashed_at: Option<i64>,
+    /// Whether this is the user's own card; one at most is.
+    pub me: bool,
 }
 
 impl From<contacts::Contact> for Contact {
@@ -555,6 +557,7 @@ impl From<contacts::Contact> for Contact {
             conflict_of: contact.conflict_of,
             unsent: contact.unsent,
             trashed_at: contact.trashed_at,
+            me: contact.me,
         }
     }
 }
@@ -1124,6 +1127,12 @@ impl Replica {
         Ok(lock(&self.0).revert_contact(&id, &version.into(), now)?)
     }
 
+    /// Says that a contact is the user's own card, or no longer is. One at
+    /// most is, and it leads the list.
+    pub fn set_my_contact(&self, id: String, mine: bool, now: i64) -> Result<()> {
+        Ok(lock(&self.0).set_my_contact(&id, mine, now)?)
+    }
+
     /// Deleting: the contact goes to the bin and stays there.
     pub fn trash_contact(&self, id: String, now: i64) -> Result<()> {
         Ok(lock(&self.0).trash_contact(&id, now)?)
@@ -1579,6 +1588,10 @@ mod tests {
         assert_eq!((replica.find_contacts("0791".into()).len(), replica.notes().len()), (1, 0));
         replica.revert_contact(ada.id.clone(), ada.typed.clone(), 3).unwrap();
         assert_eq!(replica.contact(ada.id.clone()).unwrap().typed, ada.typed);
+        replica.set_my_contact(ada.id.clone(), true, 3).unwrap();
+        assert!(replica.contacts()[0].me);
+        replica.set_my_contact(ada.id.clone(), false, 3).unwrap();
+        assert!(!replica.contact(ada.id.clone()).unwrap().me);
         replica.trash_contact(ada.id.clone(), 4).unwrap();
         assert!(replica.export_contacts_vcf().is_empty());
         assert_eq!((replica.contact_bin().len(), replica.empty_contact_bin(5).unwrap()), (1, 1));

@@ -543,6 +543,12 @@ impl Replica {
         self.0.save_contact((!id.is_empty()).then_some(id), &typed, now as i64).map_err(|error| fail(error.into()))
     }
 
+    /// Says that a contact is the user's own card, or no longer is. One at
+    /// most is; it leads the list and has `me` set.
+    pub fn set_my_contact(&mut self, id: &str, mine: bool, now: f64) -> JsResult<()> {
+        Ok(self.0.set_my_contact(id, mine, now as i64)?)
+    }
+
     pub fn trash_contact(&mut self, id: &str, now: f64) -> JsResult<()> {
         Ok(self.0.trash_contact(id, now as i64)?)
     }

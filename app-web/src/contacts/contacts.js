@@ -34,6 +34,12 @@ export class Contacts extends Synced {
     return saved
   }
 
+  /** Says that a contact is the user's own card, or no longer is. One at most is; it leads the list. */
+  setMyContact(id, mine) {
+    core(() => this.replica.set_my_contact(id, mine, Date.now()))
+    this.changed()
+  }
+
   /** Deleting a contact: it goes to the bin, where it stays until restored or the bin is emptied. */
   trashContact(id) {
     this.replica.trash_contact(id, Date.now())

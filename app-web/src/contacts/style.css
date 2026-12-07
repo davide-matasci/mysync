@@ -38,3 +38,8 @@ form.edit .actions { display: flex; gap: 0.5rem; justify-content: flex-end; }
 
 .preview .rows { margin-top: 0.6rem; }
 .signin .link { align-self: flex-start; font-size: 0.9rem; }
+
+/* The user's own card. */
+.badge.me { background: var(--accent); color: var(--accent-text); margin: 0 0 0 0.4rem; font-size: 0.75rem; font-weight: 600; vertical-align: middle; }
+.contact .mine { margin: 0 auto; padding-top: 0; padding-bottom: 0.3rem; }
+.contact .mine .link { padding: 0; font-size: 0.9rem; }

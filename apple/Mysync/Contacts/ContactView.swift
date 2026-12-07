@@ -34,7 +34,7 @@ struct ContactView: View {
                 }
                 Section {
                 } footer: {
-                    Text("Changed \(Date(timeIntervalSince1970: Double(contact.updatedAt) / 1000).formatted(date: .abbreviated, time: .shortened))")
+                    Text("\(contact.me ? "This is your own card. " : "")Changed \(Date(timeIntervalSince1970: Double(contact.updatedAt) / 1000).formatted(date: .abbreviated, time: .shortened))")
                 }
             }
         }
@@ -48,6 +48,15 @@ struct ContactView: View {
                 Button("Edit") { editing = true }
                 Menu {
                     Button { showingHistory = true } label: { Label("History", systemImage: "clock.arrow.circlepath") }
+                    if let contact {
+                        // One contact can be the user's own card: it leads the list.
+                        Button {
+                            contacts.setMine(id, !contact.me)
+                            contacts.say(contact.me ? "No longer your card." : "This is your card now.")
+                        } label: {
+                            Label(contact.me ? "This is not me" : "This is me", systemImage: contact.me ? "person.crop.circle.badge.minus" : "person.crop.circle.badge.checkmark")
+                        }
+                    }
                     Button(role: .destructive) {
                         contacts.trash(id)
                         contacts.say("Moved to the bin.")

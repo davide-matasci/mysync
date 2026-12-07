@@ -99,7 +99,7 @@ async function openContacts(session) {
     const items = shown.map((contact) =>
       h('li', { class: contact.id === openId ? 'selected' : '' },
         h('button', { type: 'button', onclick: () => select(contact.id) },
-          h('span.title', {}, contact.conflictOf && h('span.badge', {}, 'Conflict copy'), contact.title),
+          h('span.title', {}, contact.conflictOf && h('span.badge', {}, 'Conflict copy'), contact.title, contact.me && h('span.badge.me', {}, 'Me')),
           h('span.meta', {}, contact.unsent && h('span.unsent', { title: 'Not yet on the server' }, '● '), under(contact)),
         ),
       ),
@@ -171,9 +171,14 @@ async function openContacts(session) {
     if (editing) return
     const contact = contacts.contact(openId)
     if (!contact) return body.replaceChildren()
+    // One contact can be the user's own card: it leads the list.
+    const mine = !contact.trashedAt && h('p.mine', {},
+      h('button.link', { type: 'button', onclick: () => { contacts.setMyContact(contact.id, !contact.me); select(contact.id) } },
+        contact.me ? 'This is not me' : 'This is me'))
     body.replaceChildren(
-      h('h2', {}, contact.title),
+      h('h2', {}, contact.title, contact.me && h('span.badge.me', {}, 'Me')),
       fields(contact),
+      mine,
       h('p.when', {}, `Changed ${new Date(contact.updatedAt).toLocaleString()}`),
     )
   }

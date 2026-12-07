@@ -1,7 +1,7 @@
 import MysyncCore
 import SwiftUI
 
-/// Every contact, by name, with a search field on top.
+/// Every contact, by name after the user's own, with a search field on top.
 struct ContactListView: View {
     @ObservedObject var contacts: ContactsModel
     let signOut: () -> Void
@@ -79,7 +79,18 @@ struct ContactRow: View {
                 .frame(width: 38, height: 38)
                 .background(Color.mysync.opacity(0.12), in: Circle())
             VStack(alignment: .leading, spacing: 3) {
-                Text(contact.title).font(.headline).lineLimit(1)
+                HStack(spacing: 6) {
+                    Text(contact.title).font(.headline).lineLimit(1)
+                    if contact.me {
+                        // The user's own card.
+                        Text("Me")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 1)
+                            .background(Color.mysync, in: Capsule())
+                    }
+                }
                 if !under.isEmpty {
                     Text(under).font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
                 }
