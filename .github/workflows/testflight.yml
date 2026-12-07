@@ -27,11 +27,18 @@ concurrency:
 jobs:
   upload:
     name: Upload
-    # Apple takes only what Xcode 26 or later built.
-    runs-on: macos-26
+    # From April 2027 Apple takes only what Xcode 27 or later built, with the
+    # iOS 27 SDK. GitHub keeps Xcode 27 on an image of its own (xcode-27, on
+    # macOS 27); macos-26 has Xcode 26 only. The version is pinned: when the
+    # image drops it, the first step fails and names the ones it has.
+    runs-on: xcode-27
     timeout-minutes: 60
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
     steps:
       - uses: actions/checkout@v7
+      - name: Xcode version
+        run: xcodebuild -version || { ls -d /Applications/Xcode*.app; exit 1; }
       - run: rustup toolchain install stable --profile minimal && rustup default stable
       - uses: Swatinem/rust-cache@v2
 
