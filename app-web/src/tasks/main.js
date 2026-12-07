@@ -2,7 +2,7 @@ import { signIn } from '../account.js'
 import { signInForm } from '../account-forms.js'
 import { h } from '../dom.js'
 import { accountSetting, appMenu } from '../menu.js'
-import { lastSyncedLine, leaveSignedOut, openStored, show, showTakenOver, startApp, statusButton } from '../shell.js'
+import { leaveSignedOut, openStored, show, showTakenOver, startApp, statusButton } from '../shell.js'
 import { saveSession, setUnsent } from '../storage.js'
 import { claimTab, releaseTab } from '../tab.js'
 import { updateNotice } from '../update.js'
@@ -330,7 +330,7 @@ async function openTasks(session) {
         h('hr'),
         accountSetting(),
         h('hr'),
-        h('p.hint', {}, 'Signed in as ', h('strong', {}, session.username), ' on ', new URL(session.server).host, '. ', lastSyncedLine(tasks)),
+        h('p.hint', {}, 'Signed in as ', h('strong', {}, session.username), ' on ', new URL(session.server).host),
       ),
     )
     shell.append(dialog)

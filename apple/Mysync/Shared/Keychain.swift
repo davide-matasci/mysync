@@ -60,3 +60,68 @@ enum Keychain {
         while SecItemDelete(item as CFDictionary) == errSecSuccess {}
     }
 }
+
+/// The mysync apps, as the account screen names them.
+enum SyncedApp: String, CaseIterable, Codable {
+    case notes, vault, tasks
+
+    var name: String {
+        switch self {
+        case .notes: "Notes"
+        case .vault: "Passwords"
+        case .tasks: "Tasks"
+        }
+    }
+}
+
+/// When each app last synced on this device, so that the account screen of
+/// every app can say it for all three, as the web's account page does. In
+/// the Keychain because it is the one place the apps share.
+enum SyncTimes {
+    private static let item: [String: Any] = [
+        kSecClass as String: kSecClassGenericPassword,
+        kSecAttrService as String: "xyz.matasci.mysync",
+        kSecAttrAccount as String: "synced",
+    ]
+
+    private struct Synced: Codable {
+        /// "username@server": a time from another account is not this one's.
+        var account: String
+        var at: Date
+    }
+
+    private static func accountOf(_ info: SessionInfo) -> String { "\(info.username)@\(info.server)" }
+
+    private static func all() -> [SyncedApp: Synced] {
+        var query = item
+        query[kSecReturnData as String] = true
+        var found: CFTypeRef?
+        guard SecItemCopyMatching(query as CFDictionary, &found) == errSecSuccess,
+              let data = found as? Data,
+              let all = try? JSONDecoder().decode([SyncedApp: Synced].self, from: data)
+        else { return [:] }
+        return all
+    }
+
+    /// When each app last synced for this account; an app missing has not yet.
+    static func load(for info: SessionInfo) -> [SyncedApp: Date] {
+        all().filter { $0.value.account == accountOf(info) }.mapValues(\.at)
+    }
+
+    static func save(_ app: SyncedApp, at: Date, for info: SessionInfo) {
+        var all = all()
+        all[app] = Synced(account: accountOf(info), at: at)
+        guard let data = try? JSONEncoder().encode(all) else { return }
+        if SecItemUpdate(item as CFDictionary, [kSecValueData as String: data] as CFDictionary) == errSecItemNotFound {
+            var fresh = item
+            fresh[kSecValueData as String] = data
+            fresh[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
+            SecItemAdd(fresh as CFDictionary, nil)
+        }
+    }
+
+    /// Signing out, which is of every app.
+    static func clear() {
+        while SecItemDelete(item as CFDictionary) == errSecSuccess {}
+    }
+}

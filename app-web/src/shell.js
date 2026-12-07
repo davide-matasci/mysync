@@ -5,7 +5,7 @@
 import init from './core/mysync_core.js'
 import { signedOutByServer } from './account.js'
 import { h } from './dom.js'
-import { loadSession, openRecords, syncedText, watchSession } from './storage.js'
+import { loadSession, openRecords, watchSession } from './storage.js'
 
 const root = document.getElementById('app')
 
@@ -66,36 +66,18 @@ export async function openStored(Model, session, app, what) {
   }
 }
 
-/**
- * The sync's status line, which is also the button that syncs now. It keeps
- * itself up to date; pointing at it says when the last sync was.
- */
+/** The sync's status line, which is also the button that syncs now. It keeps itself up to date. */
 export function statusButton(model) {
-  const button = h('button.status', { type: 'button', onclick: () => model.syncNow() })
+  const button = h('button.status', { type: 'button', title: 'Sync now', onclick: () => model.syncNow() })
   const render = () => {
     const { text, kind } = model.status
     button.textContent = text
     button.dataset.kind = kind
-    button.title = `${syncedText(model.lastSynced)}. Sync now.`
   }
   model.addEventListener('change', render)
   model.addEventListener('status', render)
-  model.addEventListener('synced', render)
   render()
   return button
-}
-
-/** When the app last synced, for its settings; it keeps itself up to date while shown. */
-export function lastSyncedLine(model) {
-  const line = h('span.synced', {})
-  const render = () => {
-    // The settings were closed: nothing to keep up to date any more.
-    if (line.textContent && !line.isConnected) return model.removeEventListener('synced', render)
-    line.textContent = `${syncedText(model.lastSynced)}.`
-  }
-  model.addEventListener('synced', render)
-  render()
-  return line
 }
 
 /** Another tab took the account over: this one stops and says so. */

@@ -138,16 +138,11 @@ try {
   await new Promise((r) => setTimeout(r, 500))
   assert.equal(await vault.locator('.sidebar').isVisible(), true, 'the notes did not take the vault\'s tab')
 
-  // The account page says when each app last synced in this browser, as each
-  // does; each app says it in its settings, and on its status line.
+  // The account page says when each app last synced in this browser, as each does.
   await account.locator('.synced', { hasText: /Notes: synced at \d/ }).waitFor()
   await account.locator('.synced', { hasText: /Passwords: synced at \d/ }).waitFor()
   assert.match(await account.locator('.synced').innerText(), /Tasks: not synced yet/)
   await picture(account, 'last-synced')
-  assert.match(await vault.locator('.status').getAttribute('title'), /^Last synced at \d.*Sync now\.$/)
-  await vault.getByRole('button', { name: 'Settings' }).click()
-  await vault.getByText(/Last synced at \d/).waitFor()
-  await vault.getByRole('button', { name: 'Close' }).click()
 
   // The menu leads from the vault to the account page and back, signed in all along.
   await vault.locator('nav.apps').getByRole('link', { name: 'Account' }).click()

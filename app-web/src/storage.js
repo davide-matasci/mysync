@@ -88,9 +88,6 @@ export function syncedWhen(at, now = new Date()) {
   return `on ${date} at ${time}`
 }
 
-/** "Last synced at 21:30", or that no sync has gone through in this browser yet. */
-export const syncedText = (at) => (at ? `Last synced ${syncedWhen(at)}` : 'Not synced yet in this browser')
-
 // Each app has a database of its own: the apps are pages of one site, and so
 // share what the browser keeps, but each is a replica of its own.
 const databaseName = ({ server, username }, app) => `${app}:${username}@${new URL(server).host}`

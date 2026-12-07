@@ -47,35 +47,6 @@ func signOutWarning(unsent: some BinaryInteger, kept: String) -> String {
     return lost + "The other mysync apps on this device are signed out too. Your \(kept) stay on the server."
 }
 
-/// The sync, in every app's settings: when it last went through, what is
-/// waiting if anything is, and the way to sync now.
-struct SyncSection: View {
-    @ObservedObject var model: SyncedModel
-
-    var body: some View {
-        Section {
-            Button {
-                model.syncSoon(after: 0)
-            } label: {
-                HStack {
-                    Label("Sync now", systemImage: "arrow.triangle.2.circlepath")
-                    Spacer()
-                    if model.syncing { ProgressView() }
-                }
-            }
-            .disabled(model.syncing)
-        } header: {
-            Text("Sync")
-        } footer: {
-            Text([model.status, lastSynced + "."].compactMap { $0 }.joined(separator: "\n"))
-        }
-    }
-
-    private var lastSynced: String {
-        model.lastSynced.map { "Last synced \(syncedWhen($0))" } ?? "Not synced yet on this device"
-    }
-}
-
 /// The account, the same screen in every app: its password, two-step
 /// sign-in, and signing out.
 struct AccountView: View {
@@ -93,6 +64,8 @@ struct AccountView: View {
     @State private var confirmingSignOut = false
     @State private var confirmingOthers = false
     @State private var othersProblem = ""
+    /// When each app last synced on this device.
+    @State private var synced: [SyncedApp: Date] = [:]
 
     var body: some View {
         Form {
@@ -133,6 +106,15 @@ struct AccountView: View {
                     : twoStepProblem)
             }
             Section {
+                ForEach(SyncedApp.allCases, id: \.self) { app in
+                    LabeledContent(app.name, value: synced[app].map { "Synced \(syncedWhen($0))" } ?? "Not synced yet")
+                }
+            } header: {
+                Text("This device")
+            } footer: {
+                Text("When each mysync app last synced with the server. Each syncs on its own while it is open.")
+            }
+            Section {
                 Button {
                     confirmingOthers = true
                 } label: {
@@ -169,6 +151,13 @@ struct AccountView: View {
             Text("They keep their notes, logins and tasks, and ask for your password again. This device stays signed in.")
         }
         .task { await checkTwoStep() }
+        .task {
+            // The app syncs while the screen is open: it follows.
+            while !Task.isCancelled {
+                synced = SyncTimes.load(for: info)
+                try? await Task.sleep(nanoseconds: 5_000_000_000)
+            }
+        }
     }
 
     private func signOutOthers() async {

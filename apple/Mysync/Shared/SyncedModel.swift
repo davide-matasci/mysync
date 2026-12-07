@@ -26,8 +26,6 @@ class SyncedModel: ObservableObject {
     @Published private(set) var connection = Connection.ok
     /// Nothing is stored here yet, and no sync has said that this is all there is.
     @Published private var first = false
-    /// When a sync last went through from this app; nil when none has yet.
-    @Published private(set) var lastSynced: Date?
     /// Something a sync did that the user should hear about.
     @Published var notice: String?
     /// What was just done, shown briefly.
@@ -48,12 +46,13 @@ class SyncedModel: ObservableObject {
         replica = try Replica(masterKey: info.masterKey, records: records)
         session = Session(info: info)
         first = records.isEmpty
-        lastSynced = UserDefaults.standard.object(forKey: lastSyncedKey) as? Date
         refresh()
     }
 
-    /// Where this app keeps, for this account, when it last synced.
-    private var lastSyncedKey: String { "lastSynced.\(info.username)@\(info.server)" }
+    /// Which app this is, for the account screen's sync times.
+    var app: SyncedApp { fatalError("a layer says which app it is") }
+    /// When the time was last written: once a minute is enough for what it shows.
+    private var lastWritten: Date?
 
     /// The account's own requests, for the account screen.
     var account: Account { Account(session: session) }
@@ -155,8 +154,11 @@ class SyncedModel: ObservableObject {
             connection = .ok
             // More to send or to fetch, as after a large import or on a new device.
             if outcome.more { again = true } else { first = false }
-            lastSynced = Date()
-            UserDefaults.standard.set(lastSynced, forKey: lastSyncedKey)
+            let now = Date()
+            if now.timeIntervalSince(lastWritten ?? .distantPast) >= 60 {
+                SyncTimes.save(app, at: now, for: info)
+                lastWritten = now
+            }
             refresh()
             synced(outcome)
         } catch let MysyncError.Failed(status, message, unreachable, _, _) {
@@ -186,7 +188,7 @@ class SyncedModel: ObservableObject {
         let request = session.logoutRequest()
         Task.detached { _ = await send(request) }
         store.erase()
-        UserDefaults.standard.removeObject(forKey: lastSyncedKey)
+        SyncTimes.clear()
     }
 
     /// What the account holds is still on its way to this device for the

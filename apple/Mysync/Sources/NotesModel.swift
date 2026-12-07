@@ -7,6 +7,8 @@ import MysyncCore
 /// counterpart is app-web/src/notes.js.
 @MainActor
 final class NotesModel: SyncedModel {
+    override var app: SyncedApp { .notes }
+
     /// Every note that is not in the bin, the most recently changed first.
     @Published private(set) var notes: [Note] = []
     /// The notes in the bin, the most recently binned first.
