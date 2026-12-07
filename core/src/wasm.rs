@@ -348,6 +348,12 @@ impl Replica {
         self.0.login(id).map(|login| to_json(&login)).transpose()
     }
 
+    /// What looking through every login finds: `[{ id, title, about, summary, groups }]`,
+    /// each group `{ title, detail, logins }`.
+    pub fn login_reports(&self) -> JsResult<String> {
+        to_json(&self.0.login_reports())
+    }
+
     /// The logins a search finds.
     pub fn find_logins(&self, text: &str) -> JsResult<String> {
         to_json(&self.0.find_logins(text))

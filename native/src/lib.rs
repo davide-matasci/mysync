@@ -9,7 +9,7 @@
 //! records [`Replica::drain_persist`] hands it, and it carries each
 //! [`Request`] to the server and brings the [`Response`] back.
 
-use mysync_core::{client, crypto, import, notes, tables, tasks, vault};
+use mysync_core::{client, crypto, import, notes, reports, tables, tasks, vault};
 use std::sync::{Arc, Mutex, MutexGuard};
 
 uniffi::setup_scaffolding!();
@@ -333,6 +333,48 @@ impl From<vault::Login> for Login {
 
 fn all_logins(logins: Vec<vault::Login>) -> Vec<Login> {
     logins.into_iter().map(Login::from).collect()
+}
+
+/// A report on the vault: what looking through every login found.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct LoginReport {
+    /// Stays the same from one version to the next: `duplicates`.
+    pub id: String,
+    pub title: String,
+    /// What the report looks for, in a sentence.
+    pub about: String,
+    /// What it found, in a few words.
+    pub summary: String,
+    /// Each thing it found; empty when all is well.
+    pub groups: Vec<LoginReportGroup>,
+}
+
+/// One thing a report found, and the logins it is about.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct LoginReportGroup {
+    pub title: String,
+    pub detail: String,
+    pub logins: Vec<Login>,
+}
+
+impl From<reports::Report> for LoginReport {
+    fn from(report: reports::Report) -> LoginReport {
+        LoginReport {
+            id: report.id,
+            title: report.title,
+            about: report.about,
+            summary: report.summary,
+            groups: report
+                .groups
+                .into_iter()
+                .map(|group| LoginReportGroup {
+                    title: group.title,
+                    detail: group.detail,
+                    logins: all_logins(group.logins),
+                })
+                .collect(),
+        }
+    }
 }
 
 /// What a person fills in for a login.
@@ -833,6 +875,12 @@ impl Replica {
         all_logins(lock(&self.0).find_logins(&text))
     }
 
+    /// The reports on the logins that are not in the bin; worked out on
+    /// this device.
+    pub fn login_reports(&self) -> Vec<LoginReport> {
+        lock(&self.0).login_reports().into_iter().map(LoginReport::from).collect()
+    }
+
     /// Stores what was filled in: a new login when `id` is missing, otherwise
     /// that login changed. Gives back the login's id.
     pub fn save_login(&self, id: Option<String>, typed: TypedLogin, now: i64) -> Result<String> {
@@ -1188,9 +1236,12 @@ mod tests {
         assert_eq!((login.password.as_str(), login.host.as_str()), ("two", "bank.example"));
         assert_eq!(totp_code(login.totp, 0).unwrap().code.len(), 6);
         assert_eq!((replica.find_logins("bank".into()).len(), replica.notes().len()), (1, 0));
+        replica.save_login(None, typed("two", ""), 3).unwrap();
+        let reports = replica.login_reports();
+        assert_eq!((reports[0].id.as_str(), reports[0].groups[0].logins.len()), ("duplicates", 2));
 
         replica.trash_login(id, 4).unwrap();
-        assert_eq!((replica.logins().len(), replica.login_bin().len()), (0, 1));
+        assert_eq!((replica.logins().len(), replica.login_bin().len()), (1, 1));
         assert_eq!(replica.empty_login_bin(5).unwrap(), 1);
         assert_eq!(generate_password(24, true, true, false).unwrap().chars().count(), 24);
     }

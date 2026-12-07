@@ -82,7 +82,7 @@ async function openVault(session) {
       h('header.bar', {}, search, h('button.primary', { type: 'button', onclick: () => edit(null) }, 'New login')),
       list,
       appMenu('vault'),
-      h('footer.bar', {}, status, h('span.spacer'), h('button.link', { type: 'button', onclick: () => showSettings() }, 'Settings')),
+      h('footer.bar', {}, status, h('span.spacer'), h('button.link', { type: 'button', onclick: () => showReports() }, 'Reports'), h('button.link', { type: 'button', onclick: () => showSettings() }, 'Settings')),
     ),
     pane,
     empty,
@@ -379,6 +379,55 @@ async function openVault(session) {
     } catch (error) {
       dialog.lastChild.textContent = `The history could not be loaded: ${error.message}`
     }
+  }
+
+  /** The reports the core has on the logins: first all of them, then what one found. */
+  function showReports() {
+    const dialog = h('dialog.settings.reports')
+    const close = () => dialog.remove()
+    const heading = h('strong')
+    const back = h('button', { type: 'button', onclick: () => all() }, '‹ Reports')
+    const content = h('div.body')
+    const all = () => {
+      heading.textContent = 'Reports'
+      back.classList.add('hidden')
+      content.replaceChildren(
+        h('p.hint', {}, 'Worked out in this browser from your logins; nothing about them is sent anywhere.'),
+        ...vault.reports().map((report) =>
+          h('button.report', { type: 'button', onclick: () => one(report.id) },
+            h('strong', {}, report.title, report.groups.length ? h('span.badge', {}, String(report.groups.length)) : null),
+            h('span.hint', {}, report.summary),
+          ),
+        ),
+      )
+    }
+    const one = (id) => {
+      const report = vault.reports().find((report) => report.id === id)
+      if (!report) return all()
+      heading.textContent = report.title
+      back.classList.remove('hidden')
+      content.replaceChildren(
+        h('p.hint', {}, report.about),
+        h('p', {}, report.summary),
+        ...report.groups.map((group) =>
+          h('section.found', {},
+            h('strong', {}, group.title),
+            h('span.hint', {}, group.detail),
+            h('ul', {}, group.logins.map((login) =>
+              h('li', {}, h('button', { type: 'button', onclick: () => { close(); inBin = false; search.value = ''; select(login.id) } },
+                h('span.title', {}, login.conflictOf && h('span.badge', {}, 'Conflict copy'), login.title),
+                h('span.meta', {}, [login.username, login.host].filter(Boolean).join(' · ') || ' '),
+              )),
+            )),
+          ),
+        ),
+      )
+    }
+    dialog.append(h('header.bar', {}, back, heading, h('span.spacer'), h('button', { type: 'button', onclick: close }, 'Close')), content)
+    all()
+    shell.append(dialog)
+    dialog.addEventListener('close', close)
+    dialog.showModal()
   }
 
   function showSettings() {

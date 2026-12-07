@@ -14,6 +14,10 @@ final class VaultModel: SyncedModel {
     /// The logins in the bin, the most recently binned first.
     @Published private(set) var bin: [Login] = []
 
+    /// What looking through the logins finds; which reports there are and
+    /// what they say is the core's.
+    @Published private(set) var reports: [LoginReport] = []
+
     func login(_ id: String) -> Login? {
         replica.login(id: id)
     }
@@ -83,6 +87,7 @@ final class VaultModel: SyncedModel {
         super.refresh()
         logins = replica.logins()
         bin = replica.loginBin()
+        reports = replica.loginReports()
     }
 
     /// Only what touched a login is this app's to say; the notes app says the rest.

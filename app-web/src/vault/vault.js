@@ -32,6 +32,11 @@ export class Vault extends Synced {
     return login ? JSON.parse(login) : null
   }
 
+  /** What looking through every login finds: `[{ id, title, about, summary, groups }]`, each group `{ title, detail, logins }`. Worked out here; nothing of it is sent. */
+  reports() {
+    return JSON.parse(this.replica.login_reports())
+  }
+
   /** Writes a login, a new one without `id`; `typed` is `{ name, username, password, url, totp, notes }`. */
   saveLogin(id, typed) {
     const saved = core(() => this.replica.save_login(id || '', JSON.stringify(typed), Date.now()))
