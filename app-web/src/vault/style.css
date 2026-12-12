@@ -21,10 +21,13 @@ select, textarea { font: inherit; color: inherit; border: 1px solid var(--line);
 .row button { flex-shrink: 0; padding: 0.3rem 0.7rem; font-size: 0.85rem; background: var(--bg); }
 .row .left { font-size: 0.8rem; color: var(--muted); font-variant-numeric: tabular-nums; min-width: 2.2rem; text-align: right; }
 
-.reports { display: flex; flex-direction: column; gap: 0.1rem; padding: 0.5rem 0.4rem; border-top: 1px solid var(--line); }
-.reports > strong { padding: 0 0.6rem 0.2rem; font-size: 0.75rem; letter-spacing: 0.04em; text-transform: uppercase; color: var(--muted); }
-.reports button { display: flex; align-items: center; border: 0; border-radius: 8px; padding: 0.45rem 0.6rem; text-align: left; }
-.reports button.selected { background: color-mix(in srgb, var(--accent) 18%, transparent); }
+.reports, .types { display: flex; flex-direction: column; gap: 0.1rem; padding: 0.5rem 0.4rem; border-top: 1px solid var(--line); }
+.reports > strong, .types > strong { padding: 0 0.6rem 0.2rem; font-size: 0.75rem; letter-spacing: 0.04em; text-transform: uppercase; color: var(--muted); }
+.reports button, .types button { display: flex; align-items: center; border: 0; border-radius: 8px; padding: 0.45rem 0.6rem; text-align: left; }
+.reports button.selected, .types button.selected { background: color-mix(in srgb, var(--accent) 18%, transparent); }
+.types { border-top: 0; border-bottom: 1px solid var(--line); padding-top: 0.1rem; }
+.types button { padding: 0.3rem 0.6rem; }
+.types .count { color: var(--muted); font-size: 0.8rem; font-variant-numeric: tabular-nums; }
 .reports .badge { margin: 0; padding: 0 0.4rem; font-size: 0.8rem; }
 
 .login .report { display: flex; flex-direction: column; gap: 0.8rem; padding-top: 0.4rem; }

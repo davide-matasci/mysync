@@ -15,6 +15,8 @@ struct LoginListView: View {
     @State private var showSettings = false
     /// The report that is open, if one is.
     @State private var shownReport: ShownReport?
+    /// The one type the list is narrowed to, if it is: a login's `kind`.
+    @State private var kindShown: String?
     @Environment(\.horizontalSizeClass) private var width
 
     /// On a wide screen the list and the open login are side by side.
@@ -42,7 +44,11 @@ struct LoginListView: View {
             }
         }
         .sheet(isPresented: $adding) {
-            LoginEditView(vault: vault, id: nil) { path = [$0] }
+            LoginEditView(vault: vault, id: nil) { id in
+                path = [id]
+                // What was added is in the list: one of another type than the list shows ends the narrowing.
+                if let kind = kindShown, vault.login(id)?.kind != kind { kindShown = nil }
+            }
         }
         .sheet(isPresented: $showBin) { VaultBinView(vault: vault) }
         .sheet(item: $shownReport) { VaultReportsView(vault: vault, start: $0.id) }
@@ -61,8 +67,28 @@ struct LoginListView: View {
 
     /// The logins, with the search field, the reports and what can be done with them.
     private var list: some View {
-        let shown = typed.trimmingCharacters(in: .whitespaces).isEmpty ? vault.logins : vault.find(typed)
+        let searching = !typed.trimmingCharacters(in: .whitespaces).isEmpty
+        let found = searching ? vault.find(typed) : vault.logins
+        // How many there are of each type: of everything, whatever is searched for.
+        let counts = Dictionary(grouping: vault.logins, by: \.kind).mapValues(\.count)
+        // Only the types there is something of; with one type alone there is nothing to choose.
+        let present = ItemType.all.filter { counts[$0.kind] != nil }
+        // A type whose last item went no longer narrows anything.
+        let kind = kindShown.flatMap { counts[$0] == nil ? nil : $0 }
+        let shown = kind.map { kind in found.filter { $0.kind == kind } } ?? found
         return List {
+                // Over the list, as in the web vault's sidebar: each type narrows the list to its own.
+                if present.count > 1 {
+                    Section {
+                        TypeRow(name: "All items", systemImage: "square.grid.2x2", count: vault.logins.count, chosen: kind == nil) { kindShown = nil }
+                        ForEach(present, id: \.kind) { type in
+                            TypeRow(name: type.name, systemImage: type.systemImage, count: counts[type.kind] ?? 0, chosen: kind == type.kind) { kindShown = type.kind }
+                        }
+                    } header: {
+                        Text("Types")
+                    }
+                }
+                Section {
                 ForEach(shown, id: \.id) { login in
                     if sideBySide {
                         // Beside the login the row needs no arrow; it shows which one is open.
@@ -77,8 +103,15 @@ struct LoginListView: View {
                         NavigationLink(value: login.id) { LoginRow(login: login) }
                     }
                 }
+                // With the types above it the list is never bare: said here, not over them.
+                if shown.isEmpty && present.count > 1 {
+                    Text("Nothing matches.").foregroundStyle(.secondary)
+                }
+                } header: {
+                    if present.count > 1 { Text(ItemType.all.first { $0.kind == kind }?.name ?? "All items") }
+                }
                 // Under the logins, as in the web vault's sidebar; not in the way of a search.
-                if shown.count == vault.logins.count && !vault.logins.isEmpty {
+                if !searching && !vault.logins.isEmpty {
                     Section {
                         ForEach(vault.reports, id: \.id) { report in
                             Button { shownReport = ShownReport(id: report.id) } label: { ReportRow(report: report) }
@@ -95,7 +128,7 @@ struct LoginListView: View {
                     ProgressView("Fetching your logins…")
                 } else if vault.logins.isEmpty {
                     EmptyState(systemImage: "key", title: "No logins yet.", hint: "Add one with +, or import them from another password manager in Settings.")
-                } else if shown.isEmpty {
+                } else if shown.isEmpty && present.count < 2 {
                     EmptyState(systemImage: "magnifyingglass", title: "No login matches.")
                 }
             }
@@ -122,6 +155,46 @@ struct LoginListView: View {
                 if !sideBySide || path.isEmpty { VaultStatus(vault: vault) }
             }
             .animation(.default, value: vault.said ?? vault.status)
+    }
+}
+
+/// A type of item, as the list of types calls it. Which types there are is
+/// the core's (core/src/vault.rs); the web vault names them the same.
+private struct ItemType {
+    let kind: String
+    let name: String
+    let systemImage: String
+
+    static let all = [
+        ItemType(kind: "login", name: "Logins", systemImage: "key"),
+        ItemType(kind: "card", name: "Cards", systemImage: "creditcard"),
+        ItemType(kind: "identity", name: "Identities", systemImage: "person.text.rectangle"),
+        ItemType(kind: "note", name: "Notes", systemImage: "note.text"),
+        ItemType(kind: "ssh", name: "SSH keys", systemImage: "terminal"),
+        ItemType(kind: "passkey", name: "Passkeys", systemImage: "person.badge.key"),
+    ]
+}
+
+/// One type in the list of types: its name, how many there are, and whether the list shows only these.
+private struct TypeRow: View {
+    let name: String
+    let systemImage: String
+    let count: Int
+    let chosen: Bool
+    let choose: () -> Void
+
+    var body: some View {
+        Button(action: choose) {
+            HStack {
+                Label(name, systemImage: systemImage)
+                Spacer()
+                Text(String(count)).foregroundStyle(.secondary).monospacedDigit()
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .listRowBackground(chosen ? Color.mysync.opacity(0.14) : nil)
+        .accessibilityAddTraits(chosen ? .isSelected : [])
     }
 }
 
