@@ -173,15 +173,28 @@ database, and every device would send everything again.
    ```sh
    kill "$(cat /data/alpine/var/lib/mysync/mysync.pid)"
    ```
-2. Keep a copy to go back to, then move the database and the settings:
+2. Keep a copy to go back to, then copy the database and the settings,
+   and check the copy before anything is started:
    ```sh
    A=/data/alpine/var/lib/mysync
    cp $A/mysync.sqlite /data/mysync-before-native.sqlite
    mkdir -p /data/mysync/data
-   mv $A/mysync.sqlite* $A/env /data/mysync/data/
+   ls /data/mysync/data/                 # no mysync.sqlite* may be here yet
+   cp $A/mysync.sqlite* $A/env /data/mysync/data/
+   cmp $A/mysync.sqlite /data/mysync/data/mysync.sqlite && echo same
    ```
+   Only after `same`, put the old files out of the way, so the old server
+   cannot start on them again: `mkdir $A/moved && mv $A/mysync.sqlite* $A/moved/`.
 3. Install and start as above, without writing `data/env` again, and put
    the new line in `/data/etc/rc.local`.
+4. Check that it is the database with your account, not a new one:
+   ```sh
+   curl -s http://127.0.0.1:3100/v1/info    # "registration_open":false
+   ```
+   `true` means the server made itself an empty database, and signing in
+   says "wrong username or password". Stop it, replace
+   `/data/mysync/data/mysync.sqlite*` with the copy from step 2 and start
+   it again.
 
 To go back, stop the native server the same way, move the files back and
 start the old one.
