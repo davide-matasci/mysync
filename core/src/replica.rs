@@ -347,8 +347,10 @@ impl Replica {
     pub fn delete(&mut self, id: &str, now: i64) -> Result<()> {
         let in_flight = self.pending.as_ref().is_some_and(|p| p.contains_key(id));
         let entry = self.entries.get_mut(id).ok_or_else(|| Error::NotFound(id.into()))?;
-        if entry.server_rev == 0 && !in_flight {
+        if entry.server_rev == 0 && !in_flight && entry.sent.is_empty() {
             // The server has never heard of it; there is nothing to tell.
+            // (One sent in a request that got no answer may have arrived:
+            // that one is told, or the server would hand it back.)
             self.entries.remove(id);
         } else if !entry.deleted {
             if !entry.dirty {
@@ -1342,6 +1344,33 @@ mod tests {
         sync_losing_the_answer(&mut a, &mut server);
         settle(&mut a, &mut server);
         assert_eq!((a.list().len(), a.unsent()), (0, 0));
+    }
+
+    #[test]
+    fn a_new_item_deleted_after_a_lost_answer_does_not_come_back() {
+        let (mut server, mut a, mut b) = (MemoryServer::default(), Replica::new(KEY), Replica::new(KEY));
+        // The server took the new note, but its answer never arrived.
+        let id = a.create("note", text("typed by mistake"), 1).unwrap();
+        sync_losing_the_answer(&mut a, &mut server);
+        assert!(server.items.contains_key(&id));
+        a.delete(&id, 2).unwrap();
+        assert!(a.list().is_empty());
+        settle(&mut a, &mut server);
+        assert!(a.list().is_empty(), "the deleted note is not handed back by the server");
+        assert_eq!(a.unsent(), 0);
+        assert!(server.items[&id].deleted, "the deletion reached the server");
+        settle(&mut b, &mut server);
+        assert!(b.list().is_empty());
+
+        // The same when the server never got the note at all.
+        let id = a.create("note", text("never arrived"), 3).unwrap();
+        a.begin_sync().unwrap();
+        a.abort_sync();
+        a.delete(&id, 4).unwrap();
+        settle(&mut a, &mut server);
+        assert_eq!((a.list().len(), a.unsent()), (0, 0));
+        settle(&mut b, &mut server);
+        assert!(b.list().is_empty());
     }
 
     #[test]
