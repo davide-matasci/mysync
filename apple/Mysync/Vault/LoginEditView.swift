@@ -1,9 +1,10 @@
 import MysyncCore
 import SwiftUI
+import UniformTypeIdentifiers
 
 /// The form a login is filled in on: a new one, or one being changed. A card,
-/// an identity and a note are filled in here too; which lines a card or an
-/// identity has is the core's to say.
+/// an identity, a note and an SSH key are filled in here too; which lines a
+/// card, an identity or an SSH key has is the core's to say.
 struct LoginEditView: View {
     @ObservedObject var vault: VaultModel
     /// The login being changed; nil for a new one.
@@ -21,6 +22,8 @@ struct LoginEditView: View {
     @State private var symbols = true
     @State private var problem = ""
     @State private var confirmingDiscard = false
+    @State private var confirmingNewKey = false
+    @State private var choosingKeyFile = false
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
@@ -34,6 +37,7 @@ struct LoginEditView: View {
                             Text("Card").tag("card")
                             Text("Identity").tag("identity")
                             Text("Note").tag("note")
+                            Text("SSH key").tag("ssh")
                         }
                     }
                     TextField("Name", text: $typed.name, prompt: Text("Name, such as “Bank”"))
@@ -55,14 +59,48 @@ struct LoginEditView: View {
                 if !typed.details.isEmpty {
                     Section {
                         ForEach($typed.details, id: \.key) { $detail in
-                            LabeledContent(detail.label) {
-                                TextField(detail.label, text: $detail.value, prompt: Text(""))
-                                    .font(detail.secret ? .body.monospaced() : .body)
-                                    .multilineTextAlignment(.trailing)
-                                    // Not the Keychain's to offer or to keep.
-                                    .textContentType(.oneTimeCode)
+                            if detail.long {
+                                // A private key: many lines, pasted whole.
+                                VStack(alignment: .leading, spacing: 4) {
+                                    Text(detail.label)
+                                    TextField(detail.label, text: $detail.value, prompt: Text(""), axis: .vertical)
+                                        .font(.caption.monospaced())
+                                        .lineLimit(3...8)
+                                }
+                            } else {
+                                LabeledContent(detail.label) {
+                                    TextField(detail.label, text: $detail.value, prompt: Text(detail.key == "port" ? "22" : ""))
+                                        .font(detail.secret ? .body.monospaced() : .body)
+                                        .multilineTextAlignment(.trailing)
+                                        .keyboardType(detail.key == "port" ? .numberPad : .default)
+                                        // Not the Keychain's to offer or to keep.
+                                        .textContentType(.oneTimeCode)
+                                }
                             }
                         }
+                    }
+                }
+                if typed.kind == "ssh" {
+                    Section {
+                        Button {
+                            if line("privateKey").isEmpty { generateKey() } else { confirmingNewKey = true }
+                        } label: {
+                            Label("Make a new key pair", systemImage: "wand.and.stars")
+                        }
+                        .confirmationDialog("Replace the key in this form with a new one?", isPresented: $confirmingNewKey, titleVisibility: .visible) {
+                            Button("Replace", role: .destructive, action: generateKey)
+                            Button("Keep it", role: .cancel) {}
+                        } message: {
+                            Text("Servers that know the old public key will not accept the new one.")
+                        }
+                        Button { choosingKeyFile = true } label: {
+                            Label("Choose a key file", systemImage: "doc")
+                        }
+                        .fileImporter(isPresented: $choosingKeyFile, allowedContentTypes: [.data, .text]) { result in
+                            if case let .success(url) = result { readKey(url) }
+                        }
+                    } footer: {
+                        Text("A new pair is Ed25519. For a key you already have, choose its private key file or paste it: its public key is filled in when you save. Add the public key to the server’s authorized_keys.")
                     }
                 }
                 if isLogin {
@@ -113,7 +151,7 @@ struct LoginEditView: View {
             }
             .textInputAutocapitalization(.never)
             .autocorrectionDisabled()
-            .navigationTitle("\(id == nil ? "New" : "Edit") \(typed.kind)")
+            .navigationTitle("\(id == nil ? "New" : "Edit") \(kindName)")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
@@ -148,6 +186,52 @@ struct LoginEditView: View {
 
     private var isLogin: Bool { typed.kind == "login" }
 
+    /// What the entry is, in words: "card", "SSH key".
+    private var kindName: String { typed.kind == "ssh" ? "SSH key" : typed.kind }
+
+    private func line(_ key: String) -> String {
+        (typed.details.first { $0.key == key }?.value ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    private func setLine(_ key: String, _ value: String) {
+        guard let at = typed.details.firstIndex(where: { $0.key == key }) else { return }
+        typed.details[at].value = value
+    }
+
+    /// What a key pair is made of is the core's to say. The public key says whose it is.
+    private func generateKey() {
+        do {
+            let at = [line("sshUsername"), line("host")].filter { !$0.isEmpty }.joined(separator: "@")
+            let pair = try generateSshKey(comment: at.isEmpty ? typed.name : at)
+            setLine("privateKey", pair.privateKey)
+            setLine("publicKey", pair.publicKey)
+            problem = ""
+        } catch {
+            problem = words(error)
+        }
+    }
+
+    /// Takes a private key from a file; its public key is filled in when the form is saved.
+    private func readKey(_ url: URL) {
+        // A file from the Files app is only readable between these two calls.
+        let scoped = url.startAccessingSecurityScopedResource()
+        defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+        guard let data = try? Data(contentsOf: url), data.count <= 64 * 1024, let text = String(data: data, encoding: .utf8) else {
+            problem = "This file is not a private key."
+            return
+        }
+        guard text.contains("PRIVATE KEY-----") else {
+            let start = text.trimmingCharacters(in: .whitespacesAndNewlines)
+            problem = start.hasPrefix("ssh-") || start.hasPrefix("ecdsa-")
+                ? "This is a public key. Choose the private key: the file of the same name without “.pub”."
+                : "This file is not a private key."
+            return
+        }
+        setLine("privateKey", text)
+        setLine("publicKey", "")
+        problem = ""
+    }
+
     /// What a password is made of is the core's to say.
     private func generate() {
         do {
@@ -162,7 +246,7 @@ struct LoginEditView: View {
     private func save() {
         do {
             let stored = try vault.save(id, typed)
-            vault.say("\(typed.kind.capitalized) \(id == nil ? "added" : "saved").")
+            vault.say("\(kindName.prefix(1).uppercased() + kindName.dropFirst()) \(id == nil ? "added" : "saved").")
             saved(stored)
             dismiss()
         } catch {

@@ -14,6 +14,7 @@ pub mod notes;
 pub mod protocol;
 pub mod replica;
 pub mod reports;
+pub mod ssh;
 pub mod tables;
 pub mod tasks;
 pub mod vault;
