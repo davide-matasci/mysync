@@ -10,8 +10,8 @@ it.
 
 | | |
 | --- | --- |
-| `myos.env` | the myos commit it is built against, and the libc crate myos's patch is for |
-| `build.sh` | fetches that myos tree and what its CI built from it (the Rust `std`, the C library mlibc, the unwinder), then runs cargo with the pinned nightly |
+| `myos.env` | the myos branch it is built against, and the libc crate myos's patch is for |
+| `build.sh` | fetches the newest myos tree its CI has built, and what it built from it (the Rust `std`, the C library mlibc, the unwinder), then runs cargo with the pinned nightly |
 | `port-crates.py` | adds `target_os = "myos"` to the crates that list the systems they know: libc (myos's own patch), getrandom, mio (epoll and eventfd), socket2 and tokio |
 
 The server's own code is the same as on Linux. Two things differ in the
@@ -22,15 +22,21 @@ compiling it at 2 or 3, for Linux too).
 A bump of tokio, mio, socket2 or getrandom can move the lines
 `port-crates.py` changes: it then stops with the rule that found nothing.
 
-## Moving to a newer myos
+## Which myos
 
-Set `MYOS_REF` in `myos.env` to a commit of myos's `master` that its CI has
-built (the build says so when the registry has nothing for it). The binary
-carries its C library, so the machine it runs on needs a myos at least as new
-as that commit only when the kernel's interface changed in between.
+`MYOS_REF` in `myos.env` is `master`: every build takes the newest commit
+of myos's `master` that its CI has built, and says which
+(`build: myos COMMIT`). myos's CI takes hours after a change to its C
+library, so for a commit its registry does not have yet the build goes
+back, up to ten commits, to the newest one it has. A commit there instead
+of `master` pins the build to it.
 
-The commit must have myos's fix for duplicated non-blocking sockets
-(myos pull request 831): without it the server freezes on the first
+The binary carries its C library, so the machine it runs on needs a myos as
+new as the one it was built against only when the kernel's interface
+changed in between.
+
+The build refuses a myos without its fix for duplicated non-blocking
+sockets (myos pull request 831): the server would freeze on the first
 SIGTERM instead of shutting down.
 
 ## How it was tried
