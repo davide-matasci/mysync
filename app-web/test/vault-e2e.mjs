@@ -290,6 +290,46 @@ try {
   await b.page.getByRole('button', { name: 'Show number' }).click()
   assert.ok((await b.page.locator('.login').innerText()).includes('4111111111111111'))
   await shot(b.page, '10-card')
+  // A passkey comes with Bitwarden's file too. Here it is shown, renamed and deleted; its key is in nothing the page is given.
+  const passkeys = { name: 'passkeys.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify({ encrypted: false, items: [
+    { type: 1, name: 'Key site', login: { uris: [{ uri: 'https://keys.example' }], username: 'ann', password: 'pw-keys', fido2Credentials: [{
+      credentialId: '00112233-4455-6677-8899-aabbccddeeff', keyType: 'public-key', keyAlgorithm: 'ECDSA', keyCurve: 'P-256',
+      keyValue: 'MIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwehRANCAAQeGFMv1HVMAvMEHZx1zrM7g__YGsfOT-iCzLHJi8WJbqRsMRxOL_QN2Wo2U-bkVEXTLf5Ibs7XXHqQxqGIgcCj',
+      rpId: 'keys.example', userHandle: 'dXNlci0x', userName: 'ann@keys.example', counter: '0', discoverable: 'true',
+    }] } },
+  ] })) }
+  await b.page.getByRole('button', { name: 'Settings' }).click()
+  await b.page.getByLabel('File of logins').setInputFiles(passkeys)
+  await b.page.getByText('1 login, 1 passkey in this file.').waitFor()
+  await b.page.getByRole('button', { name: 'Import 2 items' }).click()
+  await b.page.getByText('2 items imported.').waitFor()
+  await b.page.locator('.notes li', { hasText: 'Passkey · ann@keys.example' }).getByRole('button').click()
+  await b.page.locator('.login h2', { hasText: 'Key site' }).waitFor()
+  assert.deepEqual(await b.page.locator('.row .label').allInnerTexts().then((labels) => labels.map((label) => label.toLowerCase())), ['passkey', 'username', 'website'])
+  const passkey = (await logins(b.page)).find((login) => login.kind === 'passkey')
+  assert.deepEqual([passkey.username, passkey.host, passkey.password], ['ann@keys.example', 'keys.example', ''])
+  assert.ok(!JSON.stringify(passkey).includes('MIGH'))
+  await shot(b.page, '10-passkey')
+  // Its form has a name and notes, and nothing that would make it something else.
+  await b.page.getByRole('button', { name: 'Edit', exact: true }).click()
+  await b.page.locator('form.edit h2', { hasText: 'Edit passkey' }).waitFor()
+  assert.equal(await field(b.page, 'password').count() + await field(b.page, 'kind').count() + await field(b.page, 'username').count(), 0)
+  await field(b.page, 'name').fill('Key site passkey')
+  await b.page.getByRole('button', { name: 'Save' }).click()
+  await b.page.locator('.login h2', { hasText: 'Key site passkey' }).waitFor()
+  assert.equal((await logins(b.page)).find((login) => login.id === passkey.id).kind, 'passkey')
+  // Nobody adds one by hand.
+  await b.page.getByRole('button', { name: 'New login' }).first().click()
+  assert.deepEqual(await field(b.page, 'kind').locator('option').allInnerTexts(), ['Login', 'Card', 'Identity', 'Note'])
+  await b.page.getByRole('button', { name: 'Cancel' }).click()
+  // Deleted, it is in the bin like anything else; its login stays.
+  await b.page.locator('.notes li', { hasText: 'Key site passkey' }).getByRole('button').click()
+  await b.page.getByRole('button', { name: 'Delete', exact: true }).click()
+  await b.page.getByText('“Key site passkey” is in the bin.').waitFor()
+  assert.deepEqual((await logins(b.page)).filter((login) => login.host === 'keys.example').map((login) => login.kind), ['login'])
+  await b.page.locator('.notes li', { hasText: 'Everyday card' }).getByRole('button').click()
+  await b.page.locator('.login h2', { hasText: 'Everyday card' }).waitFor()
+
   // A card is changed in a form of its own lines.
   await b.page.getByRole('button', { name: 'Edit', exact: true }).click()
   await b.page.locator('form.edit h2', { hasText: 'Edit card' }).waitFor()
@@ -310,7 +350,7 @@ try {
   await field(b.page, 'notes').fill('Under the third flowerpot')
   await b.page.getByRole('button', { name: 'Save' }).click()
   await b.page.locator('.row .value', { hasText: 'Under the third flowerpot' }).waitFor()
-  assert.deepEqual((await logins(b.page)).map((login) => login.kind).sort(), ['card', 'identity', 'login', 'login', 'login', 'login', 'login', 'note', 'note'])
+  assert.deepEqual((await logins(b.page)).map((login) => login.kind).sort(), ['card', 'identity', 'login', 'login', 'login', 'login', 'login', 'login', 'note', 'note'])
   // Only logins are in the reports.
   assert.equal(await duplicates.locator('.badge').innerText(), '2')
   await saved(b.page)

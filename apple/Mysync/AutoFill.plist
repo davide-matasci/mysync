@@ -2,8 +2,8 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
-	<!-- What makes this an extension the system asks for passwords, and
-	     (iOS 18) for one-time codes. No passkeys: the vault keeps none. -->
+	<!-- What makes this an extension the system asks for passwords, for
+	     passkeys (iOS 17) and for one-time codes (iOS 18). -->
 	<key>NSExtension</key>
 	<dict>
 		<key>NSExtensionPointIdentifier</key>
@@ -15,6 +15,8 @@
 			<key>ASCredentialProviderExtensionCapabilities</key>
 			<dict>
 				<key>ProvidesPasswords</key>
+				<true/>
+				<key>ProvidesPasskeys</key>
 				<true/>
 				<key>ProvidesOneTimeCodes</key>
 				<true/>

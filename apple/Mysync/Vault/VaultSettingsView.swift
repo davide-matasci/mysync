@@ -45,7 +45,7 @@ struct VaultSettingsView: View {
                 } header: {
                     Text("Other password managers")
                 } footer: {
-                    Text("To import, choose the unencrypted .json or .csv export of Bitwarden, or the .csv export of 1Password, Chrome, Firefox or Safari; delete that file afterwards. Bitwarden’s .json brings its cards, identities and notes too. The export is a .csv file other password managers read; cards and identities are written in it as notes.")
+                    Text("To import, choose the unencrypted .json or .csv export of Bitwarden, or the .csv export of 1Password, Chrome, Firefox or Safari; delete that file afterwards. Bitwarden’s .json brings its cards, identities, notes and passkeys too. The export is a .csv file other password managers read; cards and identities are written in it as notes, and passkeys are left out.")
                 }
                 Section {
                     HStack {

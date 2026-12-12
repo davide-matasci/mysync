@@ -114,7 +114,13 @@ that:
   codes are never in it. Signing out empties it.
 - From iOS 18, a field that asks for a one-time code is offered the code of
   a login that has a key for one.
-- Only logins are offered: no cards, identities or notes.
+- Only logins and passkeys are offered: no cards, identities or notes.
+- From iOS 17, the vault keeps **passkeys**. Where a site offers to make
+  one, iOS asks where to save it; choose myvault, confirm, and the passkey
+  is an entry of the vault. Where a site asks for one, the vault's passkeys
+  for that site are suggested like its logins, and signing in is Face ID.
+  The key is made and used in the core and stays there; iOS is handed the
+  site, the account's name and the passkey's id, to suggest it with.
 
 Every fill asks for Face ID, Touch ID or the passcode first, like the
 vault's own lock, also for a suggestion tapped over the keyboard; the
@@ -126,6 +132,12 @@ opened after the update), and the key from the shared Keychain group. They
 are decrypted in the extension's memory, on the device; nothing readable
 is written anywhere. The extension never changes a login and never talks
 to the server: it fills in what the app last synced.
+
+The one thing the extension writes is a passkey a site has just made: one
+new record, encrypted like the others, in the shared folder. The site is
+told only once it is stored. The app takes it in when it next comes to the
+front (or is next woken out of sight) and sends it to the server then, so
+a new passkey is on this device only until myvault has been opened once.
 
 Myvault and MyvaultAutoFill are signed with `Myvault.entitlements`: the
 Keychain group, the App Group and AutoFill Credential Provider. Without

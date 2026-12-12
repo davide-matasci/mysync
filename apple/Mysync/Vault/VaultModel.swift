@@ -89,7 +89,7 @@ final class VaultModel: SyncedModel {
         bin = replica.loginBin()
         reports = replica.loginReports()
         // What the keyboard suggests follows every change and every sync.
-        AutoFillSuggestions.offer(logins)
+        AutoFillSuggestions.offer(logins, passkeys: replica.passkeys())
     }
 
     /// Only what touched a login is this app's to say; the notes app says the rest.

@@ -37,6 +37,8 @@ class SyncedModel: ObservableObject {
     var sessionEnded: () -> Void = {}
 
     private var again = false
+    /// `adopt` was asked for during a sync, and waits for its end.
+    private var adopting = false
     private var pending: Task<Void, Never>?
     private var ticker: Task<Void, Never>?
 
@@ -99,6 +101,29 @@ class SyncedModel: ObservableObject {
         syncSoon(after: Self.editSyncDelay)
     }
 
+    /// Takes in what an extension of the app stored beside the app's own
+    /// records while the app was running: the passkey the vault's AutoFill
+    /// extension made. The app then shows it and sends it like a change of
+    /// its own. Not in the middle of a sync, whose records are not all
+    /// stored yet: then right after it.
+    func adopt() {
+        if syncing {
+            adopting = true
+            return
+        }
+        adopting = false
+        do {
+            // What is stored is first made all this replica knows, so that
+            // only what somebody else wrote is new to it.
+            try store.save(replica)
+            guard replica.adopt(records: try store.all()) > 0 else { return }
+        } catch {
+            return
+        }
+        refresh()
+        syncSoon(after: 0)
+    }
+
     // ------------------------------------------------------------------ sync
 
     /// Syncs now and every 20 seconds, for as long as the app is in front.
@@ -144,6 +169,7 @@ class SyncedModel: ObservableObject {
     func syncInBackground() async {
         // The ticker is for the front; opening the model started it.
         stop()
+        adopt()
         repeat {
             // One sync at a time: the ticker's last may still be on its way.
             while syncing {
@@ -201,6 +227,7 @@ class SyncedModel: ObservableObject {
             connection = .problem(error.localizedDescription)
         }
         syncing = false
+        if adopting { adopt() }
         if again, chained {
             again = false
             syncSoon(after: 0)

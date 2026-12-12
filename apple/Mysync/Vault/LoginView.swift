@@ -30,6 +30,13 @@ struct LoginView: View {
                         .listRowBackground(Color.orange.opacity(0.12))
                     }
                 }
+                if login.kind == "passkey" {
+                    Section {
+                        Label("Passkey", systemImage: "person.badge.key")
+                    } footer: {
+                        Text("Signs you in to \(login.host) without a password. Where the site asks for a passkey, choose myvault; it must be turned on under AutoFill & Passwords in the iPhone’s Settings.")
+                    }
+                }
                 if !login.account.isEmpty || !login.password.isEmpty || !login.totp.isEmpty {
                 Section {
                     if !login.username.isEmpty {

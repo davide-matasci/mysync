@@ -142,7 +142,9 @@ final class VaultApp: ObservableObject {
         if let vault {
             if let kept, kept.token == vault.info.token, kept.username == vault.info.username, kept.server == vault.info.server {
                 // AutoFill may have been turned on in the iPhone's Settings meanwhile.
-                AutoFillSuggestions.offer(vault.logins, again: true)
+                AutoFillSuggestions.offer(vault.logins, passkeys: vault.replica.passkeys(), again: true)
+                // The AutoFill extension may have kept a new passkey meanwhile.
+                vault.adopt()
                 vault.start()
                 return
             }
