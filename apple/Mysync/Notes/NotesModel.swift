@@ -59,6 +59,17 @@ final class NotesModel: SyncedModel {
         change { _ = try replica.editNote(id: id, title: title, text: text, tags: nil, now: now()) }
     }
 
+    /// What was typed into a note's text: `shown` is what the editor held
+    /// before, `typed` what it holds now. Gives back the text the note has
+    /// afterwards. That is `typed`, unless a sync changed the note a moment
+    /// ago and the editor has not shown it yet: then it is the two combined,
+    /// and the editor shows that instead of writing over what the sync brought.
+    func typed(_ id: String, shown: String, typed: String) -> String {
+        var text = typed
+        change { text = try replica.typeNote(id: id, shown: shown, typed: typed, now: now()) }
+        return text
+    }
+
     func setTags(_ id: String, _ tags: [String]) {
         change { _ = try replica.editNote(id: id, title: nil, text: nil, tags: tags, now: now()) }
     }

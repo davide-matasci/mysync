@@ -461,6 +461,30 @@ impl Replica {
         self.update(id, fields, now)
     }
 
+    /// Takes in what was typed into a note's text: `shown` is the text the
+    /// editor held before, `typed` what it holds now. Gives back the text the
+    /// note has afterwards, for the editor to show.
+    ///
+    /// The two are the same unless a sync changed the note in between, on
+    /// another thread, before the editor could show it. Then what was typed
+    /// is combined with what the sync brought, as two devices' edits are.
+    /// Where both changed the same lines, what was typed stays in the note
+    /// and the text the sync brought is kept as a copy next to it.
+    pub fn type_note(&mut self, id: &str, shown: &str, typed: &str, now: i64) -> crate::Result<String> {
+        let item = self.note_item(id).ok_or_else(|| crate::Error::NotFound(id.into()))?;
+        let current = item.content.fields.get("text").and_then(|text| text.as_str()).unwrap_or_default();
+        let text = if current == shown || current == typed {
+            typed.to_string()
+        } else if let Some(merged) = crate::merge::merge_text(shown, typed, current) {
+            merged
+        } else {
+            self.keep_aside(id, item.content.clone())?;
+            typed.to_string()
+        };
+        self.edit_note(id, None, Some(text.clone()), None, now)?;
+        Ok(text)
+    }
+
     /// Saves a search under a name; `id` names the view to change. What the
     /// view holds besides stays. Gives back the view's id.
     pub fn save_view(&mut self, id: Option<&str>, name: &str, query_json: &str, now: i64) -> crate::Result<String> {
@@ -670,6 +694,54 @@ mod tests {
     use super::*;
     use crate::crypto;
     use serde_json::json;
+
+    #[test]
+    fn typing_as_a_sync_lands_keeps_what_the_sync_brought() {
+        use crate::replica::testing::MemoryServer;
+        let sync = |replica: &mut Replica, server: &mut MemoryServer| loop {
+            let request = replica.begin_sync().unwrap();
+            if !replica.finish_sync(&server.sync(&request)).unwrap().more {
+                break;
+            }
+        };
+        let (mut server, mut a, mut b) = (MemoryServer::default(), Replica::new([7; 32]), Replica::new([7; 32]));
+        let shown = "one\ntwo\nthree\n";
+        let id = a.create_note("Plan", shown, &[], 1).unwrap();
+        sync(&mut a, &mut server);
+        sync(&mut b, &mut server);
+
+        // The other device changes the last line; the sync that brings it
+        // ends just before a key is pressed here, on what the editor still shows.
+        b.edit_note(&id, None, Some("one\ntwo\nTHREE\n".into()), None, 2).unwrap();
+        sync(&mut b, &mut server);
+        sync(&mut a, &mut server);
+        let now = a.type_note(&id, shown, "one!\ntwo\nthree\n", 3).unwrap();
+        assert_eq!(now, "one!\ntwo\nTHREE\n");
+        sync(&mut a, &mut server);
+        sync(&mut b, &mut server);
+        assert_eq!(b.note(&id).unwrap().text, "one!\ntwo\nTHREE\n");
+        assert_eq!(b.notes().len(), 1);
+
+        // Ordinary typing, with no sync in between, is taken as it is.
+        assert_eq!(a.type_note(&id, &now, "one!\ntwo\nTHREE\nfour\n", 4).unwrap(), "one!\ntwo\nTHREE\nfour\n");
+        sync(&mut a, &mut server);
+        sync(&mut b, &mut server);
+
+        // Both on the same line: what was typed stays, and what the sync
+        // brought is kept as a copy next to it.
+        let shown = "one!\ntwo\nTHREE\nfour\n";
+        b.edit_note(&id, None, Some("one!\ntwo\nTHREE\nFOUR\n".into()), None, 5).unwrap();
+        sync(&mut b, &mut server);
+        sync(&mut a, &mut server);
+        let typed = "one!\ntwo\nTHREE\nfour and more\n";
+        assert_eq!(a.type_note(&id, shown, typed, 6).unwrap(), typed);
+        sync(&mut a, &mut server);
+        sync(&mut b, &mut server);
+        assert_eq!(b.note(&id).unwrap().text, typed);
+        let copies: Vec<Note> = b.notes().into_iter().filter(|note| note.conflict_of.as_deref() == Some(&id)).collect();
+        assert_eq!(copies.len(), 1);
+        assert_eq!(copies[0].text, "one!\ntwo\nTHREE\nFOUR\n");
+    }
 
     #[test]
     fn links_by_title_become_links_by_id() {

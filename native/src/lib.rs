@@ -1384,6 +1384,14 @@ impl Replica {
         Ok(lock(&self.0).edit_note(&id, title, text, tags, now)?)
     }
 
+    /// Takes in what was typed into a note's text: `shown` is the text the
+    /// editor held before, `typed` what it holds now. Gives back the text the
+    /// note has afterwards; where that is not `typed`, a sync changed the
+    /// note in between and the editor shows what came back.
+    pub fn type_note(&self, id: String, shown: String, typed: String, now: i64) -> Result<String> {
+        Ok(lock(&self.0).type_note(&id, &shown, &typed, now)?)
+    }
+
     /// Saves a search under a name; `id` names the view to change. Gives back the view's id.
     pub fn save_view(&self, id: Option<String>, name: String, query_json: String, now: i64) -> Result<String> {
         Ok(lock(&self.0).save_view(id.as_deref(), &name, &query_json, now)?)
@@ -1561,6 +1569,8 @@ mod tests {
         let id = replica.create_note("Plan".into(), "one".into(), vec!["home".into()], 1).unwrap();
         assert!(replica.edit_note(id.clone(), None, Some("two".into()), None, 2).unwrap());
         assert!(!replica.edit_note(id.clone(), None, Some("two".into()), None, 3).unwrap());
+        assert_eq!(replica.type_note(id.clone(), "two".into(), "two!".into(), 3).unwrap(), "two!");
+        assert_eq!(replica.type_note(id.clone(), "two!".into(), "two".into(), 3).unwrap(), "two");
         let query = r#"{"kind":"group","items":[{"kind":"cond","field":"tag","value":"home"}]}"#;
         let view = replica.save_view(None, "At home".into(), query.into(), 4).unwrap();
         assert_eq!(replica.save_view(Some(view.clone()), "Home".into(), query.into(), 5).unwrap(), view);
