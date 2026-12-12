@@ -10,15 +10,30 @@
 # run.sh must be running: it starts the new binary after the restart.
 set -eu
 REPO="${MYSYNC_REPO:-my2791/mysync}"
-APP=/opt/mysync
-DATA=/var/lib/mysync
+# Natively on myos (no Linux layer) everything is under /data/mysync, and the
+# binary is the one built for myos.
+if [ "$(uname -s)" = myos ]; then
+  APP=/data/mysync DATA=/data/mysync/data KIND=myos
+else
+  APP=/opt/mysync DATA=/var/lib/mysync KIND=linux
+fi
+APP="${MYSYNC_APP:-$APP}"
+DATA="${MYSYNC_HOME:-$DATA}"
 BACKUPS="$DATA/backups"
 PIDFILE="$DATA/mysync.pid"
-BASE="https://github.com/$REPO/releases/latest/download"
-FILE="mysync-linux-$(uname -m)"
+BASE="${MYSYNC_RELEASES:-https://github.com/$REPO/releases/latest/download}"
+FILE="mysync-$KIND-$(uname -m)"
 
 say() { echo "update: $*"; }
 die() { echo "update: $*" >&2; exit 1; }
+# fetch FILE URL: wget where there is one (Alpine), else curl (myos).
+fetch() {
+  if command -v wget >/dev/null 2>&1; then
+    wget -q -O "$1" "$2"
+  else
+    curl -fsSL -o "$1" "$2"
+  fi
+}
 
 [ -f "$DATA/env" ] && { set -a; . "$DATA/env"; set +a; }
 export MYSYNC_DATA="${MYSYNC_DATA:-$DATA/mysync.sqlite}"
@@ -30,7 +45,7 @@ healthy() {
   i=0
   sleep 3
   while [ $i -lt 30 ]; do
-    wget -q -O /dev/null "http://$LISTEN/v1/health" 2>/dev/null && return 0
+    fetch /dev/null "http://$LISTEN/v1/health" 2>/dev/null && return 0
     i=$((i + 1)); sleep 1
   done
   return 1
@@ -54,8 +69,8 @@ fi
 
 cd "$APP"
 say "downloading $BASE/$FILE"
-wget -q -O mysync.new "$BASE/$FILE" || die "download failed"
-wget -q -O mysync.new.sha256 "$BASE/$FILE.sha256" || die "download of the checksum failed"
+fetch mysync.new "$BASE/$FILE" || die "download failed"
+fetch mysync.new.sha256 "$BASE/$FILE.sha256" || die "download of the checksum failed"
 expected="$(cut -d' ' -f1 mysync.new.sha256)"
 actual="$(sha256sum mysync.new | cut -d' ' -f1)"
 rm -f mysync.new.sha256

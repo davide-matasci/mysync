@@ -5,6 +5,9 @@ the Alpine root of the Linux layer, next to Caddy, which provides HTTPS.
 The same steps work on any Linux machine: drop the `linux --root $A` prefix
 and the `$A` in paths.
 
+It can also run as a myos program, with no Linux layer: see "Natively on
+myos" at the end.
+
 Everything lives in two places:
 
 | Path (inside the Alpine root) | What |
@@ -119,3 +122,122 @@ If the authenticator app for two-step sign-in is lost, turn it off here:
 ```sh
 linux --root /data/alpine sh -c 'MYSYNC_DATA=/var/lib/mysync/mysync.sqlite /opt/mysync/mysync two-step-off USERNAME'
 ```
+
+## Natively on myos, without the Linux layer
+
+The server is also built as a myos program, `mysync-myos-x86_64`
+(`server/myos/README.md`). It needs no Alpine root: everything is under
+`/data/mysync`, and the scripts find that out themselves on myos.
+
+| Path | What |
+| --- | --- |
+| `/data/mysync/` | the binary, `run.sh`, `update.sh` |
+| `/data/mysync/data/` | `env` (settings), `mysync.sqlite` (all data), `mysync.log`, `backups/` |
+
+Install, as root on myos:
+
+```sh
+R=https://raw.githubusercontent.com/my2791/mysync/main/server/deploy
+mkdir -p /data/mysync/data && cd /data/mysync
+curl -fLO https://github.com/my2791/mysync/releases/latest/download/mysync-myos-x86_64
+mv mysync-myos-x86_64 mysync && chmod +x mysync
+curl -fLO $R/run.sh && curl -fLO $R/update.sh
+printf 'MYSYNC_LISTEN=127.0.0.1:3100\nMYSYNC_ORIGINS=https://myapp.matasci.xyz\n' > data/env
+./mysync --version
+sh run.sh &
+sleep 2; curl -s http://127.0.0.1:3100/v1/info
+```
+
+To start it at boot, in `/data/etc/rc.local`:
+
+```sh
+sh /data/mysync/run.sh > /dev/null 2>&1 &
+```
+
+Caddy can stay where it is, in the Alpine root: it reaches the server at
+`127.0.0.1:3100` as before. To leave the Linux layer altogether, see
+"HTTPS with nginx" below.
+
+Everything else is the same without the `linux --root /data/alpine` prefix:
+`sh /data/mysync/update.sh`, `sh /data/mysync/run.sh restart`,
+`MYSYNC_DATA=/data/mysync/data/mysync.sqlite /data/mysync/mysync backup FILE`.
+
+### Moving a server from the Linux layer
+
+Move the database itself, not a backup of it: a backup counts as a new
+database, and every device would send everything again.
+
+1. Stop the old server for good: take its line out of `/data/etc/rc.local`,
+   kill its `run.sh` (the loop that restarts it; `ps` shows it), then the
+   server:
+   ```sh
+   kill "$(cat /data/alpine/var/lib/mysync/mysync.pid)"
+   ```
+2. Keep a copy to go back to, then move the database and the settings:
+   ```sh
+   A=/data/alpine/var/lib/mysync
+   cp $A/mysync.sqlite /data/mysync-before-native.sqlite
+   mkdir -p /data/mysync/data
+   mv $A/mysync.sqlite* $A/env /data/mysync/data/
+   ```
+3. Install and start as above, without writing `data/env` again, and put
+   the new line in `/data/etc/rc.local`.
+
+To go back, stop the native server the same way, move the files back and
+start the old one.
+
+### HTTPS with nginx
+
+Caddy is a Linux program. myos has nginx and acme.sh as packages of its
+own, and `nginx.conf` here is a configuration for them: port 80 answers
+the certificate's challenges and sends everything else to HTTPS, port 443
+passes everything on to the server. It is for a machine where mysync is
+the only site.
+
+The configuration names a certificate, and nginx does not start without
+one, so the first start is with one made on the spot. `NAME` is the
+server's name, which must already point at the machine.
+
+```sh
+NAME=mysync.example.org
+get-myos nginx
+get-myos acme                       # and openssl, which it needs
+mkdir -p /data/nginx /data/www && cd /data/nginx
+curl -fL https://raw.githubusercontent.com/my2791/mysync/main/server/deploy/nginx.conf |
+	sed "s/mysync.example.org/$NAME/" > nginx.conf
+run-myos openssl ecparam -name prime256v1 -genkey -noout -out mysync.key
+run-myos openssl req -new -x509 -key mysync.key -days 1 -subj "/CN=$NAME" -out mysync.crt
+run-myos nginx -t -c /data/nginx/nginx.conf
+```
+
+Caddy holds ports 80 and 443 until it is stopped, so the name is down
+from here until nginx has its certificate, a minute or two:
+
+```sh
+linux --root /data/alpine caddy stop
+run-myos nginx -c /data/nginx/nginx.conf
+run-myos acme --set-default-ca --server letsencrypt
+run-myos acme --issue -d $NAME -w /data/www
+run-myos acme --install-cert -d $NAME --ecc \
+	--key-file /data/nginx/mysync.key \
+	--fullchain-file /data/nginx/mysync.crt \
+	--reloadcmd "run-myos nginx -c /data/nginx/nginx.conf -s reload"
+curl -s https://$NAME/v1/info
+```
+
+In `/data/etc/rc.local`, take out Caddy's line and add, after the
+server's:
+
+```sh
+run-myos nginx -c /data/nginx/nginx.conf
+run-myos acme --cron > /dev/null 2>&1 &
+```
+
+The second line is the renewal. Caddy renewed by itself; myos has no
+cron, and a certificate lasts 90 days. `acme --cron` renews one that is
+60 days old, reloads nginx, and does nothing otherwise, so run it at
+every boot as above and by hand about every two months if the machine
+stays up longer than that.
+
+To go back to Caddy: `run-myos nginx -s quit`, then start Caddy as
+before. Its own certificate is still in the Alpine root.
