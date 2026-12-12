@@ -1,3 +1,4 @@
+import GameController
 import MysyncCore
 import SwiftUI
 import UIKit
@@ -22,8 +23,13 @@ struct MarkdownTextView: UIViewRepresentable {
         Coordinator(links: links, changed: changed)
     }
 
-    func makeUIView(context: Context) -> UITextView {
-        let view = EditorTextView()
+    func makeUIView(context: Context) -> EditorPane {
+        // On an iPhone the helpers sit on the keyboard. On an iPad they are
+        // a row under the text, no wider than the note: the keyboard's own
+        // row would span the whole screen, the list of notes included, and
+        // with a hardware keyboard would never go away.
+        let pane = EditorPane(barBelow: UIDevice.current.userInterfaceIdiom == .pad)
+        let view = pane.text
         view.delegate = context.coordinator
         view.typingAttributes = MarkdownStyle.typing
         view.smartDashesType = .no
@@ -37,11 +43,12 @@ struct MarkdownTextView: UIViewRepresentable {
         // and Cmd+F opens it from a hardware keyboard.
         view.isFindInteractionEnabled = true
         find?.view = view
-        context.coordinator.attach(to: view)
-        return view
+        context.coordinator.attach(to: pane)
+        return pane
     }
 
-    func updateUIView(_ view: UITextView, context: Context) {
+    func updateUIView(_ pane: EditorPane, context: Context) {
+        let view = pane.text
         context.coordinator.changed = changed
         context.coordinator.links = links
         find?.view = view
@@ -61,8 +68,18 @@ struct MarkdownTextView: UIViewRepresentable {
         var changed: (String) -> Void
         var links: NoteLinks
         private weak var view: UITextView?
+        private weak var pane: EditorPane?
         private let placeholder = UILabel()
-        private let bar = EditorBar()
+        private var bar: EditorBar { pane?.bar ?? spare }
+        private let spare = EditorBar()
+        /// Whether the keyboard on the screen is showing.
+        private var onScreenKeyboard = false
+        /// What Return would choose from: the notes or commands offered for
+        /// what is being typed, when it is typed on a hardware keyboard.
+        private var offered: [EditorBar.Item] = []
+        private var chosen = 0
+        /// Where the "/" or "[[" is whose offers Escape sent away.
+        private var dismissed: Int?
         /// The tables in the text, as the core laid them out at the last change.
         private var tables: [TextTable] = []
         private var sent: String?
@@ -74,7 +91,9 @@ struct MarkdownTextView: UIViewRepresentable {
             self.changed = changed
         }
 
-        func attach(to view: UITextView) {
+        func attach(to pane: EditorPane) {
+            let view = pane.text
+            self.pane = pane
             self.view = view
             placeholder.text = "Write something, or type / for formatting…"
             placeholder.font = MarkdownStyle.body
@@ -86,17 +105,62 @@ struct MarkdownTextView: UIViewRepresentable {
                 placeholder.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 17),
             ])
             bar.hide = { [weak view] in view?.resignFirstResponder() }
-            view.inputAccessoryView = bar
+            if !pane.barBelow { view.inputAccessoryView = bar }
             // Whether a table fits depends on how wide the view is.
-            if let view = view as? EditorTextView {
-                view.resized = { [weak self] in self?.restyle() }
-                view.plain = { [weak self] in self?.plain($0) ?? "" }
+            view.resized = { [weak self] in self?.restyle() }
+            view.plain = { [weak self] in self?.plain($0) ?? "" }
+            view.format = { [weak self] label in
+                if let command = SlashCommand.all.first(where: { $0.label == label }) { self?.run(command) }
             }
+            view.choosing = { [weak self] in self?.offered.isEmpty == false }
+            view.inTable = { [weak self] in self?.place() != nil }
+            view.back = { [weak self] in
+                guard let self else { return }
+                if !self.step(-1) { self.moveCell(-1) }
+            }
+            view.escape = { [weak self] in
+                self?.dismissed = self?.offer()?.at
+                self?.updateBar()
+            }
+            // Which helpers show depends on what is typed on.
+            let centre = NotificationCenter.default
+            centre.addObserver(self, selector: #selector(keyboardMoved), name: UIResponder.keyboardWillChangeFrameNotification, object: nil)
+            centre.addObserver(self, selector: #selector(keyboardMoved), name: UIResponder.keyboardWillHideNotification, object: nil)
+            centre.addObserver(self, selector: #selector(keyboardsChanged), name: .GCKeyboardDidConnect, object: nil)
+            centre.addObserver(self, selector: #selector(keyboardsChanged), name: .GCKeyboardDidDisconnect, object: nil)
             let tap = UITapGestureRecognizer(target: self, action: #selector(tapped))
             tap.delegate = self
             view.addGestureRecognizer(tap)
             view.textStorage.delegate = self
             restyle()
+        }
+
+        /// Whether typing is on a hardware keyboard: one is there, and the
+        /// one on the screen is not up.
+        private var hardwareKeys: Bool {
+            GCKeyboard.coalesced != nil && !onScreenKeyboard
+        }
+
+        @objc private func keyboardMoved(_ note: Notification) {
+            var height: CGFloat = 0
+            if note.name != UIResponder.keyboardWillHideNotification, let frame = note.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? CGRect {
+                height = frame.intersection(view?.window?.screen.bounds ?? UIScreen.main.bounds).height
+            }
+            // With a hardware keyboard there is at most a thin strip.
+            onScreenKeyboard = height > 120
+            updateBar()
+        }
+
+        @objc private func keyboardsChanged() {
+            updateBar()
+        }
+
+        func textViewDidBeginEditing(_ view: UITextView) {
+            updateBar()
+        }
+
+        func textViewDidEndEditing(_ view: UITextView) {
+            updateBar()
         }
 
         /// A replace from the find bar changes the text without the view
@@ -257,8 +321,23 @@ struct MarkdownTextView: UIViewRepresentable {
         }
 
         func textView(_ view: UITextView, shouldChangeTextIn range: NSRange, replacementText text: String) -> Bool {
-            if text == "\n" { return !newTableRow() }
-            if text == "\t" { return !moveCell(1) }
+            // From a hardware keyboard, Return takes the offer that is
+            // marked and Tab marks the next one.
+            if text == "\n" { return !(choose() || newTableRow()) }
+            if text == "\t" { return !(step(1) || moveCell(1)) }
+            return true
+        }
+
+        private func choose() -> Bool {
+            guard offered.indices.contains(chosen) else { return false }
+            offered[chosen].action()
+            return true
+        }
+
+        private func step(_ by: Int) -> Bool {
+            if offered.isEmpty { return false }
+            chosen = (chosen + by + offered.count) % offered.count
+            updateBar()
             return true
         }
 
@@ -377,6 +456,14 @@ struct MarkdownTextView: UIViewRepresentable {
 
         private func run(_ command: SlashCommand) {
             guard let view else { return }
+            let selected = view.selectedRange
+            if selected.length > 0, !command.after.isEmpty {
+                // Around what is selected, which stays selected.
+                edit(NSRange(location: NSMaxRange(selected), length: 0), command.after, cursor: NSMaxRange(selected))
+                edit(NSRange(location: selected.location, length: 0), command.before, cursor: selected.location)
+                view.selectedRange = NSRange(location: selected.location + (command.before as NSString).length, length: selected.length)
+                return
+            }
             // The slash and what was typed after it go.
             let typed = slash()?.range ?? NSRange(location: view.selectedRange.location, length: 0)
             let start = typed.location
@@ -410,9 +497,10 @@ struct MarkdownTextView: UIViewRepresentable {
             edit(typed, "[[\(id)]]", cursor: typed.location + NoteLink.length)
         }
 
-        /// The row above the keyboard: what helps where the cursor is.
-        private func updateBar() {
-            guard let view else { return }
+        /// The notes or commands that fit what is being typed after a
+        /// "[[" or a "/", and where that starts.
+        private func offer() -> (at: Int, items: [EditorBar.Item])? {
+            guard let view else { return nil }
             if let typed = typed(Self.openLink) {
                 // After "[[": the other notes by title; choosing one links to it.
                 let word = (view.text as NSString).substring(with: NSRange(location: typed.location + 2, length: typed.length - 2)).trimmingCharacters(in: .whitespaces)
@@ -423,17 +511,50 @@ struct MarkdownTextView: UIViewRepresentable {
                 if !word.isEmpty, !targets.contains(where: { $0.title.caseInsensitiveCompare(word) == .orderedSame }) {
                     items.append(.init(title: "New note “\(word)”", image: "plus") { [weak self] in self?.link(to: self?.links.create(word)) })
                 }
-                bar.show(items)
-            } else if let slash = slash(), slash.range.length > 1 || place() == nil {
-                bar.show(slash.commands.map { command in .init(title: command.label) { [weak self] in self?.run(command) } })
+                return items.isEmpty ? nil : (typed.location, Array(items))
+            }
+            if let slash = slash(), slash.range.length > 1 || place() == nil {
+                return (slash.range.location, slash.commands.map { command in EditorBar.Item(title: command.label) { [weak self] in self?.run(command) } })
+            }
+            return nil
+        }
+
+        /// The row of helpers: what helps where the cursor is. On a hardware
+        /// keyboard the formatting has its shortcuts and a table its Tab and
+        /// Return, so the row only comes up with what fits a "/" or a "[[".
+        private func updateBar() {
+            guard let view else { return }
+            let keys = hardwareKeys
+            var items: [EditorBar.Item] = []
+            var found = offer()
+            if found?.at == nil { dismissed = nil }
+            if found?.at == dismissed { found = nil }
+            if let found {
+                items = found.items
+            } else if keys, pane?.barBelow == true {
+                items = []
             } else if place() != nil {
-                bar.show([
+                items = [
                     .init(title: "Previous cell", image: "arrow.left.to.line") { [weak self] in self?.moveCell(-1) },
                     .init(title: "Next cell", image: "arrow.right.to.line") { [weak self] in self?.moveCell(1) },
                     .init(title: "New row", image: "plus") { [weak self] in self?.newTableRow() },
-                ])
+                ]
             } else {
-                bar.show(SlashCommand.all.map { command in .init(title: command.label) { [weak self] in self?.run(command) } })
+                items = SlashCommand.all.map { command in .init(title: command.label) { [weak self] in self?.run(command) } }
+            }
+            let choosing = keys && found != nil
+            if !choosing || items.map(\.title) != offered.map(\.title) { chosen = 0 }
+            offered = choosing ? items : []
+            bar.canHide = !keys
+            bar.show(items, chosen: choosing ? chosen : nil)
+            // Under the text it is only there while the text is being edited.
+            if let pane, pane.barBelow {
+                let shows = view.isFirstResponder && !items.isEmpty
+                if shows != pane.showsBar {
+                    pane.showsBar = shows
+                    pane.layoutIfNeeded()
+                    if shows { view.scrollRangeToVisible(view.selectedRange) }
+                }
             }
         }
     }
@@ -450,12 +571,108 @@ final class NoteFind {
     }
 }
 
-/// A text view that says when its width changes.
+/// The editor's text and, where the helpers are not on the keyboard, the
+/// row of them under it.
+final class EditorPane: UIView {
+    let text = EditorTextView()
+    let bar = EditorBar()
+    /// Whether the helpers go under the text rather than on the keyboard.
+    let barBelow: Bool
+    private var barHeight: NSLayoutConstraint?
+
+    var showsBar = false {
+        didSet {
+            bar.isHidden = !showsBar
+            barHeight?.constant = showsBar ? 48 : 0
+        }
+    }
+
+    init(barBelow: Bool) {
+        self.barBelow = barBelow
+        super.init(frame: .zero)
+        text.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(text)
+        var bottom = text.bottomAnchor.constraint(equalTo: bottomAnchor)
+        if barBelow {
+            bar.translatesAutoresizingMaskIntoConstraints = false
+            bar.isHidden = true
+            addSubview(bar)
+            let height = bar.heightAnchor.constraint(equalToConstant: 0)
+            barHeight = height
+            bottom = text.bottomAnchor.constraint(equalTo: bar.topAnchor)
+            NSLayoutConstraint.activate([
+                height,
+                bar.leadingAnchor.constraint(equalTo: leadingAnchor),
+                bar.trailingAnchor.constraint(equalTo: trailingAnchor),
+                bar.bottomAnchor.constraint(equalTo: bottomAnchor),
+            ])
+        }
+        NSLayoutConstraint.activate([
+            text.topAnchor.constraint(equalTo: topAnchor),
+            text.leadingAnchor.constraint(equalTo: leadingAnchor),
+            text.trailingAnchor.constraint(equalTo: trailingAnchor),
+            bottom,
+        ])
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        fatalError("not used")
+    }
+}
+
+/// A text view that says when its width changes, and that takes the
+/// formatting shortcuts of a hardware keyboard.
 final class EditorTextView: UITextView {
     var resized: () -> Void = {}
     /// The note's text in a range of what is shown, links as their ids.
     var plain: (NSRange) -> String = { _ in "" }
+    /// Runs the formatting command with this label.
+    var format: (String) -> Void = { _ in }
+    /// Whether notes or commands are on offer for Return to choose from.
+    var choosing: () -> Bool = { false }
+    var inTable: () -> Bool = { false }
+    /// Shift-Tab: the offer or the table cell before.
+    var back: () -> Void = {}
+    /// Escape: sends the offers away.
+    var escape: () -> Void = {}
     private var width: CGFloat = 0
+
+    // Holding Command lists these by name.
+    private static let shortcuts: [UIKeyCommand] = SlashCommand.all.compactMap { command in
+        guard let key = command.key else { return nil }
+        let shortcut = UIKeyCommand(title: command.label, action: #selector(EditorTextView.runShortcut(_:)), input: key, modifierFlags: command.with.union(.command), propertyList: command.label)
+        shortcut.wantsPriorityOverSystemBehavior = true
+        return shortcut
+    }
+
+    override var keyCommands: [UIKeyCommand]? {
+        var commands = Self.shortcuts
+        let choosing = choosing()
+        if choosing || inTable() {
+            let back = UIKeyCommand(input: "\t", modifierFlags: .shift, action: #selector(runBack))
+            back.wantsPriorityOverSystemBehavior = true
+            commands.append(back)
+        }
+        if choosing {
+            let escape = UIKeyCommand(input: UIKeyCommand.inputEscape, modifierFlags: [], action: #selector(runEscape))
+            escape.wantsPriorityOverSystemBehavior = true
+            commands.append(escape)
+        }
+        return commands + (super.keyCommands ?? [])
+    }
+
+    @objc func runShortcut(_ sender: UIKeyCommand) {
+        if let label = sender.propertyList as? String { format(label) }
+    }
+
+    @objc func runBack() {
+        back()
+    }
+
+    @objc func runEscape() {
+        escape()
+    }
 
     // Copied text carries its links as the note's text has them.
     override func copy(_ sender: Any?) {
@@ -492,18 +709,23 @@ final class EditorBar: UIInputView {
     }
 
     var hide: () -> Void = {}
+    /// Whether there is a keyboard on the screen to hide.
+    var canHide = true {
+        didSet { close.isHidden = !canHide }
+    }
+    private let scroll = UIScrollView()
     private let stack = UIStackView()
-    private var titles: [String] = []
+    private var close = UIButton()
+    private var shown: [String] = []
 
     init() {
         super.init(frame: CGRect(x: 0, y: 0, width: 320, height: 48), inputViewStyle: .keyboard)
-        let scroll = UIScrollView()
         scroll.showsHorizontalScrollIndicator = false
         stack.axis = .horizontal
         stack.spacing = 8
         var down = UIButton.Configuration.plain()
         down.image = UIImage(systemName: "keyboard.chevron.compact.down")
-        let close = UIButton(configuration: down, primaryAction: UIAction { [weak self] _ in self?.hide() })
+        close = UIButton(configuration: down, primaryAction: UIAction { [weak self] _ in self?.hide() })
         close.accessibilityLabel = "Hide keyboard"
         close.tintColor = .mysync
         close.setContentHuggingPriority(.required, for: .horizontal)
@@ -531,21 +753,33 @@ final class EditorBar: UIInputView {
         fatalError("not used")
     }
 
-    func show(_ items: [Item]) {
+    /// Shows these buttons; `chosen` is the one marked as what Return takes.
+    func show(_ items: [Item], chosen: Int? = nil) {
         // The same buttons again: leave them, so that a tap in progress lands.
-        if items.map(\.title) == titles { return }
-        titles = items.map(\.title)
+        let showing = items.map(\.title) + [chosen.map(String.init) ?? ""]
+        if showing == shown { return }
+        shown = showing
         stack.arrangedSubviews.forEach { $0.removeFromSuperview() }
-        for item in items {
-            var look = UIButton.Configuration.gray()
+        for (index, item) in items.enumerated() {
+            var look = index == chosen ? UIButton.Configuration.filled() : UIButton.Configuration.gray()
             look.title = item.title
             look.image = item.image.flatMap { UIImage(systemName: $0) }
             look.imagePadding = 5
             look.preferredSymbolConfigurationForImage = UIImage.SymbolConfiguration(scale: .small)
             look.cornerStyle = .capsule
             look.buttonSize = .small
-            look.baseForegroundColor = .mysync
+            if index == chosen {
+                look.baseBackgroundColor = .mysync
+                look.baseForegroundColor = .white
+            } else {
+                look.baseForegroundColor = .mysync
+            }
             stack.addArrangedSubview(UIButton(configuration: look, primaryAction: UIAction { _ in item.action() }))
+        }
+        // The marked one is always in sight.
+        layoutIfNeeded()
+        if let chosen, stack.arrangedSubviews.indices.contains(chosen) {
+            scroll.scrollRectToVisible(stack.arrangedSubviews[chosen].frame.insetBy(dx: -12, dy: 0), animated: false)
         }
     }
 }
