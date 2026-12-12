@@ -686,7 +686,7 @@ impl Replica {
     /// taken, but not thrown away either: it becomes a copy next to the item.
     /// The copy's id follows from its content, so that every device that
     /// meets the same version makes the same copy, once.
-    fn keep_aside(&mut self, id: &str, theirs: Content) -> Result<()> {
+    pub(crate) fn keep_aside(&mut self, id: &str, theirs: Content) -> Result<()> {
         let plain = serde_json::to_vec(&Content { version: 0, ..theirs.clone() }).map_err(invalid)?;
         let copy_id = crypto::derived_id(&[b"mysync copy", id.as_bytes(), &plain]);
         if !self.entries.contains_key(&copy_id) {

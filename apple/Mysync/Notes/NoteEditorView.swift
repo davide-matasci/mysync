@@ -40,8 +40,9 @@ struct NoteEditorView: View {
             if !linkedFrom.isEmpty { backlinks }
             Divider()
             MarkdownTextView(text: text, links: links, assistance: notes.settings.typingAssistance, find: find) { new in
-                text = new
-                notes.edit(id, text: new)
+                // The sync works on another thread: it may have changed the
+                // note since `text` was shown. The core combines the two.
+                text = notes.typed(id, shown: text, typed: new)
             }
         }
         // Lines stay short enough to read on a wide screen.

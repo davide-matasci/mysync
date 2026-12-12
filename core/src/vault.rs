@@ -13,6 +13,7 @@
 //! A passkey is kept the same way (`crate::passkeys`): an entry of its own,
 //! made by a site and not by hand, of which only the name and the notes are
 //! a person's to change.
+//! An SSH key is one more of these: the server it opens and the pair of keys.
 
 use crate::crypto;
 use crate::import::Summary;
@@ -33,6 +34,7 @@ pub const CARD: &str = "card";
 pub const IDENTITY: &str = "identity";
 pub const NOTE: &str = "note";
 pub const PASSKEY: &str = "passkey";
+pub const SSH: &str = "ssh";
 
 /// What a card holds: the field it is kept in, what to call it, and whether
 /// it is hidden until asked for.
@@ -67,6 +69,16 @@ const IDENTITY_LINES: &[(&str, &str, bool)] = &[
     ("licenseNumber", "Licence number", true),
 ];
 
+/// What an SSH key holds: the server it is for, and the pair.
+const SSH_LINES: &[(&str, &str, bool)] = &[
+    ("host", "Host", false),
+    ("port", "Port", false),
+    ("sshUsername", "Username", false),
+    ("publicKey", "Public key", false),
+    (PRIVATE_KEY, "Private key", true),
+];
+const PRIVATE_KEY: &str = "privateKey";
+
 /// What an entry is, from what a file or an app calls it; anything unknown is a login.
 fn kind_of(text: &str) -> &'static str {
     match text.trim().to_lowercase().as_str() {
@@ -74,6 +86,7 @@ fn kind_of(text: &str) -> &'static str {
         "identity" => IDENTITY,
         "note" | "securenote" => NOTE,
         "passkey" => PASSKEY,
+        "ssh" | "sshkey" | "ssh key" => SSH,
         _ => LOGIN,
     }
 }
@@ -82,11 +95,12 @@ fn lines_of(kind: &str) -> &'static [(&'static str, &'static str, bool)] {
     match kind_of(kind) {
         CARD => CARD_LINES,
         IDENTITY => IDENTITY_LINES,
+        SSH => SSH_LINES,
         _ => &[],
     }
 }
 
-/// One line of a card or an identity.
+/// One line of a card, an identity or an SSH key.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Detail {
@@ -97,6 +111,8 @@ pub struct Detail {
     pub value: String,
     /// Hidden until asked for, and never searched.
     pub secret: bool,
+    /// Runs over many lines, as a private key does: it wants a box, not a line.
+    pub long: bool,
 }
 
 /// The lines an entry of this kind has, all empty: what a form for a new one asks.
@@ -109,6 +125,7 @@ pub fn details_of(kind: &str) -> Vec<Detail> {
             label: (*label).into(),
             value: String::new(),
             secret: *secret,
+            long: *key == PRIVATE_KEY,
         })
         .collect()
 }
@@ -117,7 +134,7 @@ pub fn details_of(kind: &str) -> Vec<Detail> {
 #[serde(rename_all = "camelCase")]
 pub struct Login {
     pub id: String,
-    /// What it is: `login`, `card`, `identity`, `note` or `passkey`.
+    /// What it is: `login`, `card`, `identity`, `note`, `ssh` or `passkey`.
     pub kind: String,
     /// What the user called it; may be empty.
     pub name: String,
@@ -141,8 +158,12 @@ pub struct Login {
     pub url: String,
     /// The site's name, taken from the address: `example.org`.
     pub host: String,
-    /// The address to open in a browser, when there is one that can be.
+    /// The address to open: a login's site in a browser, or an SSH key's
+    /// server (`ssh://ann@example.org`) in an SSH app; when there is one that can be.
     pub link: Option<String>,
+    /// What a terminal takes to reach an SSH key's server: `ssh -p 2222 ann@example.org`.
+    /// Empty when it is not an SSH key or names no server.
+    pub command: String,
     /// The key for one-time codes, or the `otpauth://` address that carries it.
     pub totp: String,
     pub notes: String,
@@ -226,17 +247,28 @@ impl Login {
             NOTE => (["", ""], String::new()),
             // Told from a login of the same site at a glance.
             PASSKEY => ([host.as_str(), account.as_str()], joined(&["Passkey", &account], " · ")),
+            SSH => ([detail("host"), detail("sshUsername")], joined(&[detail("sshUsername"), detail("host")], "@")),
             _ => ([host.as_str(), account.as_str()], if account.is_empty() { host.clone() } else { account.clone() }),
         };
         let title =
             std::iter::once(name.trim()).chain(named).find(|text| !text.is_empty()).unwrap_or("Untitled").to_string();
+        let reach = if kind == SSH {
+            crate::ssh::connection(detail("host"), detail("port"), detail("sshUsername"))
+        } else {
+            None
+        };
+        let (link, command) = match reach {
+            Some(reach) => (Some(reach.link), reach.command),
+            None => (link_of(&url), String::new()),
+        };
         Login {
             id: id.into(),
             kind: kind.into(),
             title,
             subtitle,
             details,
-            link: link_of(&url),
+            link,
+            command,
             host,
             name,
             username,
@@ -286,7 +318,7 @@ impl Login {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
 #[serde(default)]
 pub struct Typed {
-    /// What it is: `login`, `card`, `identity` or `note`. Left empty, a new
+    /// What it is: `login`, `card`, `identity`, `note` or `ssh`. Left empty, a new
     /// entry is a login and one that is changed stays what it was.
     pub kind: String,
     /// The lines of a card or an identity; one that is left out stays as it was.
@@ -317,7 +349,23 @@ impl Typed {
             // What makes a login is not asked of a card: it stays as it is.
             for (key, ..) in lines_of(kind) {
                 if let Some(detail) = self.details.iter().find(|detail| detail.key == *key) {
-                    fields.push((key, detail.value.trim().into()));
+                    let value = if *key == PRIVATE_KEY {
+                        crate::ssh::tidy_private_key(&detail.value)
+                    } else {
+                        detail.value.trim().into()
+                    };
+                    fields.push((key, value));
+                }
+            }
+            // A private key that says what its public key is fills that in,
+            // when it was left empty: pasting the one is enough.
+            let typed = |key: &str| fields.iter().find(|(name, _)| *name == key).map(|(_, value)| value.clone());
+            if let (Some(public), Some(private)) = (typed("publicKey"), typed(PRIVATE_KEY)) {
+                if public.is_empty() {
+                    if let Some(found) = crate::ssh::public_key_of(&private) {
+                        fields.retain(|(name, _)| *name != "publicKey");
+                        fields.push(("publicKey", found));
+                    }
                 }
             }
             if let Some(passkey) = self.passkey.as_ref().filter(|_| kind == PASSKEY) {
@@ -362,7 +410,7 @@ impl Typed {
             // A card, an identity or a note is what is written in it.
             && (login.kind == LOGIN
                 || (self.notes.trim_end() == login.notes
-                    && login.details.iter().all(|detail| self.detail(&detail.key) == detail.value)))
+                    && login.details.iter().all(|detail| self.detail(&detail.key) == detail.value.trim())))
     }
 }
 
@@ -517,6 +565,7 @@ impl Replica {
             (of(IDENTITY), "identity", "identities"),
             (of(NOTE), "note", "notes"),
             (of(PASSKEY), "passkey", "passkeys"),
+            (of(SSH), "SSH key", "SSH keys"),
         ]
         .into_iter()
         .filter(|(n, ..)| *n > 0)
@@ -531,7 +580,7 @@ impl Replica {
             (
                 file.skipped,
                 format!(
-                    "{} of a kind the vault does not keep (such as an SSH key) and will be skipped.",
+                    "{} of a kind the vault does not keep and will be skipped.",
                     count(file.skipped, "entry is", "entries are")
                 ),
             ),
@@ -571,7 +620,7 @@ impl Replica {
 
     /// Every login that is not in the bin as a CSV file, in the columns
     /// Bitwarden uses, which most password managers read. Nothing in it is encrypted.
-    /// Such a file has logins and notes only, so a card or an identity is
+    /// Such a file has logins and notes only, so a card, an identity or an SSH key is
     /// written as a note with its lines on top. It has one column for who
     /// signs in: the username, or without one the email or the phone. What
     /// does not fit there is written on top of the notes, so nothing is lost.
@@ -880,7 +929,7 @@ fn not_logins() -> Error {
 
 /// Reads the file the user chose: Bitwarden's JSON, or a CSV with a line of
 /// column names as Bitwarden, 1Password and the browsers write it. Bitwarden's
-/// JSON has cards, identities and notes beside the logins; its CSV has notes.
+/// JSON has cards, identities, notes and SSH keys beside the logins; its CSV has notes.
 pub fn read_logins(file: &[u8]) -> Result<LoginFile> {
     let text = std::str::from_utf8(file).map_err(|_| not_logins())?;
     let text = text.trim_start_matches('\u{feff}');
@@ -949,10 +998,17 @@ fn read_bitwarden(text: &str) -> Result<LoginFile> {
                 };
                 detail.value = string(part.get(theirs)).trim().into();
             }
+        } else if let Some(key) = part("sshKey") {
+            // Bitwarden keeps the pair and not the server it is for.
+            entry.kind = SSH.into();
+            entry.details = details_of(SSH);
+            for detail in &mut entry.details {
+                detail.value = string(key.get(&detail.key)).trim().into();
+            }
         } else if item.get("type").and_then(Value::as_i64) == Some(2) || part("secureNote").is_some() {
             entry.kind = NOTE.into();
         } else {
-            // An SSH key, or whatever Bitwarden keeps next.
+            // Whatever Bitwarden keeps next.
             file.skipped += 1;
             continue;
         }
@@ -1197,7 +1253,7 @@ mod tests {
         let file = json!({ "encrypted": false, "items": [
             { "type": 1, "name": "Bank", "notes": "ask for Ann", "fields": [{ "name": "PIN", "value": "1234" }],
               "login": { "username": "ann", "password": "p,\"w", "totp": "GEZDGNBV", "uris": [{ "uri": "https://bank.example" }, { "uri": "https://old.bank.example" }] } },
-            { "type": 5, "name": "An SSH key", "sshKey": { "privateKey": "x" } },
+            { "type": 6, "name": "Something newer", "passkey": { "key": "x" } },
             { "type": 1, "name": "Odd key", "login": { "username": "u", "password": "p", "totp": "steam://x" } },
         ] });
         let file = read_logins(file.to_string().as_bytes()).unwrap();
@@ -1256,17 +1312,14 @@ mod tests {
               "lastName": "Lee", "address1": "1 Main St", "city": "Bern", "postalCode": "3000", "country": "CH",
               "email": "ann@example.org", "phone": "+41 31 000", "ssn": "756.1234", "username": "annlee",
               "passportNumber": "X123", "licenseNumber": null } },
-            { "type": 5, "name": "An SSH key", "sshKey": {} },
+            { "type": 6, "name": "Something newer", "passkey": {} },
         ] })
         .to_string();
         let file = read_logins(file.as_bytes()).unwrap();
         let mut replica = replica();
         let summary = replica.login_import_summary(&file);
         assert_eq!(summary.headline, "1 login, 1 card, 1 identity, 1 note in this file.");
-        assert_eq!(
-            summary.facts,
-            ["1 entry is of a kind the vault does not keep (such as an SSH key) and will be skipped."]
-        );
+        assert_eq!(summary.facts, ["1 entry is of a kind the vault does not keep and will be skipped."]);
         assert_eq!(summary.action, "Import 4 items");
         assert_eq!(replica.import_logins(&file, 1).unwrap(), 4);
         // The same file again brings nothing.
@@ -1412,5 +1465,76 @@ mod tests {
         assert_eq!(what_changed(false, Some(&second), Some(Some(&first))), "Changed: password, website");
         assert_eq!(what_changed(false, Some(&first), None), "Created");
         assert_eq!(what_changed(true, None, Some(Some(&first))), "Deleted");
+    }
+    #[test]
+    fn an_ssh_key_is_kept_with_its_server() {
+        let mut replica = replica();
+        let pair = crate::ssh::generate_key("ann@laptop").unwrap();
+        let line = |key: &str, value: &str| Detail { key: key.into(), value: value.into(), ..Detail::default() };
+        // Only the private key is pasted, as a text box hands it over; the public one is read out of it.
+        let typed = Typed {
+            kind: "ssh".into(),
+            details: vec![
+                line("host", " example.org "),
+                line("port", "2222"),
+                line("sshUsername", "ann"),
+                line("publicKey", ""),
+                line("privateKey", &pair.private_key.trim().replace('\n', "\r\n")),
+            ],
+            ..Typed::default()
+        };
+        let id = replica.save_login(None, &typed, 1).unwrap();
+        let key = replica.login(&id).unwrap();
+        let value = |login: &Login, key: &str| login.details.iter().find(|d| d.key == key).unwrap().value.clone();
+        assert_eq!(
+            (key.kind.as_str(), key.title.as_str(), key.subtitle.as_str()),
+            ("ssh", "example.org", "ann@example.org")
+        );
+        assert_eq!(value(&key, "publicKey"), pair.public_key);
+        assert_eq!(value(&key, "privateKey"), pair.private_key);
+        assert_eq!(key.link.as_deref(), Some("ssh://ann@example.org:2222"));
+        assert_eq!(key.command, "ssh -p 2222 ann@example.org");
+        let lines: Vec<_> = key.details.iter().map(|d| (d.label.as_str(), d.secret, d.long)).collect();
+        assert_eq!(
+            lines,
+            [
+                ("Host", false, false),
+                ("Port", false, false),
+                ("Username", false, false),
+                ("Public key", false, false),
+                ("Private key", true, true)
+            ]
+        );
+        // Found by its server, never by what is in the private key.
+        assert_eq!(replica.find_logins("example ann").len(), 1);
+        assert!(replica.find_logins("OPENSSH").is_empty());
+        // A public key that was typed is left alone, and a port that is none gives nothing to open.
+        let change =
+            Typed { details: vec![line("publicKey", "ssh-ed25519 AAAA other"), line("port", "x")], ..Typed::default() };
+        replica.save_login(Some(&id), &change, 2).unwrap();
+        let changed = replica.login(&id).unwrap();
+        assert_eq!(value(&changed, "publicKey"), "ssh-ed25519 AAAA other");
+        assert_eq!((changed.link.clone(), changed.command.as_str()), (None, ""));
+        assert_eq!(what_changed(false, Some(&changed), Some(Some(&key))), "Changed: port, public key");
+        // A login's address is still only ever a web address.
+        let login = replica.save_login(None, &super::tests::typed("", "", "", "ssh://example.org"), 3).unwrap();
+        assert_eq!(replica.login(&login).unwrap().link, None);
+
+        // Bitwarden's file has the pair; importing it twice adds it once.
+        let file = json!({ "encrypted": false, "items": [
+            { "type": 5, "name": "Deploy key", "notes": "for the build server",
+              "sshKey": { "privateKey": pair.private_key, "publicKey": pair.public_key, "keyFingerprint": "SHA256:x" } },
+        ] })
+        .to_string();
+        let file = read_logins(file.as_bytes()).unwrap();
+        assert_eq!(replica.login_import_summary(&file).headline, "1 SSH key in this file.");
+        assert_eq!(replica.import_logins(&file, 4).unwrap(), 1);
+        assert_eq!(replica.import_logins(&file, 5).unwrap(), 0);
+        let imported = replica.logins().into_iter().find(|login| login.name == "Deploy key").unwrap();
+        assert_eq!((imported.kind.as_str(), imported.subtitle.as_str(), imported.command.as_str()), ("ssh", "", ""));
+        assert_eq!(
+            (value(&imported, "privateKey"), imported.notes.as_str()),
+            (pair.private_key, "for the build server")
+        );
     }
 }

@@ -275,7 +275,7 @@ try {
     { type: 3, name: 'Everyday card', notes: 'limit 500', card: { cardholderName: 'Ann Lee', brand: 'Visa', number: '4111111111111111', expMonth: '4', expYear: '2030', code: '123' } },
     { type: 4, name: 'Me', identity: { firstName: 'Ann', lastName: 'Lee', email: 'ann@example.org', city: 'Bern', ssn: '756.1234' } },
     { type: 2, name: 'Alarm', notes: 'The code is 4711', secureNote: { type: 0 } },
-    { type: 5, name: 'A key', sshKey: {} },
+    { type: 6, name: 'Something newer', passkey: {} },
   ] })) }
   await b.page.getByRole('button', { name: 'Settings' }).click()
   await b.page.getByLabel('File of logins').setInputFiles(bitwarden)
@@ -320,7 +320,7 @@ try {
   assert.equal((await logins(b.page)).find((login) => login.id === passkey.id).kind, 'passkey')
   // Nobody adds one by hand.
   await b.page.getByRole('button', { name: 'New login' }).first().click()
-  assert.deepEqual(await field(b.page, 'kind').locator('option').allInnerTexts(), ['Login', 'Card', 'Identity', 'Note'])
+  assert.deepEqual(await field(b.page, 'kind').locator('option').allInnerTexts(), ['Login', 'Card', 'Identity', 'Note', 'SSH key'])
   await b.page.getByRole('button', { name: 'Cancel' }).click()
   // Deleted, it is in the bin like anything else; its login stays.
   await b.page.locator('.notes li', { hasText: 'Key site passkey' }).getByRole('button').click()
@@ -351,6 +351,46 @@ try {
   await b.page.getByRole('button', { name: 'Save' }).click()
   await b.page.locator('.row .value', { hasText: 'Under the third flowerpot' }).waitFor()
   assert.deepEqual((await logins(b.page)).map((login) => login.kind).sort(), ['card', 'identity', 'login', 'login', 'login', 'login', 'login', 'login', 'note', 'note'])
+  // An SSH key: the pair is made in the form, the private key stays hidden
+  // until asked for, and its server is one press away.
+  await b.page.getByRole('button', { name: 'New login' }).first().click()
+  await field(b.page, 'kind').selectOption('ssh')
+  await b.page.locator('form.edit h2', { hasText: 'New SSH key' }).waitFor()
+  await field(b.page, 'host').fill('example.org')
+  await field(b.page, 'port').fill('2222')
+  await field(b.page, 'sshUsername').fill('ann')
+  await b.page.getByRole('button', { name: 'Make a new key pair' }).click()
+  const publicKey = await field(b.page, 'publicKey').inputValue()
+  assert.match(publicKey, /^ssh-ed25519 \S+ ann@example\.org$/)
+  assert.match(await field(b.page, 'privateKey').inputValue(), /^-----BEGIN OPENSSH PRIVATE KEY-----\n[\s\S]+\n-----END OPENSSH PRIVATE KEY-----\n$/)
+  // A key that is pasted alone gets its public key when it is saved.
+  await field(b.page, 'publicKey').fill('')
+  await b.page.getByRole('button', { name: 'Save' }).click()
+  await b.page.locator('.login h2', { hasText: 'example.org' }).waitFor()
+  assert.deepEqual(await b.page.locator('.row .label').allInnerTexts().then((labels) => labels.map((label) => label.toLowerCase())), ['connect', 'host', 'port', 'username', 'public key', 'private key'])
+  assert.equal(await b.page.locator('.row .value', { hasText: 'ssh-ed25519' }).innerText(), publicKey)
+  assert.ok(!(await b.page.locator('.login').innerText()).includes('OPENSSH'))
+  await b.page.getByRole('button', { name: 'Show private key' }).click()
+  assert.ok((await b.page.locator('.login').innerText()).includes('BEGIN OPENSSH PRIVATE KEY'))
+  await b.page.getByRole('button', { name: 'Show private key' }).click()
+  assert.equal(await b.page.getByRole('link', { name: 'Connect' }).getAttribute('href'), 'ssh://ann@example.org:2222')
+  await b.page.getByRole('button', { name: 'Copy command' }).click()
+  await b.page.getByText('Command copied.').waitFor()
+  assert.equal(await b.page.evaluate(() => navigator.clipboard.readText()), 'ssh -p 2222 ann@example.org')
+  assert.equal(await b.page.locator('.notes li', { hasText: 'ann@example.org' }).count(), 1)
+  await shot(b.page, '11-ssh')
+  // A key file that is chosen fills the form the same way.
+  await b.page.getByRole('button', { name: 'Edit', exact: true }).click()
+  const keyOnFile = await field(b.page, 'privateKey').inputValue()
+  await field(b.page, 'privateKey').fill('')
+  await b.page.getByLabel('Private key file').setInputFiles({ name: 'id_ed25519.pub', mimeType: 'text/plain', buffer: Buffer.from(publicKey) })
+  await b.page.getByText('This is a public key.').waitFor()
+  await b.page.getByLabel('Private key file').setInputFiles({ name: 'id_ed25519', mimeType: 'application/octet-stream', buffer: Buffer.from(keyOnFile) })
+  await eventually(async () => assert.equal(await field(b.page, 'privateKey').inputValue(), keyOnFile), 'the key file is in the form')
+  assert.equal(await field(b.page, 'publicKey').inputValue(), '')
+  await b.page.getByRole('button', { name: 'Save' }).click()
+  await b.page.locator('.row .value', { hasText: 'ssh-ed25519' }).waitFor()
+  assert.equal((await logins(b.page)).find((login) => login.kind === 'ssh').details.find((detail) => detail.key === 'publicKey').value, publicKey)
   // Only logins are in the reports.
   assert.equal(await duplicates.locator('.badge').innerText(), '2')
   await saved(b.page)

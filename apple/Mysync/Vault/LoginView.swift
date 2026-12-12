@@ -65,7 +65,23 @@ struct LoginView: View {
                     if !login.totp.isEmpty { OneTimeCodeRow(key: login.totp) { copied("Code", $0) } }
                 }
                 }
-                // The lines of a card or an identity that are filled in.
+                // An SSH key's server: opened in an SSH app, if this device has one.
+                if login.kind == "ssh", !login.command.isEmpty, let link = login.link.flatMap(URL.init(string:)) {
+                    Section {
+                        Button {
+                            connect(link, login.command)
+                        } label: {
+                            Label("Connect", systemImage: "terminal")
+                        }
+                        Field(label: "Command", value: login.command, monospaced: true) {
+                            copy(login.command)
+                            vault.say("Command copied.")
+                        }
+                    } footer: {
+                        Text("Connect opens the server in an SSH app on this device. The vault keeps the key; give it to that app once, by copying the private key into it.")
+                    }
+                }
+                // The lines of a card, an identity or an SSH key that are filled in.
                 let details = login.details.filter { !$0.value.isEmpty }
                 if !details.isEmpty {
                     Section {
@@ -131,13 +147,23 @@ struct LoginView: View {
         }
     }
 
+    /// Hands the server to whichever app opens `ssh://` addresses. Without
+    /// one, the command is copied, for a terminal elsewhere.
+    private func connect(_ link: URL, _ command: String) {
+        UIApplication.shared.open(link) { opened in
+            guard !opened else { return }
+            copy(command)
+            vault.say("No SSH app on this device opened it. The command is copied.")
+        }
+    }
+
     private func copied(_ what: String, _ value: String) {
         copy(value)
         vault.say("\(what) copied. It leaves the clipboard in a minute.")
     }
 }
 
-/// One line of a card or an identity; what is secret shows only when asked.
+/// One line of a card, an identity or an SSH key; what is secret shows only when asked.
 private struct DetailRow: View {
     let detail: LoginDetail
     let copy: () -> Void
@@ -145,7 +171,8 @@ private struct DetailRow: View {
 
     var body: some View {
         if detail.secret {
-            Field(label: detail.label, value: showing ? detail.value : String(repeating: "•", count: 10), monospaced: true) {
+            // A private key is shown whole once it is asked for.
+            Field(label: detail.label, value: showing ? detail.value : String(repeating: "•", count: 10), monospaced: true, lines: detail.long && showing ? nil : 2) {
                 copy()
             } extra: {
                 Button { showing.toggle() } label: {
@@ -164,6 +191,8 @@ struct Field<Extra: View>: View {
     let label: String
     let value: String
     var monospaced = false
+    /// How many lines of the value show; nil for all of them.
+    var lines: Int? = 2
     let copy: () -> Void
     @ViewBuilder var extra: () -> Extra
 
@@ -172,8 +201,8 @@ struct Field<Extra: View>: View {
             VStack(alignment: .leading, spacing: 3) {
                 Text(label).font(.caption).foregroundStyle(.secondary)
                 Text(value)
-                    .font(monospaced ? .body.monospaced() : .body)
-                    .lineLimit(2)
+                    .font(lines == nil ? .caption.monospaced() : monospaced ? .body.monospaced() : .body)
+                    .lineLimit(lines)
             }
             Spacer(minLength: 4)
             extra()
