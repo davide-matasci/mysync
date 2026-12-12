@@ -1,4 +1,4 @@
-use mysync_server::{router, store::Store, Registration};
+use mysync_server::{alerts::Alerts, router_with_alerts, store::Store, Registration};
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -10,6 +10,7 @@ const HELP: &str = "mysync server
   mysync two-step-off USERNAME
                          turn two-step sign-in off for an account whose
                          authenticator app is lost
+  mysync test-alert      send a test email, to check the alert settings
   mysync --version
 
 Settings (environment variables):
@@ -22,6 +23,12 @@ Settings (environment variables):
   MYSYNC_ORIGINS       web origins allowed to use the API from a browser,
                        comma-separated, such as https://notes.example.org
                        (default: any)
+  MYSYNC_RESEND_TOKEN  an API key of resend.com. With it and the two below,
+                       the server emails about sign-ins, a changed password,
+                       two-step sign-in turned on or off, many failed
+                       sign-ins, and a backup that failed
+  MYSYNC_ALERT_FROM    the sender, such as mysync@example.org
+  MYSYNC_ALERT_TO      where the emails go
 
 Put it behind a reverse proxy that provides HTTPS.";
 
@@ -34,12 +41,33 @@ async fn main() {
         [] => {}
         ["--version"] => return println!("mysync {version}"),
         ["backup", file] => {
-            if !data.exists() {
-                exit(&format!("no database at {}", data.display()));
+            let result = if data.exists() {
+                Store::open(&data, Registration::Closed)
+                    .and_then(|store| store.backup(std::path::Path::new(file)))
+                    .map_err(|e| format!("{e:?}"))
+            } else {
+                Err("there is no database".to_string())
+            };
+            if let Err(e) = result {
+                let message = format!("backup of {} to {file} failed: {e}", data.display());
+                if let Some(alerts) = Alerts::from_env() {
+                    let text = format!("The backup of your mysync server's database failed.\n\n{message}");
+                    if let Err(e) = alerts.send("mysync: backup failed", &text) {
+                        eprintln!("alert email not sent: {e}");
+                    }
+                }
+                exit(&message);
             }
-            let store = Store::open(&data, Registration::Closed).unwrap_or_else(|e| exit(&format!("{e:?}")));
-            store.backup(std::path::Path::new(file)).unwrap_or_else(|e| exit(&format!("backup failed: {e:?}")));
             return println!("backup written to {file}");
+        }
+        ["test-alert"] => {
+            let Some(alerts) = Alerts::from_env() else {
+                exit("set MYSYNC_RESEND_TOKEN, MYSYNC_ALERT_FROM and MYSYNC_ALERT_TO first");
+            };
+            return match alerts.send("mysync: test", "Alert emails from your mysync server work.") {
+                Ok(()) => println!("test email sent"),
+                Err(e) => exit(&format!("test email not sent: {e}")),
+            };
         }
         ["two-step-off", username] => {
             if !data.exists() {
@@ -47,7 +75,17 @@ async fn main() {
             }
             let store = Store::open(&data, Registration::Closed).unwrap_or_else(|e| exit(&format!("{e:?}")));
             return match store.totp_reset(username) {
-                Ok(true) => println!("two-step sign-in is now off for {username}"),
+                Ok(true) => {
+                    if let Some(alerts) = Alerts::from_env() {
+                        let text = format!(
+                            "Two-step sign-in was turned off for the account {username}, from the server's command line."
+                        );
+                        if let Err(e) = alerts.send("mysync: two-step sign-in turned off", &text) {
+                            eprintln!("alert email not sent: {e}");
+                        }
+                    }
+                    println!("two-step sign-in is now off for {username}")
+                }
                 Ok(false) => println!("two-step sign-in was not on for {username}, or there is no such account"),
                 Err(e) => exit(&format!("{e:?}")),
             };
@@ -74,6 +112,10 @@ async fn main() {
     let listener = tokio::net::TcpListener::bind(&listen)
         .await
         .unwrap_or_else(|e| exit(&format!("cannot listen on {listen}: {e}")));
+    let alerts = Alerts::from_env();
+    if alerts.is_some() {
+        println!("alert emails are on");
+    }
     println!("mysync {version} listening on http://{listen}, data in {}", data.display());
 
     // Finish the requests under way, then stop, on Ctrl-C or `kill`.
@@ -86,7 +128,8 @@ async fn main() {
     };
     if let Err(e) = axum::serve(
         listener,
-        router(Arc::new(store), &origins).into_make_service_with_connect_info::<std::net::SocketAddr>(),
+        router_with_alerts(Arc::new(store), &origins, alerts)
+            .into_make_service_with_connect_info::<std::net::SocketAddr>(),
     )
     .with_graceful_shutdown(shutdown)
     .await

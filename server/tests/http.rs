@@ -404,3 +404,111 @@ async fn only_a_signed_in_device_can_send_much() {
     assert_eq!(call(&app, "POST", "/v1/sync", None, sync.clone()).await.0, StatusCode::UNAUTHORIZED);
     assert_eq!(call(&app, "POST", "/v1/sync", Some(&token), sync).await.0, StatusCode::OK);
 }
+
+/// Stands in for Resend: answers every request and hands on what it was sent.
+fn fake_resend() -> (String, std::sync::mpsc::Receiver<String>) {
+    use std::io::{Read, Write};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}/emails", listener.local_addr().unwrap());
+    let (sender, receiver) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        for mut stream in listener.incoming().flatten() {
+            let mut request = Vec::new();
+            let mut buffer = [0; 4096];
+            // Headers, then as many bytes of body as Content-Length says.
+            let complete = |request: &[u8]| {
+                let text = String::from_utf8_lossy(request).to_lowercase();
+                text.split_once("\r\n\r\n").is_some_and(|(head, body)| {
+                    let length = head.lines().find_map(|l| l.strip_prefix("content-length: ")?.parse().ok());
+                    body.len() >= length.unwrap_or(0)
+                })
+            };
+            while !complete(&request) {
+                match stream.read(&mut buffer) {
+                    Ok(n) if n > 0 => request.extend_from_slice(&buffer[..n]),
+                    _ => break,
+                }
+            }
+            let _ = stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}");
+            let _ = sender.send(String::from_utf8_lossy(&request).into_owned());
+        }
+    });
+    (url, receiver)
+}
+
+/// The next email the fake Resend was asked to send: its subject and text.
+fn next_email(emails: &std::sync::mpsc::Receiver<String>) -> (String, String) {
+    let request = emails.recv_timeout(std::time::Duration::from_secs(20)).expect("an email");
+    assert!(request.contains("Bearer re_secret"), "the token goes in the Authorization header");
+    let email: Value = serde_json::from_str(request.split_once("\r\n\r\n").unwrap().1).unwrap();
+    assert_eq!((&email["from"], &email["to"]), (&json!("mysync@example.org"), &json!(["me@example.org"])));
+    (email["subject"].as_str().unwrap().to_string(), email["text"].as_str().unwrap().to_string())
+}
+
+#[tokio::test]
+async fn sign_ins_and_changes_to_the_protection_are_emailed() {
+    use mysync_server::totp::code;
+    let (url, emails) = fake_resend();
+    let alerts = mysync_server::alerts::Alerts::new("re_secret", "mysync@example.org", "me@example.org", &url);
+    let store = Arc::new(Store::in_memory(Registration::Open).unwrap());
+    let app = mysync_server::router_with_alerts(store, &[], Some(alerts));
+
+    let token = signed_in(&app, "ada", 1).await;
+    let (subject, text) = next_email(&emails);
+    assert_eq!(subject, "mysync: new sign-in");
+    assert!(text.contains("Account: ada"), "{text}");
+
+    let (_, setup) = call(&app, "POST", "/v1/totp/setup", Some(&token), json!({})).await;
+    let secret = secret_of(&setup);
+    let step = step_now();
+    call(&app, "POST", "/v1/totp/enable", Some(&token), json!({ "code": code(&secret, step) })).await;
+    assert_eq!(next_email(&emails).0, "mysync: two-step sign-in turned on");
+    call(&app, "POST", "/v1/totp/disable", Some(&token), json!({ "code": code(&secret, step + 1) })).await;
+    assert_eq!(next_email(&emails).0, "mysync: two-step sign-in turned off");
+
+    let change = json!({
+        "auth_key": crypto::encode(&[1; 32]),
+        "kdf": KdfParams::with_salt(b"fedcba9876543210"),
+        "new_auth_key": crypto::encode(&[2; 32]),
+        "wrapped_master_key": "wrapped again",
+    });
+    assert_eq!(call(&app, "POST", "/v1/password", Some(&token), change).await.0, StatusCode::OK);
+    assert_eq!(next_email(&emails).0, "mysync: password changed");
+
+    // Wrong passwords: one email when the door closes, none for each attempt.
+    for _ in 0..12 {
+        call(&app, "POST", "/v1/login", None, credentials("ada\r\nmallory", 9)).await;
+    }
+    let (subject, text) = next_email(&emails);
+    assert_eq!(subject, "mysync: many failed sign-ins");
+    assert!(text.contains("Last account tried: adamallory\n"), "{text}");
+    assert!(emails.recv_timeout(std::time::Duration::from_millis(500)).is_err());
+}
+
+#[test]
+fn a_backup_that_fails_is_emailed() {
+    let (url, emails) = fake_resend();
+    let dir = std::env::temp_dir().join(format!("mysync-alert-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    Store::open(&dir.join("db.sqlite"), Registration::First).unwrap();
+    let run = |args: &[&str]| {
+        std::process::Command::new(env!("CARGO_BIN_EXE_mysync"))
+            .args(args)
+            .env("MYSYNC_DATA", dir.join("db.sqlite"))
+            .env("MYSYNC_RESEND_TOKEN", "re_secret")
+            .env("MYSYNC_ALERT_FROM", "mysync@example.org")
+            .env("MYSYNC_ALERT_TO", "me@example.org")
+            .env("MYSYNC_RESEND_URL", &url)
+            .output()
+            .unwrap()
+    };
+    assert!(run(&["backup", dir.join("copy.sqlite").to_str().unwrap()]).status.success());
+    assert!(!run(&["backup", dir.join("no/such/folder/copy.sqlite").to_str().unwrap()]).status.success());
+    let (subject, text) = next_email(&emails);
+    assert_eq!(subject, "mysync: backup failed");
+    assert!(text.contains("no/such/folder"), "{text}");
+    assert!(run(&["test-alert"]).status.success());
+    assert_eq!(next_email(&emails).0, "mysync: test");
+    assert!(emails.try_recv().is_err());
+    std::fs::remove_dir_all(&dir).unwrap();
+}

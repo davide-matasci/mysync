@@ -4,10 +4,12 @@
 //! read anything it stores. Apps are separate and reach it over HTTPS from
 //! wherever they are hosted, so the API answers cross-origin requests.
 
+pub mod alerts;
 pub mod limiter;
 pub mod store;
 pub mod totp;
 
+use alerts::{plain, Alerts};
 use axum::extract::{ConnectInfo, DefaultBodyLimit, FromRequestParts, Path, Query, State};
 use axum::http::request::Parts;
 use axum::http::{header, Extensions, HeaderMap, HeaderValue, Method, StatusCode};
@@ -35,12 +37,19 @@ const MAX_SMALL_BODY: usize = 64 * 1024;
 struct App {
     store: Arc<Store>,
     limiter: Arc<Limiter>,
+    alerts: Option<Arc<Alerts>>,
 }
 
 /// `origins` lists the web origins allowed to use the API from a browser
 /// (such as `https://notes.example.org`); empty means any. Sessions are sent
 /// in a header, never in a cookie, so another site cannot ride on one.
 pub fn router(store: Arc<Store>, origins: &[String]) -> Router {
+    router_with_alerts(store, origins, None)
+}
+
+/// The same, with emails about sign-ins and changes to an account's
+/// protection sent through `alerts`.
+pub fn router_with_alerts(store: Arc<Store>, origins: &[String], alerts: Option<Arc<Alerts>>) -> Router {
     let allowed = if origins.is_empty() {
         AllowOrigin::any()
     } else {
@@ -69,7 +78,7 @@ pub fn router(store: Arc<Store>, origins: &[String]) -> Router {
         .route("/v1/items/{id}/revisions", get(revisions))
         .layer(DefaultBodyLimit::max(MAX_SMALL_BODY))
         .layer(cors)
-        .with_state(App { store, limiter: Arc::default() })
+        .with_state(App { store, limiter: Arc::default(), alerts })
 }
 
 impl IntoResponse for StoreError {
@@ -148,10 +157,45 @@ impl App {
         }
         check().map_err(|error| {
             if matches!(error, StoreError::Unauthorized | StoreError::WrongCode) {
-                self.limiter.failed(&keys, Instant::now());
+                let now = Instant::now();
+                self.limiter.failed(&keys, now);
+                if let Some(wait) = self.limiter.blocked(&keys, now) {
+                    self.alert_burst(address, username, wait, now);
+                }
             }
             error.into_response()
         })
+    }
+
+    /// Says that the door has just closed after too many wrong answers.
+    fn alert_burst(&self, address: &str, username: &str, wait: std::time::Duration, now: Instant) {
+        let Some(alerts) = self.alerts.as_ref().filter(|alerts| alerts.burst_due(now)) else {
+            return;
+        };
+        let minutes = wait.as_secs().div_ceil(60).max(1);
+        let text = format!(
+            "Too many wrong passwords or codes were given to your mysync server.\n\n\
+             Last account tried: {}\nLast address: {}\n\n\
+             Further attempts are refused for {minutes} min. Nothing was let in. \
+             If this goes on, it is reported again in an hour at the earliest.",
+            plain(username),
+            plain(address),
+        );
+        alerts.notify("mysync: many failed sign-ins".into(), text);
+    }
+
+    /// Emails that something about an account's protection changed.
+    fn alert(&self, subject: &str, username: &str, what: &str, address: &str, headers: &HeaderMap) {
+        let Some(alerts) = &self.alerts else { return };
+        let browser = headers.get(header::USER_AGENT).and_then(|v| v.to_str().ok()).unwrap_or_default();
+        let text = format!(
+            "{what}\n\nAccount: {}\nAddress: {}\nApp or browser: {}\n\n\
+             If this was not you, change the password and choose \"Sign out everywhere else\" on the account page.",
+            plain(username),
+            plain(address),
+            plain(browser),
+        );
+        alerts.notify(format!("mysync: {subject}"), text);
     }
 
     /// The signed-in account: its id and name.
@@ -192,7 +236,16 @@ async fn login(
 ) -> Response {
     let address = client_address(&headers, &extensions);
     match app.guarded(&address, &request.username, || app.store.login(&request)) {
-        Ok(login) => Json(login).into_response(),
+        Ok(login) => {
+            app.alert(
+                "new sign-in",
+                &request.username,
+                "A device signed in to your mysync account.",
+                &address,
+                &headers,
+            );
+            Json(login).into_response()
+        }
         Err(response) => response,
     }
 }
@@ -227,7 +280,16 @@ async fn password(
     let address = client_address(&headers, &extensions);
     let token = token(&headers)?;
     match app.guarded(&address, &username, || app.store.change_password(user, token, &request)) {
-        Ok(()) => Ok(Json(json!({})).into_response()),
+        Ok(()) => {
+            app.alert(
+                "password changed",
+                &username,
+                "The password of your mysync account was changed.",
+                &address,
+                &headers,
+            );
+            Ok(Json(json!({})).into_response())
+        }
         Err(response) => Ok(response),
     }
 }
@@ -252,7 +314,16 @@ async fn totp_enable(
     let (user, username) = app.session(&headers)?;
     let address = client_address(&headers, &extensions);
     match app.guarded(&address, &username, || app.store.totp_enable(user, &request.code)) {
-        Ok(()) => Ok(Json(json!({})).into_response()),
+        Ok(()) => {
+            app.alert(
+                "two-step sign-in turned on",
+                &username,
+                "Two-step sign-in was turned on for your mysync account.",
+                &address,
+                &headers,
+            );
+            Ok(Json(json!({})).into_response())
+        }
         Err(response) => Ok(response),
     }
 }
@@ -266,7 +337,16 @@ async fn totp_disable(
     let (user, username) = app.session(&headers)?;
     let address = client_address(&headers, &extensions);
     match app.guarded(&address, &username, || app.store.totp_disable(user, &request.code)) {
-        Ok(()) => Ok(Json(json!({})).into_response()),
+        Ok(()) => {
+            app.alert(
+                "two-step sign-in turned off",
+                &username,
+                "Two-step sign-in was turned off for your mysync account.",
+                &address,
+                &headers,
+            );
+            Ok(Json(json!({})).into_response())
+        }
         Err(response) => Ok(response),
     }
 }
