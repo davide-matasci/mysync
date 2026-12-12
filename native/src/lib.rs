@@ -282,7 +282,7 @@ pub struct NoteVersion {
     pub what: String,
 }
 
-/// One line of a card or an identity in the vault.
+/// One line of a card, an identity or an SSH key in the vault.
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct LoginDetail {
     /// Which line it is: `number`, `firstName`.
@@ -292,32 +292,46 @@ pub struct LoginDetail {
     pub value: String,
     /// Hidden until asked for.
     pub secret: bool,
+    /// Runs over many lines, as a private key does: it wants a box, not a line.
+    pub long: bool,
 }
 
 impl From<vault::Detail> for LoginDetail {
     fn from(detail: vault::Detail) -> LoginDetail {
-        LoginDetail { key: detail.key, label: detail.label, value: detail.value, secret: detail.secret }
+        LoginDetail {
+            key: detail.key,
+            label: detail.label,
+            value: detail.value,
+            secret: detail.secret,
+            long: detail.long,
+        }
     }
 }
 
 impl From<LoginDetail> for vault::Detail {
     fn from(detail: LoginDetail) -> vault::Detail {
-        vault::Detail { key: detail.key, label: detail.label, value: detail.value, secret: detail.secret }
+        vault::Detail {
+            key: detail.key,
+            label: detail.label,
+            value: detail.value,
+            secret: detail.secret,
+            long: detail.long,
+        }
     }
 }
 
-/// The lines a new entry of the vault has, all empty: those of a `card` or
-/// an `identity`; none for a `login` or a `note`.
+/// The lines a new entry of the vault has, all empty: those of a `card`, an
+/// `identity` or an `ssh` key; none for a `login` or a `note`.
 #[uniffi::export]
 pub fn login_details(kind: String) -> Vec<LoginDetail> {
     vault::details_of(&kind).into_iter().map(LoginDetail::from).collect()
 }
 
-/// One login of the password vault, or a card, an identity or a note kept with them.
+/// One login of the password vault, or a card, an identity, a note or an SSH key kept with them.
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct Login {
     pub id: String,
-    /// What it is: `login`, `card`, `identity` or `note`.
+    /// What it is: `login`, `card`, `identity`, `note` or `ssh`.
     pub kind: String,
     /// What to show under the name in a list.
     pub subtitle: String,
@@ -338,8 +352,12 @@ pub struct Login {
     pub url: String,
     /// The website's name alone, for lists.
     pub host: String,
-    /// The address to open, when the website is one that can be opened.
+    /// The address to open: a login's website when it is one that can be
+    /// opened, or an SSH key's server (`ssh://ann@example.org`) for an SSH app.
     pub link: Option<String>,
+    /// What a terminal takes to reach an SSH key's server: `ssh -p 2222 ann@example.org`.
+    /// Empty when it is not an SSH key or names no server.
+    pub command: String,
     /// The key for one-time codes; empty when there is none.
     pub totp: String,
     pub notes: String,
@@ -371,6 +389,7 @@ impl From<vault::Login> for Login {
             url: login.url,
             host: login.host,
             link: login.link,
+            command: login.command,
             totp: login.totp,
             notes: login.notes,
             created_at: login.created_at,
@@ -954,6 +973,22 @@ pub fn read_logins(file: Vec<u8>) -> Result<Arc<LoginFile>> {
 pub fn generate_password(length: u32, upper: bool, digits: bool, symbols: bool) -> Result<String> {
     let options = vault::PasswordOptions { length: length as usize, upper, digits, symbols };
     Ok(vault::generate_password(&options)?)
+}
+
+/// A pair of SSH keys, each as OpenSSH writes it to a file.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct SshKeyPair {
+    /// The whole `-----BEGIN OPENSSH PRIVATE KEY-----` block, not protected by a passphrase.
+    pub private_key: String,
+    /// The one line a server's `authorized_keys` takes.
+    pub public_key: String,
+}
+
+/// A new Ed25519 pair of SSH keys; the comment is what the public key says it is for.
+#[uniffi::export]
+pub fn generate_ssh_key(comment: String) -> Result<SshKeyPair> {
+    let pair = mysync_core::ssh::generate_key(&comment)?;
+    Ok(SshKeyPair { private_key: pair.private_key, public_key: pair.public_key })
 }
 
 /// The one-time code a login's key gives now; nothing when the key cannot be read.
@@ -1665,5 +1700,17 @@ mod tests {
         assert_eq!((replica.logins().len(), replica.login_bin().len()), (1, 1));
         assert_eq!(replica.empty_login_bin(5).unwrap(), 1);
         assert_eq!(generate_password(24, true, true, false).unwrap().chars().count(), 24);
+
+        // An SSH key: a new pair, the server it opens, and how to reach it.
+        let pair = generate_ssh_key("ann@phone".into()).unwrap();
+        let mut details = login_details("ssh".into());
+        assert!(details[4].secret && details[4].long && !details[3].long);
+        for (detail, value) in details.iter_mut().zip(["example.org", "", "ann", "", &pair.private_key]) {
+            detail.value = value.into();
+        }
+        let key = replica.save_login(None, TypedLogin { kind: "ssh".into(), details, ..typed("", "") }, 6).unwrap();
+        let key = replica.login(key).unwrap();
+        assert_eq!((key.link.as_deref(), key.command.as_str()), (Some("ssh://ann@example.org"), "ssh ann@example.org"));
+        assert_eq!(key.details[3].value, pair.public_key);
     }
 }

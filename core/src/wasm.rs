@@ -128,8 +128,16 @@ pub fn read_vcards(file: &[u8]) -> JsResult<ContactFile> {
     contacts::read_vcards(file).map(ContactFile).map_err(|error| fail(error.into()))
 }
 
-/// The lines a new entry of the vault has, all empty: `[{ key, label, value, secret }]`
-/// for a `card` or an `identity`, none for a `login` or a `note`.
+/// A new Ed25519 pair of SSH keys, each as OpenSSH writes it to a file:
+/// `{ privateKey, publicKey }`. The comment is what the public key says it is for.
+#[wasm_bindgen]
+pub fn generate_ssh_key(comment: &str) -> JsResult<String> {
+    let pair = crate::ssh::generate_key(comment)?;
+    to_json(&serde_json::json!({ "privateKey": pair.private_key, "publicKey": pair.public_key }))
+}
+
+/// The lines a new entry of the vault has, all empty: `[{ key, label, value, secret, long }]`
+/// for a `card`, an `identity` or an `ssh` key, none for a `login` or a `note`.
 #[wasm_bindgen]
 pub fn login_details(kind: &str) -> JsResult<String> {
     to_json(&vault::details_of(kind))
@@ -388,7 +396,7 @@ impl Replica {
 
     /// Writes a login, a new one when `id` is empty; `typed_json` is
     /// `{ name, username, email, phone, password, url, totp, notes }`, with `kind` and
-    /// `details` (`[{ key, value }]`) for a card, an identity or a note.
+    /// `details` (`[{ key, value }]`) for a card, an identity, a note or an SSH key.
     /// Says which login it is.
     pub fn save_login(&mut self, id: &str, typed_json: &str, now: f64) -> JsResult<String> {
         let typed = serde_json::from_str(typed_json)?;

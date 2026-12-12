@@ -8,14 +8,14 @@ import { leaveSignedOut, openStored, show, showTakenOver, startApp, statusButton
 import { saveSession, setUnsent } from '../storage.js'
 import { claimTab, releaseTab } from '../tab.js'
 import { updateNotice } from '../update.js'
-import { Vault, generatePassword, loginDetails, readLogins, totpCode } from './vault.js'
+import { Vault, generatePassword, generateSshKey, loginDetails, readLogins, totpCode } from './vault.js'
 
 // What an earlier version kept, when the vault had a sign-in of its own.
 const LOCKED = 'myvault.locked'
 const CLEAR_CLIPBOARD_AFTER = 30 * 1000
 
 /** What the vault keeps, and what each is called. */
-const KINDS = { login: 'login', card: 'card', identity: 'identity', note: 'note' }
+const KINDS = { login: 'login', card: 'card', identity: 'identity', note: 'note', ssh: 'SSH key' }
 
 // An earlier version's own sign-in is ended; the site's is used from now on.
 function endOldSignIn() {
@@ -104,7 +104,7 @@ async function openVault(session) {
       h('li', { class: login.id === openId ? 'selected' : '' },
         h('button', { type: 'button', onclick: () => select(login.id) },
           h('span.title', {}, login.conflictOf && h('span.badge', {}, 'Conflict copy'), login.title),
-          h('span.meta', {}, login.unsent && h('span.unsent', { title: 'Not yet on the server' }, '● '), login.subtitle || (login.kind === 'note' ? 'Note' : ' ')),
+          h('span.meta', {}, login.unsent && h('span.unsent', { title: 'Not yet on the server' }, '● '), login.subtitle || (login.kind === 'note' ? 'Note' : login.kind === 'ssh' ? 'SSH key' : ' ')),
         ),
       ),
     )
@@ -150,6 +150,12 @@ async function openVault(session) {
   /** The fields of a login, to read: used for the open login and for a version from its history. */
   function fields(login, { live }) {
     const rows = []
+    // An SSH key's server: opened in an SSH app if this device has one, and
+    // the command for a terminal is copied as well, for when it has none.
+    if (login.command && live) {
+      const connect = h('a.button.primary', { href: login.link, onclick: () => copy('command', login.command, false, 'Opening your SSH app. If nothing opens, paste the command in a terminal: it has been copied.') }, 'Connect')
+      rows.push(row('Connect', h('span.value.command', {}, login.command), connect, copyButton('command', login.command)))
+    }
     if (login.username) rows.push(row('Username', h('span.value', {}, login.username), copyButton('username', login.username)))
     if (login.email) rows.push(row('Email', h('span.value', {}, login.email), copyButton('email', login.email)))
     if (login.phone) rows.push(row('Phone', h('span.value', {}, login.phone), copyButton('phone', login.phone)))
@@ -181,11 +187,11 @@ async function openVault(session) {
       const value = login.link ? h('a.value', { href: login.link, target: '_blank', rel: 'noopener noreferrer' }, login.url) : h('span.value', {}, login.url)
       rows.push(row('Website', value, copyButton('website', login.url)))
     }
-    // The lines of a card or an identity: what they are called is the core's to say.
+    // The lines of a card, an identity or an SSH key: what they are called is the core's to say.
     for (const detail of login.details.filter((detail) => detail.value)) {
       const what = detail.label.toLowerCase()
       if (detail.secret) {
-        const value = h('span.value.secret-text', {}, '••••••••••')
+        const value = h(detail.long ? 'span.value.secret-text.long' : 'span.value.secret-text', {}, '••••••••••')
         const toggle = h('button', { type: 'button', 'aria-label': `Show ${what}`, onclick: () => {
           const shown = toggle.textContent === 'Hide'
           value.textContent = shown ? '••••••••••' : detail.value
@@ -233,7 +239,7 @@ async function openVault(session) {
     if (editing) stopEditing()
     clearInterval(codeTimer)
     const login = vault.login(id) ?? carried
-    kind = KINDS[login.kind ?? kind] ?? 'login'
+    kind = (login.kind ?? kind) in KINDS ? login.kind ?? kind : 'login'
     const isLogin = kind === 'login'
     openId = vault.login(id) ? id : null
     openReport = null
@@ -252,13 +258,47 @@ async function openVault(session) {
     const details = (login.details ?? loginDetails(kind)).map((detail) => ({
       key: detail.key,
       label: detail.label,
-      input: h('input', { type: 'text', name: detail.key, autocomplete: 'off', autocapitalize: 'none', spellcheck: 'false', 'data-1p-ignore': true, 'data-lpignore': 'true', class: detail.secret ? 'secret-input' : '', value: detail.value }),
+      input: detail.long
+        ? h('textarea', { name: detail.key, rows: '7', autocomplete: 'off', autocapitalize: 'none', spellcheck: 'false', 'data-1p-ignore': true, 'data-lpignore': 'true', class: detail.secret ? 'secret-input' : '' }, detail.value)
+        : h('input', { type: 'text', name: detail.key, autocomplete: 'off', autocapitalize: 'none', spellcheck: 'false', 'data-1p-ignore': true, 'data-lpignore': 'true', class: detail.secret ? 'secret-input' : '', value: detail.value, ...(detail.key === 'port' ? { inputmode: 'numeric', placeholder: '22' } : {}) }),
     }))
+    const line = (key) => details.find((detail) => detail.key === key)?.input
+    // An SSH key is made here or taken from a file; the public key of one
+    // that is pasted or chosen is filled in when it is saved.
+    const keyFile = h('input.hidden', { type: 'file', 'aria-label': 'Private key file', onchange: async () => {
+      const [file] = keyFile.files
+      keyFile.value = ''
+      if (!file) return
+      if (file.size > 64 * 1024) return void (message.textContent = 'This file is too large to be a private key.')
+      const text = await file.text()
+      if (/PRIVATE KEY-----/.test(text)) {
+        line('privateKey').value = text
+        line('publicKey').value = ''
+        message.textContent = ''
+      } else {
+        message.textContent = text.trimStart().startsWith('ssh-') || text.trimStart().startsWith('ecdsa-')
+          ? 'This is a public key. Choose the private key: the file of the same name without “.pub”.'
+          : 'This file is not a private key.'
+      }
+      tellUnsent()
+    } })
+    const makeKey = () => {
+      if (line('privateKey').value.trim() && !confirm('Replace the key in this form with a new one?\n\nServers that know the old public key will not accept the new one.')) return
+      const at = [line('sshUsername').value.trim(), line('host').value.trim()].filter(Boolean).join('@')
+      const pair = generateSshKey(at || name.value.trim())
+      line('privateKey').value = pair.privateKey
+      line('publicKey').value = pair.publicKey
+      message.textContent = ''
+    }
+    const keyTools = kind !== 'ssh' ? [] : [
+      h('div.make', {}, h('button', { type: 'button', onclick: makeKey }, 'Make a new key pair'), h('button', { type: 'button', onclick: () => keyFile.click() }, 'Choose a key file…'), keyFile),
+      h('span.hint', {}, 'A new pair is Ed25519. For a key you already have, choose its private key file or paste it: its public key is filled in when you save. Add the public key to the server’s authorized_keys.'),
+    ]
     // What a new one is, is chosen in the form; the name and the notes stay.
     const kindPicker = h('select', { name: 'kind', 'aria-label': 'What to add', onchange: () => {
       editing = null
       edit(null, kindPicker.value, { name: name.value, notes: notes.value })
-    } }, Object.keys(KINDS).map((each) => h('option', { value: each, selected: each === kind }, each[0].toUpperCase() + each.slice(1))))
+    } }, Object.entries(KINDS).map(([each, called]) => h('option', { value: each, selected: each === kind }, called[0].toUpperCase() + called.slice(1))))
     const message = h('p.message', { role: 'status' })
     const showButton = h('button', { type: 'button', onclick: () => reveal(password.type === 'password') }, 'Show')
     const reveal = (on) => {
@@ -316,7 +356,7 @@ async function openVault(session) {
     renderBanner()
     body.replaceChildren(
       h('form.edit', { onsubmit, autocomplete: 'off', oninput: tellUnsent, onclick: tellUnsent },
-        h('h2', {}, `${openId ? 'Edit' : 'New'} ${kind}`),
+        h('h2', {}, `${openId ? 'Edit' : 'New'} ${KINDS[kind]}`),
         openId ? null : h('label', {}, 'Type', kindPicker),
         h('label', {}, 'Name', name),
         ...(isLogin ? [
@@ -328,6 +368,7 @@ async function openVault(session) {
           h('label', {}, 'Website', url),
           h('label', {}, 'Key for one-time codes', totp, h('span.hint', {}, 'The key a site shows when you set up an authenticator app (next to the QR code), or an address that starts with otpauth://.')),
         ] : details.map(({ label, input }) => h('label', {}, label, input))),
+        ...keyTools,
         h('label', {}, 'Notes', notes),
         message,
         h('div.actions', {}, h('button', { type: 'button', onclick: cancel }, 'Cancel'), h('button.primary', { type: 'submit' }, 'Save')),
@@ -373,7 +414,7 @@ async function openVault(session) {
 
   let clipboardTimer = null
   /** Copies; a password or a code is taken off the clipboard again after half a minute. */
-  async function copy(what, text, secret) {
+  async function copy(what, text, secret, said = '') {
     try {
       await navigator.clipboard.writeText(text)
     } catch (error) {
@@ -383,7 +424,7 @@ async function openVault(session) {
     clearTimeout(clipboardTimer)
     if (secret) clipboardTimer = setTimeout(clearClipboard, CLEAR_CLIPBOARD_AFTER)
     const name = what[0].toUpperCase() + what.slice(1)
-    say(secret ? `${name} copied. The clipboard is cleared in 30 seconds.` : `${name} copied.`)
+    say(said || (secret ? `${name} copied. The clipboard is cleared in 30 seconds.` : `${name} copied.`))
   }
   function clearClipboard() {
     // A page may only write to the clipboard while it has the focus; if it
@@ -480,9 +521,9 @@ async function openVault(session) {
       picker,
       h('header.bar', {}, h('strong', {}, 'Settings'), h('span.spacer'), h('button', { type: 'button', onclick: close }, 'Close')),
       h('div.body', {},
-        h('div.option', {}, h('span', {}, h('strong', {}, 'Import logins'), h('span.hint', {}, 'From Bitwarden (.json or .csv, not encrypted), 1Password, Chrome, Firefox or Safari (.csv). Bitwarden’s .json brings its cards, identities and notes too. Delete the file afterwards: it is not encrypted.'))),
+        h('div.option', {}, h('span', {}, h('strong', {}, 'Import logins'), h('span.hint', {}, 'From Bitwarden (.json or .csv, not encrypted), 1Password, Chrome, Firefox or Safari (.csv). Bitwarden’s .json brings its cards, identities, notes and SSH keys too. Delete the file afterwards: it is not encrypted.'))),
         h('button', { type: 'button', onclick: () => picker.click() }, 'Choose a file…'),
-        h('div.option', {}, h('span', {}, h('strong', {}, 'Export all logins'), h('span.hint', {}, 'A .csv file that other password managers can read. Every password is in it, readable by anyone who opens it. Cards and identities are written as notes.'))),
+        h('div.option', {}, h('span', {}, h('strong', {}, 'Export all logins'), h('span.hint', {}, 'A .csv file that other password managers can read. Every password is in it, readable by anyone who opens it. Cards, identities and SSH keys are written as notes.'))),
         h('button', { type: 'button', onclick: () => { close(); exportLogins() } }, 'Export…'),
         h('hr'),
         accountSetting(),

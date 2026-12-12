@@ -1,7 +1,7 @@
 // The logins on this device: the same replica and sync as the notes app
 // (notes.js), with what the core knows about logins on top.
 
-import { login_details, read_logins, totp_code, generate_password } from '../core/mysync_core.js'
+import { login_details, read_logins, totp_code, generate_password, generate_ssh_key } from '../core/mysync_core.js'
 import { core } from '../api.js'
 import { Synced } from '../sync.js'
 
@@ -14,7 +14,10 @@ export const totpCode = (key) => {
 /** A random password; `options` is `{ length, upper, digits, symbols }`. */
 export const generatePassword = (options) => generate_password(JSON.stringify(options))
 
-/** The lines a new `card` or `identity` has, all empty: `[{ key, label, value, secret }]`; none for a `login` or a `note`. */
+/** A new Ed25519 pair of SSH keys, as OpenSSH writes them: `{ privateKey, publicKey }`; `comment` is what the public key says it is for. */
+export const generateSshKey = (comment) => JSON.parse(core(() => generate_ssh_key(comment)))
+
+/** The lines a new `card`, `identity` or `ssh` key has, all empty: `[{ key, label, value, secret, long }]`; none for a `login` or a `note`. */
 export const loginDetails = (kind) => JSON.parse(login_details(kind))
 
 /** Reads another password manager's file; fails with the reason when it is not one. */
