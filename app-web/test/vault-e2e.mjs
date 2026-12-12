@@ -290,6 +290,22 @@ try {
   await b.page.getByRole('button', { name: 'Show number' }).click()
   assert.ok((await b.page.locator('.login').innerText()).includes('4111111111111111'))
   await shot(b.page, '10-card')
+  // The types in the sidebar: how many there are of each, and each narrows the list to its own.
+  const type = (name) => b.page.locator('.sidebar .types button', { hasText: name })
+  assert.deepEqual(await b.page.locator('.sidebar .types button').allInnerTexts().then((rows) => rows.map((row) => row.replace(/\s+/g, ' '))), ['All items 8', 'Logins 5', 'Cards 1', 'Identities 1', 'Notes 1'])
+  await type('Cards').click()
+  assert.deepEqual(await titles(b.page), ['Everyday card'])
+  assert.equal(await type('Cards').getAttribute('aria-pressed'), 'true')
+  await shot(b.page, '10-types')
+  await type('Logins').click()
+  assert.equal((await titles(b.page)).length, 5)
+  await b.page.getByLabel('Search logins').fill('alarm')
+  await b.page.getByText('No login matches.').waitFor()
+  await type('Notes').click()
+  assert.deepEqual(await titles(b.page), ['Alarm'])
+  await b.page.getByLabel('Search logins').fill('')
+  await type('All items').click()
+  assert.equal((await titles(b.page)).length, 8)
   // A passkey comes with Bitwarden's file too. Here it is shown, renamed and deleted; its key is in nothing the page is given.
   const passkeys = { name: 'passkeys.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify({ encrypted: false, items: [
     { type: 1, name: 'Key site', login: { uris: [{ uri: 'https://keys.example' }], username: 'ann', password: 'pw-keys', fido2Credentials: [{

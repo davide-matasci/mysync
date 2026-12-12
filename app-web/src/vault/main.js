@@ -16,6 +16,8 @@ const CLEAR_CLIPBOARD_AFTER = 30 * 1000
 
 /** What the vault keeps, and what each is called. */
 const KINDS = { login: 'login', card: 'card', identity: 'identity', note: 'note', ssh: 'SSH key', passkey: 'passkey' }
+/** The same, of many: what the sidebar calls each type, in the order it lists them. */
+const KIND_NAMES = { login: 'Logins', card: 'Cards', identity: 'Identities', note: 'Notes', ssh: 'SSH keys', passkey: 'Passkeys' }
 /** What can be added by hand. A passkey cannot: its site makes it, on an iPhone or iPad. */
 const TYPED_KINDS = Object.entries(KINDS).filter(([kind]) => kind !== 'passkey')
 
@@ -54,6 +56,8 @@ async function openVault(session) {
   /** The report that is open in place of a login, if one is: its id. */
   let openReport = null
   let inBin = false
+  /** The one type the list is narrowed to, if it is: a key of KINDS. */
+  let kindShown = null
   /** While a login is being written: `{ id }`, the id null for a new one. */
   let editing = null
   // A login that is being typed and not yet saved counts as unsent too, so
@@ -65,6 +69,8 @@ async function openVault(session) {
   const status = statusButton(vault)
   const search = h('input', { type: 'search', placeholder: 'Search', 'aria-label': 'Search logins', autocomplete: 'off', autocapitalize: 'none', spellcheck: 'false', oninput: () => renderList() })
   const list = h('ul.notes')
+  /** The types of item, over the list: each narrows the list to its own. */
+  const types = h('nav.types', { 'aria-label': 'Item types' })
   /** The reports, under the logins: each opens in the pane. */
   const reports = h('nav.reports', { 'aria-label': 'Reports' })
   const banner = h('div.banner.hidden')
@@ -88,7 +94,8 @@ async function openVault(session) {
   const shell = h('div.shell', {},
     h('aside.sidebar', {},
       updateNotice('myvault', async () => { if (editing) stopEditing(); await vault.writes }),
-      h('header.bar', {}, search, h('button.primary', { type: 'button', onclick: () => edit(null) }, 'New login')),
+      h('header.bar', {}, search, h('button.primary', { type: 'button', onclick: () => edit(null, kindShown && kindShown !== 'passkey' ? kindShown : 'login') }, 'New login')),
+      types,
       list,
       reports,
       appMenu('vault'),
@@ -100,7 +107,20 @@ async function openVault(session) {
   )
 
   function renderList() {
-    const logins = inBin ? vault.loginBin() : vault.logins(search.value)
+    // How many there are of each type: of everything, whatever is searched for.
+    const counts = {}
+    const all = inBin ? [] : vault.logins()
+    for (const login of all) counts[login.kind] = (counts[login.kind] ?? 0) + 1
+    if (kindShown && !counts[kindShown]) kindShown = null
+    const found = inBin ? vault.loginBin() : vault.logins(search.value)
+    const logins = inBin || !kindShown ? found : found.filter((login) => login.kind === kindShown)
+    // Only the types there is something of; with one type alone there is nothing to choose.
+    const present = Object.keys(KIND_NAMES).filter((kind) => counts[kind])
+    types.classList.toggle('hidden', inBin || present.length < 2)
+    const type = (kind, name, count) =>
+      h('button', { type: 'button', class: kind === kindShown ? 'selected' : '', 'aria-pressed': String(kind === kindShown), onclick: () => showKind(kind) },
+        h('span', {}, name), h('span.spacer'), h('span.count', {}, String(count)))
+    types.replaceChildren(h('strong', {}, 'Types'), type(null, 'All items', all.length), ...present.map((kind) => type(kind, KIND_NAMES[kind], counts[kind])))
     const binned = inBin ? logins.length : vault.loginBin().length
     const items = logins.map((login) =>
       h('li', { class: login.id === openId ? 'selected' : '' },
@@ -115,7 +135,7 @@ async function openVault(session) {
         h('button', { type: 'button', onclick: () => { inBin = false; select(null) } }, 'All logins'),
         h('button.danger', { type: 'button', disabled: !logins.length, onclick: () => emptyBin() }, 'Empty bin')))
     }
-    if (!logins.length) items.push(h('li.none', {}, inBin ? 'The bin is empty.' : search.value.trim() ? 'No login matches.' : vault.fetching ? 'Fetching your logins…' : 'No logins yet.'))
+    if (!logins.length) items.push(h('li.none', {}, inBin ? 'The bin is empty.' : search.value.trim() ? (kindShown ? `No ${KINDS[kindShown]} matches.` : 'No login matches.') : vault.fetching ? 'Fetching your logins…' : 'No logins yet.'))
     if (!inBin && binned) items.push(h('li.more', {}, h('button', { type: 'button', onclick: () => { inBin = true; search.value = ''; select(null) } }, `Bin (${binned})`)))
     list.replaceChildren(...items)
     reports.replaceChildren(h('strong', {}, 'Reports'), ...vault.reports().map((report) =>
@@ -225,9 +245,18 @@ async function openVault(session) {
     )
   }
 
+  /** Narrows the list to one type; `kind` is null for all of them. What is open stays open. */
+  function showKind(kind) {
+    kindShown = kind
+    inBin = false
+    renderList()
+  }
+
   function select(id) {
     if (editing) stopEditing()
     openId = vault.login(id) ? id : null
+    // What is opened is in the list: one of another type than the list shows ends the narrowing.
+    if (openId && kindShown && vault.login(openId).kind !== kindShown && !vault.login(openId).trashedAt) kindShown = null
     openReport = null
     revealed = false
     shell.dataset.open = openId ? 'note' : 'list'
