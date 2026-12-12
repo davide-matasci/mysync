@@ -123,6 +123,55 @@ If the authenticator app for two-step sign-in is lost, turn it off here:
 linux --root /data/alpine sh -c 'MYSYNC_DATA=/var/lib/mysync/mysync.sqlite /opt/mysync/mysync two-step-off USERNAME'
 ```
 
+## Email alerts
+
+The server can email you when something happens that you would want to
+know about:
+
+- a device signs in;
+- the password is changed;
+- two-step sign-in is turned on or off;
+- sign-ins are refused after too many wrong passwords or codes (once an
+  hour at most);
+- a backup fails (`mysync backup`, which `update.sh` also runs).
+
+The emails say only what the server knows: the account's name, the
+visitor's address and browser. It cannot read what it stores.
+
+They are sent through [Resend](https://resend.com). Create an API key there
+(one that may only send is enough) and add three lines to the `env` file,
+then `run.sh restart`:
+
+```sh
+MYSYNC_RESEND_TOKEN=re_...
+MYSYNC_ALERT_FROM=mysync@example.org
+MYSYNC_ALERT_TO=you@example.com
+```
+
+`MYSYNC_ALERT_FROM` must be an address of a domain verified at Resend.
+Without a domain, `onboarding@resend.dev` works as long as
+`MYSYNC_ALERT_TO` is the address of the Resend account. The key is a
+secret: it belongs in `env` only (`chmod 600` it), never in a repository.
+Without the three lines nothing is sent.
+
+To check the settings (natively on myos; in the Alpine root, with the
+`linux --root /data/alpine` prefix and `/var/lib/mysync/env`):
+
+```sh
+sh -c 'set -a; . /data/mysync/data/env; /data/mysync/mysync test-alert'
+```
+
+A backup run by hand or on a schedule needs the settings the same way to be
+able to report its failure:
+
+```sh
+sh -c 'set -a; . /data/mysync/data/env; MYSYNC_DATA=/data/mysync/data/mysync.sqlite /data/mysync/mysync backup FILE'
+```
+
+The server sends with `curl`, which myos has. In the Alpine root, install
+it once: `linux --root /data/alpine apk add curl`. An email that could not
+be sent is noted in `mysync.log` and nothing else is affected.
+
 ## Natively on myos, without the Linux layer
 
 The server is also built as a myos program, `mysync-myos-x86_64`
