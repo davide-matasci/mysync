@@ -101,6 +101,16 @@ passwords that more than one login uses. Reports are worked out in the core
 (`core/src/reports.rs`), so the web and iOS vaults show the same ones, and
 nothing about them is sent to the server.
 
+The vault also keeps **passkeys** (`core/src/passkeys.rs`): the key pair a
+site makes in place of a password. A passkey is an entry beside the logins,
+synced and encrypted like them, and the core does all of it: it makes the
+key, tells the site the public half, and signs each sign-in; no app is
+handed the private key and no export has it. Passkeys are made and used on
+an iPhone or iPad, where the system asks the vault's AutoFill extension for
+them (see `apple/README.md`); Bitwarden's `.json` export brings its passkeys
+along. The web vault lists them, renames them and deletes them, and cannot
+sign in with one: a web page is not something a browser asks for passkeys.
+
 **Tasks.** `tasks/` is a third web app, over what the core knows about
 tasks (`core/src/tasks.rs`); the iOS app **Mytasks** is the same on a phone. It shows what
 is due today or overdue, what is coming, and each list; a tick can be taken

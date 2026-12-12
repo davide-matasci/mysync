@@ -9,12 +9,17 @@
 //! as a login that says what it is (`type`), so the bin, the history and the
 //! sync treat it like any other; what it holds beside a name and notes is a
 //! list of [`Detail`]s that is written down here, for every app to show.
+//!
+//! A passkey is kept the same way (`crate::passkeys`): an entry of its own,
+//! made by a site and not by hand, of which only the name and the notes are
+//! a person's to change.
 //! An SSH key is one more of these: the server it opens and the pair of keys.
 
 use crate::crypto;
 use crate::import::Summary;
 use crate::merge::Fields;
 use crate::notes::TRASHED;
+use crate::passkeys::{self, Material};
 use crate::replica::{Content, ItemView};
 use crate::{Error, Replica, Result};
 use hmac::{Hmac, Mac};
@@ -28,6 +33,7 @@ pub const LOGIN: &str = "login";
 pub const CARD: &str = "card";
 pub const IDENTITY: &str = "identity";
 pub const NOTE: &str = "note";
+pub const PASSKEY: &str = "passkey";
 pub const SSH: &str = "ssh";
 
 /// What a card holds: the field it is kept in, what to call it, and whether
@@ -79,6 +85,7 @@ fn kind_of(text: &str) -> &'static str {
         "card" => CARD,
         "identity" => IDENTITY,
         "note" | "securenote" => NOTE,
+        "passkey" => PASSKEY,
         "ssh" | "sshkey" | "ssh key" => SSH,
         _ => LOGIN,
     }
@@ -127,7 +134,7 @@ pub fn details_of(kind: &str) -> Vec<Detail> {
 #[serde(rename_all = "camelCase")]
 pub struct Login {
     pub id: String,
-    /// What it is: `login`, `card`, `identity`, `note` or `ssh`.
+    /// What it is: `login`, `card`, `identity`, `note`, `ssh` or `passkey`.
     pub kind: String,
     /// What the user called it; may be empty.
     pub name: String,
@@ -137,6 +144,8 @@ pub struct Login {
     pub subtitle: String,
     /// The lines of a card or an identity, the empty ones too; none for a login or a note.
     pub details: Vec<Detail>,
+    /// A passkey's is the account as its site wrote it, and its `url` the
+    /// site: neither is typed, and neither can be changed.
     pub username: String,
     /// The email address and the phone number the account goes by, beside or
     /// instead of a username; a login's only.
@@ -166,6 +175,9 @@ pub struct Login {
     pub unsent: bool,
     /// Set while the login is in the bin: when it was put there.
     pub trashed_at: Option<i64>,
+    /// What its site calls a passkey; empty for anything else. Not shown.
+    #[serde(skip)]
+    pub credential_id: Vec<u8>,
 }
 
 /// The site's name in an address: no scheme, no path, no `www.`.
@@ -196,10 +208,16 @@ impl Login {
     pub fn read(id: &str, content: &Content, unsent: bool) -> Login {
         let string = |name: &str| content.fields.get(name).and_then(Value::as_str).unwrap_or_default().to_string();
         let name = string("name");
-        let url = string("url");
-        let username = string("username");
+        // What has a passkey's key is a passkey, whatever else it says: a
+        // device that knows none may have saved it as a login.
+        let kind = if passkeys::is_one(&content.fields) { PASSKEY } else { kind_of(&string(TYPE)) };
+        let kind = if kind == PASSKEY && !passkeys::is_one(&content.fields) { LOGIN } else { kind };
+        let (url, username) = if kind == PASSKEY {
+            (string(passkeys::RP_ID), string(passkeys::USER_NAME))
+        } else {
+            (string("url"), string("username"))
+        };
         let host = host_of(&url);
-        let kind = kind_of(&string(TYPE));
         // An identity has an email and a phone of its own, among its lines.
         let own = |name: &str| if kind == LOGIN { string(name) } else { String::new() };
         let (email, phone) = (own("email"), own("phone"));
@@ -227,6 +245,8 @@ impl Login {
                 if full_name.is_empty() { detail("email").into() } else { full_name.clone() },
             ),
             NOTE => (["", ""], String::new()),
+            // Told from a login of the same site at a glance.
+            PASSKEY => ([host.as_str(), account.as_str()], joined(&["Passkey", &account], " · ")),
             SSH => ([detail("host"), detail("sshUsername")], joined(&[detail("sshUsername"), detail("host")], "@")),
             _ => ([host.as_str(), account.as_str()], if account.is_empty() { host.clone() } else { account.clone() }),
         };
@@ -264,6 +284,7 @@ impl Login {
             conflict_of: content.conflict_of.clone(),
             unsent,
             trashed_at: content.fields.get(TRASHED).and_then(Value::as_i64),
+            credential_id: passkeys::credential_id(&content.fields),
         }
     }
 
@@ -310,6 +331,9 @@ pub struct Typed {
     pub url: String,
     pub totp: String,
     pub notes: String,
+    /// What makes a passkey. Never typed: a site's request or a file brings it.
+    #[serde(skip)]
+    pub passkey: Option<Material>,
 }
 
 /// The first of them that says something.
@@ -344,6 +368,9 @@ impl Typed {
                     }
                 }
             }
+            if let Some(passkey) = self.passkey.as_ref().filter(|_| kind == PASSKEY) {
+                fields.extend(passkey.fields());
+            }
             return Ok(fields);
         }
         let totp = self.totp.trim();
@@ -369,6 +396,10 @@ impl Typed {
 
     /// What tells one entry from another when a file is imported twice.
     fn same_as(&self, login: &Login) -> bool {
+        // A passkey is the one its site knows by this name, whatever it is called here.
+        if let Some(passkey) = &self.passkey {
+            return login.kind == PASSKEY && login.credential_id == passkey.credential_id;
+        }
         kind_of(&self.kind) == login.kind
             && self.name.trim() == login.name
             // A file has one column for all three, so an email that went out as the
@@ -424,11 +455,19 @@ impl Replica {
             }
             None => Fields::new(),
         };
-        let kind = if typed.kind.trim().is_empty() {
+        let kind = if passkeys::is_one(&fields) {
+            // A passkey stays one, whatever the form says it is.
+            PASSKEY
+        } else if typed.kind.trim().is_empty() {
             kind_of(fields.get(TYPE).and_then(Value::as_str).unwrap_or_default())
         } else {
             kind_of(&typed.kind)
         };
+        if kind == PASSKEY && !passkeys::is_one(&fields) && (id.is_some() || typed.passkey.is_none()) {
+            return Err(Error::Refused(
+                "a passkey cannot be typed in: the site makes it, when you choose myvault to save it on an iPhone or iPad".into(),
+            ));
+        }
         // A login is one that does not say what it is, as every login was before there were cards.
         if kind == LOGIN {
             fields.remove(TYPE);
@@ -510,6 +549,7 @@ impl Replica {
     pub fn login_import_summary(&self, file: &LoginFile) -> Summary {
         let fresh = self.fresh(file);
         let only_logins = |entries: &[&Typed]| entries.iter().all(|entry| kind_of(&entry.kind) == LOGIN);
+        let bad_passkeys = file.bad_passkeys;
         let action = if fresh.is_empty() {
             "Nothing new to import".into()
         } else if only_logins(&fresh) {
@@ -524,6 +564,7 @@ impl Replica {
             (of(CARD), "card", "cards"),
             (of(IDENTITY), "identity", "identities"),
             (of(NOTE), "note", "notes"),
+            (of(PASSKEY), "passkey", "passkeys"),
             (of(SSH), "SSH key", "SSH keys"),
         ]
         .into_iter()
@@ -548,6 +589,13 @@ impl Replica {
                 format!(
                     "{} a key for one-time codes that cannot be read; the key is kept in the login's notes.",
                     count(file.bad_keys, "login has", "logins have")
+                ),
+            ),
+            (
+                bad_passkeys,
+                format!(
+                    "{} a key that cannot be read and will be skipped.",
+                    count(bad_passkeys, "passkey has", "passkeys have")
                 ),
             ),
         ];
@@ -576,11 +624,13 @@ impl Replica {
     /// written as a note with its lines on top. It has one column for who
     /// signs in: the username, or without one the email or the phone. What
     /// does not fit there is written on top of the notes, so nothing is lost.
+    /// A passkey is not written: its key stays in the vault, and no other
+    /// password manager reads one from such a file.
     pub fn export_logins_csv(&self) -> String {
         let mut file = String::from(
             "folder,favorite,type,name,notes,fields,reprompt,login_uri,login_username,login_password,login_totp\n",
         );
-        for login in self.logins() {
+        for login in self.logins().into_iter().filter(|login| login.kind != PASSKEY) {
             let mut notes = String::new();
             for detail in login.details.iter().filter(|detail| !detail.value.is_empty()) {
                 notes.push_str(&format!("{}: {}\n", detail.label, detail.value));
@@ -867,6 +917,8 @@ pub struct LoginFile {
     skipped: usize,
     /// Logins whose key for one-time codes could not be read.
     bad_keys: usize,
+    /// Passkeys whose key is not one the vault can sign with.
+    bad_passkeys: usize,
 }
 
 fn not_logins() -> Error {
@@ -908,7 +960,20 @@ fn read_bitwarden(text: &str) -> Result<LoginFile> {
         let part = |name: &str| item.get(name).filter(|part| part.is_object());
         let mut notes = string(item.get("notes"));
         let mut entry = Typed { name: string(item.get("name")), ..Typed::default() };
+        // The passkeys of a login: each becomes an entry of its own, beside the login.
+        let mut keys = Vec::new();
         if let Some(login) = part("login") {
+            for passkey in login.get("fido2Credentials").and_then(Value::as_array).into_iter().flatten() {
+                match Material::from_bitwarden(passkey) {
+                    Some(passkey) => keys.push(Typed {
+                        kind: PASSKEY.into(),
+                        name: entry.name.clone(),
+                        passkey: Some(passkey),
+                        ..Typed::default()
+                    }),
+                    None => file.bad_passkeys += 1,
+                }
+            }
             let mut addresses =
                 login.get("uris").and_then(Value::as_array).into_iter().flatten().map(|uri| string(uri.get("uri")));
             entry.url = addresses.next().unwrap_or_default();
@@ -953,6 +1018,7 @@ fn read_bitwarden(text: &str) -> Result<LoginFile> {
         }
         entry.notes = notes.trim().into();
         file.logins.push(entry);
+        file.logins.extend(keys);
     }
     Ok(file)
 }
@@ -1030,6 +1096,7 @@ fn read_csv(text: &str) -> Result<LoginFile> {
             url: cell(url),
             totp: cell(totp),
             notes: cell(notes),
+            passkey: None,
         });
     }
     Ok(file)

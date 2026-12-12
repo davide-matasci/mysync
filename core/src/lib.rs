@@ -11,6 +11,7 @@ pub mod export;
 pub mod import;
 pub mod merge;
 pub mod notes;
+pub mod passkeys;
 pub mod protocol;
 pub mod replica;
 pub mod reports;

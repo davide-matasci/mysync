@@ -9,7 +9,7 @@
 //! records [`Replica::drain_persist`] hands it, and it carries each
 //! [`Request`] to the server and brings the [`Response`] back.
 
-use mysync_core::{client, contacts, crypto, import, notes, reports, tables, tasks, vault};
+use mysync_core::{client, contacts, crypto, import, notes, passkeys, reports, tables, tasks, vault};
 use std::sync::{Arc, Mutex, MutexGuard};
 
 uniffi::setup_scaffolding!();
@@ -331,7 +331,7 @@ pub fn login_details(kind: String) -> Vec<LoginDetail> {
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct Login {
     pub id: String,
-    /// What it is: `login`, `card`, `identity`, `note` or `ssh`.
+    /// What it is: `login`, `card`, `identity`, `note`, `ssh` or `passkey`.
     pub kind: String,
     /// What to show under the name in a list.
     pub subtitle: String,
@@ -636,8 +636,44 @@ impl From<TypedLogin> for vault::Typed {
             url: typed.url,
             totp: typed.totp,
             notes: typed.notes,
+            // Nobody types a passkey.
+            passkey: None,
         }
     }
+}
+
+/// A passkey of the vault, as much of it as the system is told so that it
+/// can offer it on its site. Nothing here is secret.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct Passkey {
+    /// The entry of the vault it is kept in.
+    pub id: String,
+    /// What to show as its name.
+    pub title: String,
+    /// The site, as the site names itself: `example.org`.
+    pub rp_id: String,
+    pub user_name: String,
+    pub credential_id: Vec<u8>,
+    pub user_handle: Vec<u8>,
+}
+
+/// A passkey that was just made: what the site is given of it.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct PasskeyRegistration {
+    /// The entry of the vault it is kept in.
+    pub id: String,
+    pub credential_id: Vec<u8>,
+    pub attestation_object: Vec<u8>,
+}
+
+/// A sign-in with a passkey: what the site is given.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct PasskeyAssertion {
+    pub rp_id: String,
+    pub credential_id: Vec<u8>,
+    pub user_handle: Vec<u8>,
+    pub authenticator_data: Vec<u8>,
+    pub signature: Vec<u8>,
 }
 
 /// One version of a login the server has.
@@ -1057,6 +1093,15 @@ impl Replica {
         Ok(Arc::new(Replica(Mutex::new(replica))))
     }
 
+    /// Takes in what an extension of the app stored beside this replica's
+    /// records while the app was running (the passkey the vault's AutoFill
+    /// extension made); says how many items. `records` is everything that is
+    /// stored. Only when all of [`Replica::drain_persist`] is stored and no
+    /// sync is under way.
+    pub fn adopt(&self, records: Vec<StoredRecord>) -> u32 {
+        lock(&self.0).adopt(records.iter().map(|r| (r.key.as_str(), r.value.as_str()))) as u32
+    }
+
     /// What to write to the device's storage now. Call it after every change
     /// and every sync, and store all of it before anything else is stored.
     pub fn drain_persist(&self) -> Result<Vec<StorageChange>> {
@@ -1288,6 +1333,60 @@ impl Replica {
     /// managers read. Nothing in it is encrypted.
     pub fn export_logins_csv(&self) -> String {
         lock(&self.0).export_logins_csv()
+    }
+
+    /// Every passkey that is not in the bin.
+    pub fn passkeys(&self) -> Vec<Passkey> {
+        let passkeys = lock(&self.0).passkeys();
+        passkeys
+            .into_iter()
+            .map(|passkey| Passkey {
+                id: passkey.id,
+                title: passkey.title,
+                rp_id: passkey.rp_id,
+                user_name: passkey.user_name,
+                credential_id: passkey.credential_id,
+                user_handle: passkey.user_handle,
+            })
+            .collect()
+    }
+
+    /// Makes a passkey for an account on a site and keeps it as an entry of
+    /// the vault. `user_verified` says whether the device made sure who is
+    /// holding it (Face ID, Touch ID or the passcode).
+    pub fn create_passkey(
+        &self,
+        rp_id: String,
+        user_name: String,
+        user_handle: Vec<u8>,
+        user_verified: bool,
+        now: i64,
+    ) -> Result<PasskeyRegistration> {
+        let made: passkeys::Registered =
+            lock(&self.0).create_passkey(&rp_id, &user_name, &user_handle, user_verified, now)?;
+        Ok(PasskeyRegistration {
+            id: made.id,
+            credential_id: made.credential_id,
+            attestation_object: made.attestation_object,
+        })
+    }
+
+    /// Signs in with the passkey kept in the entry `id`: signs what the site
+    /// sent, of which the system hands over the hash.
+    pub fn passkey_assertion(
+        &self,
+        id: String,
+        client_data_hash: Vec<u8>,
+        user_verified: bool,
+    ) -> Result<PasskeyAssertion> {
+        let signed = lock(&self.0).passkey_assertion(&id, &client_data_hash, user_verified)?;
+        Ok(PasskeyAssertion {
+            rp_id: signed.rp_id,
+            credential_id: signed.credential_id,
+            user_handle: signed.user_handle,
+            authenticator_data: signed.authenticator_data,
+            signature: signed.signature,
+        })
     }
 
     // ---- The tasks ----

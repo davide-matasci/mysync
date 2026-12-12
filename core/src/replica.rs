@@ -272,7 +272,30 @@ impl Replica {
         Ok(())
     }
 
-    /// How many stored records `load` could not read and passed over.
+    /// Takes in what another program of the same app stored beside this
+    /// replica's own records while it was running: on an iPhone, the passkey
+    /// the vault's AutoFill extension made while the app was open behind it.
+    /// Only an item that is new, never sent, and unknown here is taken; says
+    /// how many were. Give it everything that is stored, and only when all
+    /// of [`Replica::drain_persist`] is stored and no sync is under way: a
+    /// record this replica is about to remove must not be taken for a new one.
+    pub fn adopt<'a>(&mut self, records: impl IntoIterator<Item = (&'a str, &'a str)>) -> usize {
+        let mut adopted = 0;
+        for (name, value) in records {
+            let Some(id) = name.strip_prefix(ITEM_PREFIX) else { continue };
+            if self.entries.contains_key(id) {
+                continue;
+            }
+            let Ok(plain) = crypto::open_text(&self.key, name.as_bytes(), value) else { continue };
+            let Ok(entry) = serde_json::from_slice::<Entry>(&plain) else { continue };
+            if entry.dirty && !entry.deleted && entry.server_rev == 0 && entry.sent.is_empty() {
+                self.entries.insert(id.to_string(), entry);
+                adopted += 1;
+            }
+        }
+        adopted
+    }
+
     pub fn skipped(&self) -> usize {
         self.skipped
     }
@@ -1058,6 +1081,44 @@ mod tests {
         assert!(outcome.conflicts.is_empty());
         assert_eq!(server.items.len(), 2);
         assert!(Replica::load([8; 32], disk.iter().map(|(k, v)| (k.as_str(), v.as_str()))).is_err());
+    }
+
+    #[test]
+    fn what_another_program_stored_is_taken_in_and_sent() {
+        let mut server = MemoryServer::default();
+        let mut app = Replica::new(KEY);
+        let known = app.create("note", text("the app's own"), 1).unwrap();
+        sync(&mut app, &mut server);
+        let mut disk: Vec<(String, String)> =
+            app.drain_persist().unwrap().into_iter().filter_map(|op| Some((op.key, op.value?))).collect();
+
+        // The extension reads the same records, adds an item and stores it.
+        let mut extension = Replica::load(KEY, disk.iter().map(|(k, v)| (k.as_str(), v.as_str()))).unwrap();
+        let made = extension.create("note", text("made elsewhere"), 2).unwrap();
+        let written = extension.drain_persist().unwrap();
+        assert_eq!(written.len(), 1);
+        disk.extend(written.into_iter().filter_map(|op| Some((op.key, op.value?))));
+
+        let records = || disk.iter().map(|(k, v)| (k.as_str(), v.as_str()));
+        assert_eq!(app.adopt(records()), 1);
+        assert_eq!(
+            (text_of(&app, &made), text_of(&app, &known)),
+            ("made elsewhere".to_string(), "the app's own".to_string())
+        );
+        assert_eq!(app.unsent(), 1);
+        // Once is enough, and nothing needs storing: it is stored already.
+        assert_eq!(app.adopt(records()), 0);
+        assert!(app.drain_persist().unwrap().is_empty());
+        sync(&mut app, &mut server);
+        assert!(server.items.contains_key(&made));
+
+        // What this replica deleted and has not yet taken off the disk does not come back.
+        let gone = app.create("note", text("short-lived"), 3).unwrap();
+        let stored: Vec<(String, String)> =
+            app.drain_persist().unwrap().into_iter().filter_map(|op| Some((op.key, op.value?))).collect();
+        sync(&mut app, &mut server);
+        app.delete(&gone, 4).unwrap();
+        assert_eq!(app.adopt(stored.iter().map(|(k, v)| (k.as_str(), v.as_str()))), 0);
     }
 
     #[test]

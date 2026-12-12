@@ -15,7 +15,9 @@ const LOCKED = 'myvault.locked'
 const CLEAR_CLIPBOARD_AFTER = 30 * 1000
 
 /** What the vault keeps, and what each is called. */
-const KINDS = { login: 'login', card: 'card', identity: 'identity', note: 'note', ssh: 'SSH key' }
+const KINDS = { login: 'login', card: 'card', identity: 'identity', note: 'note', ssh: 'SSH key', passkey: 'passkey' }
+/** What can be added by hand. A passkey cannot: its site makes it, on an iPhone or iPad. */
+const TYPED_KINDS = Object.entries(KINDS).filter(([kind]) => kind !== 'passkey')
 
 // An earlier version's own sign-in is ended; the site's is used from now on.
 function endOldSignIn() {
@@ -150,6 +152,8 @@ async function openVault(session) {
   /** The fields of a login, to read: used for the open login and for a version from its history. */
   function fields(login, { live }) {
     const rows = []
+    // A passkey signs in where the system asks the vault for it; a browser cannot from here.
+    if (login.kind === 'passkey') rows.push(row('Passkey', h('span.value', {}, 'Signs you in to this site without a password, on an iPhone or iPad where myvault fills in passwords. It cannot be used from this page.')))
     // An SSH key's server: opened in an SSH app if this device has one, and
     // the command for a terminal is copied as well, for when it has none.
     if (login.command && live) {
@@ -298,7 +302,7 @@ async function openVault(session) {
     const kindPicker = h('select', { name: 'kind', 'aria-label': 'What to add', onchange: () => {
       editing = null
       edit(null, kindPicker.value, { name: name.value, notes: notes.value })
-    } }, Object.entries(KINDS).map(([each, called]) => h('option', { value: each, selected: each === kind }, called[0].toUpperCase() + called.slice(1))))
+    } }, TYPED_KINDS.map(([each, called]) => h('option', { value: each, selected: each === kind }, called[0].toUpperCase() + called.slice(1))))
     const message = h('p.message', { role: 'status' })
     const showButton = h('button', { type: 'button', onclick: () => reveal(password.type === 'password') }, 'Show')
     const reveal = (on) => {
@@ -521,9 +525,9 @@ async function openVault(session) {
       picker,
       h('header.bar', {}, h('strong', {}, 'Settings'), h('span.spacer'), h('button', { type: 'button', onclick: close }, 'Close')),
       h('div.body', {},
-        h('div.option', {}, h('span', {}, h('strong', {}, 'Import logins'), h('span.hint', {}, 'From Bitwarden (.json or .csv, not encrypted), 1Password, Chrome, Firefox or Safari (.csv). Bitwarden’s .json brings its cards, identities, notes and SSH keys too. Delete the file afterwards: it is not encrypted.'))),
+        h('div.option', {}, h('span', {}, h('strong', {}, 'Import logins'), h('span.hint', {}, 'From Bitwarden (.json or .csv, not encrypted), 1Password, Chrome, Firefox or Safari (.csv). Bitwarden’s .json brings its cards, identities, notes, SSH keys and passkeys too. Delete the file afterwards: it is not encrypted.'))),
         h('button', { type: 'button', onclick: () => picker.click() }, 'Choose a file…'),
-        h('div.option', {}, h('span', {}, h('strong', {}, 'Export all logins'), h('span.hint', {}, 'A .csv file that other password managers can read. Every password is in it, readable by anyone who opens it. Cards, identities and SSH keys are written as notes.'))),
+        h('div.option', {}, h('span', {}, h('strong', {}, 'Export all logins'), h('span.hint', {}, 'A .csv file that other password managers can read. Every password is in it, readable by anyone who opens it. Cards, identities and SSH keys are written as notes; passkeys are left out.'))),
         h('button', { type: 'button', onclick: () => { close(); exportLogins() } }, 'Export…'),
         h('hr'),
         accountSetting(),

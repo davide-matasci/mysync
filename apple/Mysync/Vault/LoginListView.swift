@@ -141,6 +141,7 @@ struct LoginRow: View {
                 case "card": Image(systemName: "creditcard")
                 case "identity": Image(systemName: "person.text.rectangle")
                 case "note": Image(systemName: "note.text")
+                case "passkey": Image(systemName: "person.badge.key")
                 case "ssh": Image(systemName: "terminal")
                 default: Text(String(login.title.prefix(1)).uppercased())
                 }
