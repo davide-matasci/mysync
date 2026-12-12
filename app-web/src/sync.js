@@ -127,15 +127,19 @@ export class Synced extends EventTarget {
         this.problem = error.message
         return
       }
-      await this.persist()
+      const stored = this.persist()
+      if (outcome.more) this.again = true
+      else this.first = false
+      // The screen takes in what the sync brought before anything else can
+      // be typed: a key pressed while the records were being stored would
+      // be on a text the replica no longer has, and go with it.
+      this.emit('synced', outcome)
+      await stored
       if (this.connection !== 'error' || !this.problem.startsWith('Changes cannot be saved')) {
         this.connection = 'ok'
         this.problem = ''
       }
-      if (outcome.more) this.again = true
-      else this.first = false
       setSynced(this.app, this.session, Date.now())
-      this.emit('synced', outcome)
     } catch (error) {
       this.connection = 'error'
       this.problem = String(error?.message || error)
